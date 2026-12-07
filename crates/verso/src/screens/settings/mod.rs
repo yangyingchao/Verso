@@ -365,7 +365,7 @@ impl PageId {
             Self::Reading => reading::summary(&s),
             Self::Orientation | Self::Display | Self::ScreenControls => display::summary(&s, store),
             Self::Library => library::summary(&s, store),
-            Self::Lookup => format!("Translation: {}", translate::translate_summary(&s)),
+            Self::Lookup => "Dictionaries and word lookup".into(),
             Self::Wifi => wifi::summary(&s, store),
             Self::Updates => updates::summary(&s, store),
             Self::Help => "Updates, downloads, setup and problem reports".into(),

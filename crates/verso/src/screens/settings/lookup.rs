@@ -1,5 +1,5 @@
-//! Settings → Dictionaries & translation: links to the Dictionaries screen
-//! (sets, order and folders), Get dictionaries and the Translate page.
+//! Settings → Dictionaries: links to the Dictionaries screen (sets, order
+//! and folders) and Get dictionaries.
 use crate::screens::dictionaries::Dictionaries;
 use crate::screens::get_dictionaries::GetDictionaries;
 use crate::screens::{Action, EventCx};
@@ -49,14 +49,6 @@ impl Page for LookupPage {
                         .note("Adaptive avoids the selected text. Fixed keeps the card at the bottom in portrait and the right in landscape."),
                 ],
             ),
-            Section::labelled(
-                "Translation",
-                vec![
-                    Row::link("translate", "Translation provider & key")
-                        .value(PageId::Translate.summary(&self.env.store))
-                        .opens(PageId::Translate),
-                ],
-            ),
         ]
     }
 
@@ -83,7 +75,6 @@ impl Page for LookupPage {
                 super::save(&env.store, cx, "lookup position", |s| s.dictionary_at_bottom = i == 1);
                 Action::None
             }
-            ("translate", RowEvent::Tap) => Action::Push(PageId::Translate.open(cx.theme, cx.screen, env)),
             _ => Action::None,
         }
     }

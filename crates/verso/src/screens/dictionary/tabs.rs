@@ -186,27 +186,10 @@ impl Tabs {
             matches!(p.on_gesture(g, r), Some(PressEvent::Tap | PressEvent::LongPressEnd)).then_some(Tab::ALL[i])
         })
     }
-    pub fn draw(&self, cx: &mut DrawCx) {
-        use crate::gfx::Icon;
-        let vertical = self.areas[0].x == self.areas[1].x;
-        for (i, (icon, label)) in [
-            (Icon::SelectionDictionary, "Dict"),
-            (Icon::SelectionWiki, "Wiki"),
-            (Icon::SelectionTranslate, "Translate"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            super::toolbar::cell(
-                cx,
-                self.areas[i],
-                icon,
-                label,
-                self.current.index() == i,
-                self.presses[i].is_down(),
-                vertical,
-            );
-        }
+
+    pub fn draw(&self, _cx: &mut DrawCx) {
+        // The card only looks words up: the Wikipedia and Translate tabs have
+        // no entry, so the row stays hidden. Their code stays for upstream.
     }
 
     /// Asks for the current tab's answer unless it already did.

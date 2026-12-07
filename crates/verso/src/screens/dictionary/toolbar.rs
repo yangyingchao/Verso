@@ -36,8 +36,8 @@ impl Lookup {
         let r = self.toolbar;
         let wide = self.landscape();
         let cells = if wide { r.rows(7, 0) } else { r.columns(7, 0) };
-        let modes = if wide { cells[0].union(&cells[2]) } else { cells[4].union(&cells[6]) };
-        self.tabs.place(if r.is_empty() { Rect::default() } else { modes }, &self.query);
+        // The card only looks words up: the tabs take no room and no tap reaches them.
+        self.tabs.place(Rect::default(), &self.query);
         let indices = if wide { [6, 5, 3, 4] } else { [3, 2, 0, 1] };
         let shown = self.actions_shown() && !r.is_empty();
         for (b, i) in self.actions.iter_mut().zip(indices) {
