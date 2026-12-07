@@ -399,6 +399,11 @@ impl Screen for Reader {
             let selection = self.dictionary_selection(&self.store.book(&self.id));
             self.dictionary_service().prepare(selection);
         }
+        if let Some(report) = self.dictionary.as_ref().and_then(|worker| worker.take_lexicon_report()) {
+            // Diagnostic: says what the Chinese word list read, once.
+            cx.toast(report, None);
+            cx.redraw();
+        }
         if self.language.detect_at.is_some_and(|t| cx.now >= t) {
             self.language.detect_at = None;
             self.start_language_detection();

@@ -34,6 +34,9 @@ const PREFERENCES_LIMIT: usize = 1024 * 1024;
 /// The Chinese word list built for one book context, shared read-only with
 /// the selection code. Replaced when the context or the dictionaries change.
 type LexiconSlot = Arc<RwLock<Option<(Selection, Arc<Lexicon>)>>>;
+/// Diagnostic: what the last Chinese word list build read, shown once by the
+/// reader. Removed once word selection is verified.
+type LexiconReport = Arc<Mutex<Option<String>>>;
 
 /// How a base-form definition was found, for the line above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,6 +193,8 @@ pub struct Service {
     save_failed: Arc<AtomicBool>,
     /// Chinese words for the current book context, if any are wanted.
     lexicon: LexiconSlot,
+    /// What the last build read, taken by the reader to show once.
+    lexicon_report: LexiconReport,
 }
 /// A screen's client, not a separate thread. Its replies and cancellation are
 /// private; a Settings catalog can never replace a reader lookup.
@@ -250,6 +255,8 @@ struct Inner {
     word_forms: WordForms,
     /// Chinese words for the current book context, shared with clients.
     lexicon: LexiconSlot,
+    /// What the last build read, for the reader to show once.
+    lexicon_report: LexiconReport,
     /// The preference file exists but couldn't be read or parsed. Automatic
     /// saves then leave it alone; the user's next change replaces it.
     prefs_error: Option<String>,
@@ -655,15 +662,20 @@ impl Inner {
             .map(|preference| preference.id.clone())
             .collect();
         let mut sources = Vec::with_capacity(ids.len());
+        let mut report = Vec::with_capacity(ids.len());
         for id in &ids {
             if !current() {
                 return;
             }
             if let Some(lexicon) = self.lexicons.get(id) {
                 sources.push(lexicon.clone());
+                report.push(format!("{id} {}", lexicon.len()));
                 continue;
             }
-            let Ok(path) = self.path(id) else { continue };
+            let Ok(path) = self.path(id) else {
+                report.push(format!("{id} missing"));
+                continue;
+            };
             let mut words = Vec::new();
             let read = verso_dict::headwords(&path, current, |word| {
                 if word.chars().next().is_some_and(is_han) {
@@ -676,13 +688,23 @@ impl Inner {
             match read {
                 Ok(()) => {
                     let lexicon = Arc::new(Lexicon::new(words));
+                    report.push(format!("{id} {}", lexicon.len()));
                     self.lexicons.insert(id.clone(), lexicon.clone());
                     sources.push(lexicon);
                 }
-                Err(e) => log::debug!("dictionary lexicon: {id}: {e:#}"),
+                Err(e) => {
+                    log::debug!("dictionary lexicon: {id}: {e:#}");
+                    let why: String = format!("{e:#}").chars().take(40).collect();
+                    report.push(format!("{id} FAIL {why}"));
+                }
             }
         }
+        if report.is_empty() {
+            report.push("no dictionary".into());
+        }
         let lexicon = Arc::new(Lexicon::union(sources.iter().map(|lexicon| &**lexicon)));
+        let text = format!("Chinese words {}: {}", lexicon.len(), report.join(", "));
+        *self.lexicon_report.lock().unwrap() = Some(text);
         *self.lexicon.write().unwrap() = Some((selection.clone(), lexicon));
     }
     #[cfg(test)]
@@ -907,6 +929,8 @@ impl Service {
         let save_seen = save_failed.clone();
         let lexicon: LexiconSlot = Arc::new(RwLock::new(None));
         let lexicon_written = lexicon.clone();
+        let lexicon_report: LexiconReport = Arc::new(Mutex::new(None));
+        let report_written = lexicon_report.clone();
         // Do not retain Store's service registry from its own thread.
         let store = store.dictionary_context();
         std::thread::Builder::new()
@@ -932,6 +956,7 @@ impl Service {
                     failed_queries: Default::default(),
                     word_forms,
                     lexicon: lexicon_written,
+                    lexicon_report: report_written,
                     prefs_error: None,
                 };
                 downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
@@ -1028,7 +1053,7 @@ impl Service {
                 }
             })
             .expect("spawn dictionary worker");
-        Self { tx, revision, stopped, folders, sent, unsaved, save_failed, lexicon }
+        Self { tx, revision, stopped, folders, sent, unsaved, save_failed, lexicon, lexicon_report }
     }
     fn send(&self, command: Command) {
         if !matches!(command, Command::Prepare { .. }) {
@@ -1158,6 +1183,11 @@ impl Worker {
         let slot = self.service.lexicon.read().unwrap();
         let (_, lexicon) = slot.as_ref().filter(|(built, _)| built == selection)?;
         Some(lexicon.clone())
+    }
+    /// Takes the last Chinese word list build's report, once, for the reader
+    /// to show. Diagnostic: removed once word selection is verified.
+    pub fn take_lexicon_report(&self) -> Option<String> {
+        self.service.lexicon_report.lock().unwrap().take()
     }
     /// Opening a hit queues behind the bounded search and keeps the session ID.
     pub fn open(&self, dictionary: &str) {
