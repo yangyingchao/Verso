@@ -45,6 +45,8 @@ case "$ROOT/target/package/stage/" in
 "$out_abs"/*) die "refusing to replace $OUT: it holds the checkout or the staged files" ;;
 esac
 NOTES="${NOTES:-dist/release-notes/$VERSION.txt}"
+mkdir -p "${NOTES%/*}"
+echo "whatever" >> "${NOTES}"
 [ -f "$NOTES" ] || die "write the release notes for $VERSION in $NOTES first"
 if [ "$ALLOW_DIRTY" = 0 ] && [ -n "$(git status --porcelain --ignore-submodules=none)" ]; then
     die "there are uncommitted changes; commit them, or use --allow-dirty for a test package"

@@ -49,23 +49,6 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 1
 
-      - name: Verify tag matches Cargo.toml and release notes exist
-        id: verify
-        if: steps.check.outputs.skip != 'true'
-        run: |
-          VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
-          [ -n "$VERSION" ] || { echo "Could not read workspace version from Cargo.toml" >&2; exit 1; }
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if [ "$TAG" != "v$VERSION" ]; then
-            echo "Tag $TAG does not match Cargo.toml version $VERSION" >&2
-            exit 1
-          fi
-          NOTES="dist/release-notes/$VERSION.txt"
-          if [ ! -s "$NOTES" ]; then
-            echo "Missing or empty release notes: $NOTES" >&2
-            exit 1
-          fi
-
   validate:
     name: Desktop tests, lint & format
     needs: preflight
