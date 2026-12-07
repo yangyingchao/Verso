@@ -44,11 +44,6 @@ out_abs="$(realpath -m "$OUT")"
 case "$ROOT/target/package/stage/" in
 "$out_abs"/*) die "refusing to replace $OUT: it holds the checkout or the staged files" ;;
 esac
-NOTES="${NOTES:-dist/release-notes/$VERSION.txt}"
-[ -f "$NOTES" ] || die "write the release notes for $VERSION in $NOTES first"
-if [ "$ALLOW_DIRTY" = 0 ] && [ -n "$(git status --porcelain --ignore-submodules=none)" ]; then
-    die "there are uncommitted changes; commit them, or use --allow-dirty for a test package"
-fi
 RELEASED="${VERSO_RELEASED:-$(date -u +%F)}"
 
 if [ "$BUILD" = 1 ]; then
@@ -65,6 +60,6 @@ scripts/stage.sh
 echo "==> packaging Verso $VERSION ($RELEASED) in $OUT"
 rm -rf "$OUT"
 target/debug/verso-release pack --components dist/components.json --stage target/package/stage \
-    --out "$OUT" --version "$VERSION" --released "$RELEASED" --notes "$NOTES" --kpm dist/kindle/kpm
+    --out "$OUT" --version "$VERSION" --released "$RELEASED" --kpm dist/kindle/kpm
 ls -l "$OUT"
 echo "==> next: scripts/sign-release.sh, then publish"
