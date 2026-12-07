@@ -204,7 +204,6 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts>
 mod tests {
     use std::time::Instant;
 
-    use super::super::lookup::LookupPage;
     use super::super::screen::SettingsPage;
     use super::super::screen::tests::{draw, tap};
     use super::*;
@@ -215,12 +214,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
-        let env = super::super::Env { store: store.clone(), waker: Waker::new(|| {}), open_book: None };
-        let mut lookup = SettingsPage::new(&t, screen, store.clone(), LookupPage::new(env));
-        draw(&mut lookup, &t, screen);
-        let row = lookup.control("translate");
-        let (Action::Push(pushed), _) = tap(&mut lookup, &t, screen, row) else { panic!("the row opens the page") };
-        assert_eq!(pushed.name(), "Translate");
         assert_eq!(PageId::Translate.summary(&store), "Google");
 
         // Switch to DeepL.

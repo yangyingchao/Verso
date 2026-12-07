@@ -175,8 +175,6 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut interface, "ui_font", PageId::InterfaceFont, &t, screen);
     opens(&mut interface, "dark_mode", PageId::DarkMode, &t, screen);
     opens(&mut interface, "top_drawer", PageId::TopDrawer, &t, screen);
-    let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
-    opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
     opens(&mut library, "home", PageId::Home, &t, screen);

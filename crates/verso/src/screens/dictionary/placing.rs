@@ -120,14 +120,9 @@ impl Lookup {
         }
         self.heading = Rect::new(start, header.y, (end - gap - start).max(0), header.h);
         let mut y = header.bottom();
-        // Dictionary · Wikipedia · Translate, over pickers too.
-        if typing {
-            self.tabs.place(Rect::default(), &self.query);
-        } else {
-            let row = Rect::new(c.x, y + t.mm(1.0), c.w, t.mm(7.8));
-            self.tabs.place(row, &self.query);
-            y = row.bottom();
-        }
+        // Dictionary · Wikipedia · Translate: the card only looks words up, so
+        // the row takes no height and no tap reaches it.
+        self.tabs.place(Rect::default(), &self.query);
         let header_bottom = y;
         let row = Rect::new(c.x, y + t.mm(1.2), c.w, t.mm(7.8));
         let row = (!typing && !self.picking()).then_some(row);

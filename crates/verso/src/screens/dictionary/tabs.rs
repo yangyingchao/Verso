@@ -191,8 +191,9 @@ impl Tabs {
         self.bar.on_gesture(g).map(|i| Tab::ALL[i])
     }
 
-    pub fn draw(&self, cx: &mut DrawCx) {
-        self.bar.draw(cx);
+    pub fn draw(&self, _cx: &mut DrawCx) {
+        // The card only looks words up: the Wikipedia and Translate tabs have
+        // no entry, so the row stays hidden. Their code stays for upstream.
     }
 
     /// Asks for the current tab's answer unless it already did.
