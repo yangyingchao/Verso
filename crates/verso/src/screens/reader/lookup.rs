@@ -15,6 +15,13 @@ impl Reader {
     pub(super) fn dictionary_selection(&self, state: &crate::store::BookState) -> crate::dictionary::sets::Selection {
         crate::dictionary::sets::Selection { book_set: state.dictionary_set.clone(), language: self.book_language() }
     }
+    /// The Chinese headwords for the current book context, when the dictionary
+    /// service has built them. None keeps the engine's own word selection.
+    pub(super) fn selection_lexicon(&self) -> Option<std::sync::Arc<verso_dict::Lexicon>> {
+        let worker = self.dictionary.as_ref()?;
+        let selection = self.dictionary_selection(&self.store.book(&self.id));
+        worker.lexicon(&selection).filter(|lexicon| !lexicon.is_empty())
+    }
     /// Saves something chosen in the lookup card with the book.
     pub(super) fn save_choice(&mut self, choose: impl FnOnce(&mut crate::store::BookState)) -> anyhow::Result<()> {
         self.flush_position()?;

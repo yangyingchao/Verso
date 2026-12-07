@@ -73,8 +73,16 @@ impl Lookup {
     fn resolve_word(&mut self, cx: &mut DrawCx) {
         let Some(press) = &mut self.word_press else { return };
         if press.hit.is_none() {
+            let lexicon = self.worker.lexicon(&self.selection).filter(|lexicon| !lexicon.is_empty());
             press.hit = Some(self.pages.as_mut().and_then(|pages| {
-                cx.text.hit_test_styled_page(pages, self.pager.page, self.body, press.at, cx.theme.mm(2.0))
+                cx.text.hit_test_styled_page_with_lexicon(
+                    pages,
+                    self.pager.page,
+                    self.body,
+                    press.at,
+                    cx.theme.mm(2.0),
+                    lexicon.as_deref(),
+                )
             }));
         }
         if press.released {

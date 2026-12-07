@@ -172,8 +172,16 @@ impl SelectionState {
     }
 
     /// Returns true for every event in a touch owned by selection, including
-    /// touches dismissing a selection and blank-area long presses.
-    pub fn on_gesture(&mut self, g: Gesture, context: SelectionRequest, worker: &Worker, cx: &mut EventCx) -> bool {
+    /// touches dismissing a selection and blank-area long presses. With
+    /// `lexicon`, a long press on a han character selects a headword.
+    pub fn on_gesture(
+        &mut self,
+        g: Gesture,
+        context: SelectionRequest,
+        worker: &Worker,
+        lexicon: Option<std::sync::Arc<verso_dict::Lexicon>>,
+        cx: &mut EventCx,
+    ) -> bool {
         // A timer missed until finger-up can deliver LongPress without End.
         // Every fresh Down still starts a fresh contact.
         if matches!(g, Gesture::Down(_)) {
@@ -217,7 +225,11 @@ impl SelectionState {
                 self.dragging = true;
                 self.moved = false;
                 self.offset = Point::default();
-                self.request(context, SelectionQuery::Word(p), worker);
+                let query = match lexicon {
+                    Some(lexicon) => SelectionQuery::ChineseWord { at: p, lexicon },
+                    None => SelectionQuery::Word(p),
+                };
+                self.request(context, query, worker);
                 true
             }
             Gesture::Move(p) if self.captured => {
@@ -330,13 +342,13 @@ mod tests {
     #[test]
     fn movement_before_word_reply_is_bounded_and_release_keeps_final_focus() {
         with_context(|state, worker, commands, cx| {
-            assert!(state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, None, cx));
             let (word, _) = next(commands);
             for x in 121..300 {
-                assert!(state.on_gesture(Gesture::Move(Point::new(x, 110)), CONTEXT, worker, cx));
+                assert!(state.on_gesture(Gesture::Move(Point::new(x, 110)), CONTEXT, worker, None, cx));
             }
             assert!(commands.try_recv().is_err(), "only one request can be in flight");
-            assert!(state.on_gesture(Gesture::End(Point::new(310, 110)), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::End(Point::new(310, 110)), CONTEXT, worker, None, cx));
             state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
             let (extension, query) = next(commands);
             assert!(matches!(query, SelectionQuery::Extend { focus: Point { x: 310, y: 110 }, .. }));
@@ -358,9 +370,9 @@ mod tests {
         with_context(|state, worker, commands, cx| {
             state.selected = Some(selected("passage"));
             let end = state.handles(cx.theme.mm(1.2), None).unwrap()[1].0;
-            assert!(state.on_gesture(Gesture::Down(end), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Down(end), CONTEXT, worker, None, cx));
             let to = Point::new(end.x - 250, end.y);
-            assert!(state.on_gesture(Gesture::Move(to), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Move(to), CONTEXT, worker, None, cx));
             let (request, query) = next(commands);
             match query {
                 SelectionQuery::Extend { anchor, focus } => {
@@ -370,15 +382,21 @@ mod tests {
                 }
                 _ => panic!("expected handle adjustment"),
             }
-            assert!(state.on_gesture(Gesture::Swipe { dir: Direction::Left, from: end, to }, CONTEXT, worker, cx));
+            assert!(state.on_gesture(
+                Gesture::Swipe { dir: Direction::Left, from: end, to },
+                CONTEXT,
+                worker,
+                None,
+                cx
+            ));
             state.receive(request, Ok(None), Some(CONTEXT), worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage", "blank drag preserves selection");
             let outside = Point::new(590, 600);
-            assert!(state.on_gesture(Gesture::Down(outside), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Down(outside), CONTEXT, worker, None, cx));
             assert!(state.selected.is_none());
-            assert!(state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, cx));
-            assert!(!state.on_gesture(Gesture::Down(outside), CONTEXT, worker, cx));
-            assert!(!state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, None, cx));
+            assert!(!state.on_gesture(Gesture::Down(outside), CONTEXT, worker, None, cx));
+            assert!(!state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, None, cx));
         });
     }
 
@@ -386,7 +404,7 @@ mod tests {
     fn obsolete_book_layout_page_request_and_sleep_replies_are_ignored() {
         with_context(|state, worker, commands, cx| {
             let press = Gesture::LongPress(Point::new(120, 110));
-            state.on_gesture(press, CONTEXT, worker, cx);
+            state.on_gesture(press, CONTEXT, worker, None, cx);
             let (request, _) = next(commands);
             for context in [
                 None,
@@ -399,7 +417,7 @@ mod tests {
             state.sleep();
             state.receive(request, Ok(Some(selected("slept"))), Some(CONTEXT), worker, cx);
             assert!(state.selected.is_none());
-            state.on_gesture(press, CONTEXT, worker, cx);
+            state.on_gesture(press, CONTEXT, worker, None, cx);
             let (new, _) = next(commands);
             assert!(new.id > request.id, "IDs must not be reused after sleep");
             state.receive(request, Ok(Some(selected("old"))), Some(CONTEXT), worker, cx);
@@ -416,11 +434,22 @@ mod tests {
     fn blank_long_press_with_a_missed_release_does_not_capture_the_next_touch() {
         with_context(|state, worker, commands, cx| {
             let p = Point::new(590, 10);
-            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, None, cx);
             let (request, _) = next(commands);
             state.receive(request, Ok(None), Some(CONTEXT), worker, cx);
-            assert!(!state.on_gesture(Gesture::Down(p), CONTEXT, worker, cx));
-            assert!(!state.on_gesture(Gesture::Tap(p), CONTEXT, worker, cx));
+            assert!(!state.on_gesture(Gesture::Down(p), CONTEXT, worker, None, cx));
+            assert!(!state.on_gesture(Gesture::Tap(p), CONTEXT, worker, None, cx));
+        });
+    }
+
+    #[test]
+    fn long_press_with_a_lexicon_selects_a_chinese_word() {
+        with_context(|state, worker, commands, cx| {
+            let p = Point::new(120, 110);
+            let lexicon = std::sync::Arc::new(verso_dict::Lexicon::new([String::from("中国")]));
+            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, Some(lexicon), cx);
+            let (_, query) = next(commands);
+            assert!(matches!(query, SelectionQuery::ChineseWord { at: Point { x: 120, y: 110 }, .. }));
         });
     }
 
@@ -428,10 +457,10 @@ mod tests {
     fn release_waits_for_the_final_reply_and_is_consumed_once() {
         with_context(|state, worker, commands, cx| {
             let p = Point::new(120, 110);
-            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, None, cx);
             let (request, _) = next(commands);
             assert!(state.take_released().is_none());
-            state.on_gesture(Gesture::End(p), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::End(p), CONTEXT, worker, None, cx);
             assert!(state.take_released().is_none());
             state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
             assert_eq!(state.take_released().as_deref(), Some("word"));
@@ -463,7 +492,7 @@ mod tests {
             let last = *state.selected.as_ref().unwrap().rects.last().unwrap();
             assert!(state.handles(3, None).unwrap()[1].0.x >= 0);
             assert!(state.handles(3, Some(last)).unwrap()[1].0.x < 0, "its line is under an overlay");
-            state.on_gesture(Gesture::Down(Point::new(350, 110)), next_page, worker, cx);
+            state.on_gesture(Gesture::Down(Point::new(350, 110)), next_page, worker, None, cx);
             let (request, query) = next(commands);
             assert!(matches!(query,SelectionQuery::Extend{anchor,..} if anchor==initial.range));
             state.receive(request, Ok(Some(selected("wrong"))), Some(CONTEXT), worker, cx);
@@ -481,13 +510,13 @@ mod tests {
             let mut canvas = crate::gfx::Canvas::new(600, 800);
             let mut text = crate::gfx::TextRenderer::new();
             let mut icons = crate::gfx::IconRenderer::default();
-            state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, None, cx);
             let (word, _) = next(commands);
             state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
             let mut hints = Vec::new();
             state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast), "dragging should hint Fast refresh");
-            state.on_gesture(Gesture::End(Point::new(120, 110)), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::End(Point::new(120, 110)), CONTEXT, worker, None, cx);
             hints.clear();
             state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.is_empty(), "releasing should stop hinting Fast refresh");

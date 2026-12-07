@@ -540,16 +540,87 @@ fn read_string(f: impl Fn(*mut c_char, c_int) -> c_int) -> Result<String> {
     Ok(String::from_utf8(buf)?)
 }
 
-impl Document for CreDocument {
-    fn select(&mut self, page: usize, query: &SelectionQuery) -> Result<Option<Selection>> {
-        use crate::geom::{Point, Rect};
-        let (mode, point, range) = match query {
-            SelectionQuery::Word(p) => (0, *p, None),
-            SelectionQuery::Extend { anchor, focus } => (1, *focus, Some(anchor)),
-            SelectionQuery::Range(range) => (2, Point::default(), Some(range)),
-            SelectionQuery::Geometry(range) => (3, Point::default(), Some(range)),
-            SelectionQuery::Boxes { .. } => return Ok(None),
+impl CreDocument {
+    /// The contiguous word run around `point`, its text, and the character
+    /// index of the touched character (see `verso_cre_word_run`).
+    fn word_run(&self, page: usize, point: crate::geom::Point) -> Result<Option<(String, usize)>> {
+        let page = c_int::try_from(page)?;
+        let mut touch = 0;
+        let mut stack = [0u8; 256];
+        let n = unsafe {
+            sys::verso_cre_word_run(
+                self.raw,
+                page,
+                point.x,
+                point.y,
+                stack.as_mut_ptr().cast(),
+                stack.len() as c_int,
+                &mut touch,
+            )
         };
+        anyhow::ensure!(n >= 0, "couldn't resolve word run");
+        if n == 0 {
+            return Ok(None);
+        }
+        let len = n as usize;
+        let text = if len < stack.len() {
+            String::from_utf8(stack[..len].to_vec())?
+        } else {
+            let mut buf = vec![0u8; len + 1];
+            let copied = unsafe {
+                sys::verso_cre_word_run(
+                    self.raw,
+                    page,
+                    point.x,
+                    point.y,
+                    buf.as_mut_ptr().cast(),
+                    buf.len() as c_int,
+                    &mut touch,
+                )
+            };
+            anyhow::ensure!(copied == n, "word run changed");
+            buf.pop();
+            String::from_utf8(buf)?
+        };
+        Ok(Some((text, touch.max(0) as usize)))
+    }
+
+    fn word_run_position(&self, index: usize) -> Result<Position> {
+        let index = c_int::try_from(index)?;
+        let text = read_string(|buf, len| unsafe { sys::verso_cre_word_position(self.raw, index, buf, len) })?;
+        Ok(Position(text))
+    }
+
+    /// The range of the longest headword covering the touch, or the touched
+    /// character alone when no headword does. None when the touch is not on a
+    /// han character, so ordinary word selection stands.
+    fn chinese_range(
+        &self,
+        page: usize,
+        at: crate::geom::Point,
+        lexicon: &verso_dict::Lexicon,
+    ) -> Result<Option<TextRange>> {
+        let Some((text, touch)) = self.word_run(page, at)? else { return Ok(None) };
+        let Some(touched) = text.chars().nth(touch) else { return Ok(None) };
+        if !verso_dict::is_han(touched) {
+            return Ok(None);
+        }
+        let byte = text.char_indices().nth(touch).map_or(0, |(byte, _)| byte);
+        let range = lexicon.longest_match(&text, byte).unwrap_or_else(|| byte..byte + touched.len_utf8());
+        let start = text[..range.start].chars().count();
+        let end = text[..range.end].chars().count();
+        Ok(Some(TextRange { start: self.word_run_position(start)?, end: self.word_run_position(end)? }))
+    }
+
+    /// The engine call shared by both word paths, with the snapshot read back.
+    fn select_engine(
+        &mut self,
+        page: usize,
+        mode: c_int,
+        point: crate::geom::Point,
+        range: Option<&TextRange>,
+    ) -> Result<Option<Selection>> {
+        use crate::geom::Rect;
         let start = range.map(|r| CString::new(r.start.0.as_str())).transpose()?;
         let end = range.map(|r| CString::new(r.end.0.as_str())).transpose()?;
         let rc = unsafe {
@@ -584,6 +655,27 @@ impl Document for CreDocument {
             end_visible: unsafe { sys::verso_cre_selection_text(self.raw, 3, std::ptr::null_mut(), 0) } & 2 != 0,
             rects: rects.into_iter().map(|r| Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)).collect(),
         }))
+    }
+}
+
+impl Document for CreDocument {
+    fn select(&mut self, page: usize, query: &SelectionQuery) -> Result<Option<Selection>> {
+        use crate::geom::Point;
+        // A Chinese touch picks its range from the book's own headwords first;
+        // every other character keeps the engine's word selection.
+        if let SelectionQuery::ChineseWord { at, lexicon } = query
+            && let Some(range) = self.chinese_range(page, *at, lexicon)?
+        {
+            return self.select_engine(page, 2, Point::default(), Some(&range));
+        }
+        let (mode, point, range) = match query {
+            SelectionQuery::Word(p) | SelectionQuery::ChineseWord { at: p, .. } => (0, *p, None),
+            SelectionQuery::Extend { anchor, focus } => (1, *focus, Some(anchor)),
+            SelectionQuery::Range(range) => (2, Point::default(), Some(range)),
+            SelectionQuery::Geometry(range) => (3, Point::default(), Some(range)),
+            SelectionQuery::Boxes { .. } => return Ok(None),
+        };
+        self.select_engine(page, mode, point, range)
     }
 
     fn search_start(&mut self, query: &str) -> Result<()> {

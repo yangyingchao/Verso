@@ -37,6 +37,9 @@ struct VersoCreDoc {
     std::vector<VersoCreLine> selection_lines;
     bool selection_lines_ready = false;
     int selection_visible = 0, selection_page = 0;
+    // The last verso_cre_word_run's boundaries, one serialized position per
+    // character boundary, so words inside its text can be selected.
+    std::vector<lString32> word_run_positions;
     // Bookmarks are kept for reading order only: `painted` is false.
     struct Annotation { int id; ldomXPointerEx start, end; bool painted; };
     std::vector<Annotation> annotations, pending_annotations;
@@ -179,6 +182,55 @@ static bool word_at(LVDocView *v, lvPoint point, ldomXRange &range) {
             return true;
     }
     return false;
+}
+
+// The contiguous run of word characters around a touch, with one serialized
+// position per character boundary. Fixed-size word selection matches a
+// dictionary headword inside this run and selects the substring's own
+// boundaries; the run text and boundaries come from the same walk, so their
+// character counts always agree.
+static bool word_run_at(LVDocView *v, lvPoint point, lString32 &text,
+                        std::vector<lString32> &positions, int &touch) {
+    ldomXPointerEx p = v->getNodeByPoint(point, true, false);
+    if (p.isNull() || !p.isText()) return false;
+    if (!word_char(p)) {
+        // Hit testing can return the boundary just after the touched character.
+        if (!p.prevVisibleChar(true) || !word_char(p)) return false;
+    }
+    // Exact glyph rectangles reject margins, interline whitespace and images,
+    // as word_at does for the ordinary word selection.
+    LVArray<lvRect> rects;
+    ldomXRange one(p, ldomXPointerEx(p.getNode(), p.getOffset() + 1));
+    one.getSegmentRects(rects);
+    bool inside = false;
+    for (int i = 0; i < rects.length(); ++i) {
+        lvPoint a = rects[i].topLeft(), b = rects[i].bottomRight();
+        if (v->docToWindowPoint(a) && v->docToWindowPoint(b, true)
+                && point.x >= a.x && point.x < b.x && point.y >= a.y && point.y < b.y) {
+            inside = true;
+            break;
+        }
+    }
+    if (!inside) return false;
+
+    ldomXPointerEx start = p, scan = p;
+    while (scan.prevVisibleChar(true) && word_char(scan)) start = scan;
+    text.clear();
+    positions.clear();
+    positions.push_back(start.toString());
+    touch = 0;
+    scan = start;
+    int at = 0;
+    while (true) {
+        if (!scan.getChar() && !scan.nextVisibleChar(true)) break;
+        if (!word_char(scan)) break;
+        if (scan.compare(p) == 0) touch = at;
+        text.append(1, scan.getChar());
+        positions.push_back(ldomXPointerEx(scan.getNode(), scan.getOffset() + 1).toString());
+        at += 1;
+        if (!scan.nextVisibleChar(true)) break;
+    }
+    return at > 0;
 }
 
 // Forgiving hit-test for dragging an active selection: crengine snaps points
@@ -938,6 +990,30 @@ int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
         if (mode == 3) doc->selection_range = range;
 
         return 1;
+    })
+}
+int verso_cre_word_run(VersoCreDoc *doc, int page, int x, int y, char *text, int len, int *touch) {
+    GUARD(-1, {
+        LVDocView *v = doc->view;
+        if (page < 0 || page >= v->getPageCount()) return -1;
+        if (v->getCurPage() != page)
+            v->goToPage(page, false, true, false);
+        lString32 run;
+        std::vector<lString32> positions;
+        int at = 0;
+        if (!word_run_at(v, lvPoint(x, y), run, positions, at)) {
+            doc->word_run_positions.clear();
+            return 0;
+        }
+        doc->word_run_positions = positions;
+        if (touch) *touch = at;
+        return copy_utf8(run, text, len);
+    })
+}
+int verso_cre_word_position(VersoCreDoc *doc, int index, char *buf, int len) {
+    GUARD(-1, {
+        if (index < 0 || index >= (int)doc->word_run_positions.size()) return -1;
+        return copy_utf8(doc->word_run_positions[index], buf, len);
     })
 }
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len) {

@@ -12,11 +12,12 @@ pub mod pdf;
 pub mod prelayout;
 pub mod thread;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 
 use crate::page_layout::PageLayout;
+use verso_dict::Lexicon;
 
 pub use crengine::{CreDocument, CreEngine};
 
@@ -245,6 +246,12 @@ pub struct TextLine {
 #[derive(Clone, Debug)]
 pub enum SelectionQuery {
     Word(crate::geom::Point),
+    /// A touch on a han character: the longest headword covering it, or the
+    /// single character when none does. Other characters fall back to `Word`.
+    ChineseWord {
+        at: crate::geom::Point,
+        lexicon: Arc<Lexicon>,
+    },
     /// Union a word with the fixed anchor; a collapsed anchor adjusts a handle.
     Extend {
         anchor: TextRange,

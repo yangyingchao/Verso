@@ -3,10 +3,12 @@
 //! dictionary packs ship. One crate, so the pack builder writes exactly what
 //! the app reads.
 mod index;
+mod lexicon;
 mod stardict;
 
 #[cfg(feature = "build")]
 pub mod build;
 
-pub use index::{INDEX_FORMAT, Index, adopt, build_prebuilt, fold, query_fits, remove_cache};
+pub use index::{INDEX_FORMAT, Index, adopt, build_prebuilt, fold, headwords, query_fits, remove_cache};
+pub use lexicon::{Lexicon, MAX_WORD_CHARS, is_han};
 pub use stardict::{Info, basename, companion, is_gzip, sibling};

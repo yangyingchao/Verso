@@ -137,10 +137,12 @@ fn inner(f: &Fixture) -> Inner {
         warnings: Vec::new(),
         fresh: false,
         probes: Default::default(),
+        lexicons: Default::default(),
         definitions: None,
         save_error: None,
         failed_queries: Default::default(),
         word_forms: WordForms::new(f.store.wordforms_dir(), f.store.hunspell_dir()),
+        lexicon: Arc::new(RwLock::new(None)),
         prefs_error: None,
     };
     assert!(inner.discover(&|| true));

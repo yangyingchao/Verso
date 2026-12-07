@@ -13,10 +13,11 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Condvar, Mutex,
+    Arc, Condvar, Mutex, RwLock,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
+use verso_dict::{Lexicon, is_han};
 use verso_update::Pack;
 
 /// Shown when a matched entry can't be read; details live in management.
@@ -29,6 +30,10 @@ const UNREADABLE: &str = "Couldn’t read this entry. Open Manage dictionaries f
 const PROGRESS_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 /// Every file we write must fit the same bound used when reopening it.
 const PREFERENCES_LIMIT: usize = 1024 * 1024;
+
+/// The Chinese word list built for one book context, shared read-only with
+/// the selection code. Replaced when the context or the dictionaries change.
+type LexiconSlot = Arc<RwLock<Option<(Selection, Arc<Lexicon>)>>>;
 
 /// How a base-form definition was found, for the line above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +188,8 @@ pub struct Service {
     /// a flush with neither has nothing to wait for.
     unsaved: Arc<AtomicU64>,
     save_failed: Arc<AtomicBool>,
+    /// Chinese words for the current book context, if any are wanted.
+    lexicon: LexiconSlot,
 }
 /// A screen's client, not a separate thread. Its replies and cancellation are
 /// private; a Settings catalog can never replace a reader lookup.
@@ -230,6 +237,9 @@ struct Inner {
     /// handle each, so a search no longer reopens and revalidates every
     /// dictionary. Discovery, Retry and a failed read drop them.
     probes: std::collections::HashMap<String, Probe>,
+    /// Chinese headwords read from each open index, shared into the merged
+    /// lexicon so a rebuild doesn't rescan a dictionary already read.
+    lexicons: std::collections::HashMap<String, Arc<Lexicon>>,
     /// The one open definitions file, for the dictionary last shown; it keeps
     /// up to eight decompressed blocks. Closing the lookup releases it.
     definitions: Option<(String, Definitions)>,
@@ -238,6 +248,8 @@ struct Inner {
     failed_queries: std::collections::HashMap<String, (String, Vec<String>)>,
     /// Base-form analyzers; packs and Hunspell dictionaries open on first use.
     word_forms: WordForms,
+    /// Chinese words for the current book context, shared with clients.
+    lexicon: LexiconSlot,
     /// The preference file exists but couldn't be read or parsed. Automatic
     /// saves then leave it alone; the user's next change replaces it.
     prefs_error: Option<String>,
@@ -295,6 +307,7 @@ impl Inner {
         // Files may have changed; reopen from the new catalog. Word-form
         // packs reopen too, which retries one that couldn't be read.
         self.probes.clear();
+        self.lexicons.clear();
         self.definitions = None;
         self.word_forms.reset();
         self.fresh = false;
@@ -383,6 +396,7 @@ impl Inner {
     /// state and sets stay.
     fn install_pack(&mut self, pack: &Pack, staged: &Path, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
         self.probes.clear();
+        self.lexicons.clear();
         self.definitions = None;
         let folder = Folder::new(self.store.dictionary_downloads_dir());
         // Rescan even after a failure: files may already have moved.
@@ -406,6 +420,7 @@ impl Inner {
     /// so installing it again starts afresh.
     fn remove_pack(&mut self, id: &str, alive: &impl Fn() -> bool) -> anyhow::Result<()> {
         self.probes.clear();
+        self.lexicons.clear();
         self.definitions = None;
         let folder = Folder::new(self.store.dictionary_downloads_dir());
         // Rescan even after a failure: files may already have moved.
@@ -621,7 +636,54 @@ impl Inner {
             return;
         }
         self.word_forms.warm(&languages);
+        if !current() {
+            return;
+        }
+        self.prepare_lexicon(selection, current);
         log::info!("dictionary prepare: {opened} indexes opened in {:?}", started.elapsed());
+    }
+    /// Builds and publishes the Chinese word list for `selection`: the union
+    /// of the enabled dictionaries' han headwords. Selection code reads it
+    /// without copying; an empty list leaves word selection as it was.
+    fn prepare_lexicon(&mut self, selection: &Selection, current: &impl Fn() -> bool) {
+        let ids: Vec<String> = self
+            .preferences
+            .choose(selection, "")
+            .dictionaries
+            .iter()
+            .filter(|preference| !preference.disabled)
+            .map(|preference| preference.id.clone())
+            .collect();
+        let mut sources = Vec::with_capacity(ids.len());
+        for id in &ids {
+            if !current() {
+                return;
+            }
+            if let Some(lexicon) = self.lexicons.get(id) {
+                sources.push(lexicon.clone());
+                continue;
+            }
+            let Ok(path) = self.path(id) else { continue };
+            let mut words = Vec::new();
+            let read = verso_dict::headwords(&path, current, |word| {
+                if word.chars().next().is_some_and(is_han) {
+                    words.push(word.to_owned());
+                }
+            });
+            if !current() {
+                return;
+            }
+            match read {
+                Ok(()) => {
+                    let lexicon = Arc::new(Lexicon::new(words));
+                    self.lexicons.insert(id.clone(), lexicon.clone());
+                    sources.push(lexicon);
+                }
+                Err(e) => log::debug!("dictionary lexicon: {id}: {e:#}"),
+            }
+        }
+        let lexicon = Arc::new(Lexicon::union(sources.iter().map(|lexicon| &**lexicon)));
+        *self.lexicon.write().unwrap() = Some((selection.clone(), lexicon));
     }
     #[cfg(test)]
     fn lookup(&mut self, query: &str, current: &impl Fn() -> bool) -> (Option<String>, State) {
@@ -681,6 +743,7 @@ impl Inner {
     /// Closes the dictionary's files, so its next use reopens and revalidates them.
     fn close(&mut self, id: &str) {
         self.probes.remove(id);
+        self.lexicons.remove(id);
         if self.definitions.as_ref().is_some_and(|(open, _)| open == id) {
             self.definitions = None;
         }
@@ -842,6 +905,8 @@ impl Service {
         let applied = unsaved.clone();
         let save_failed = Arc::new(AtomicBool::new(false));
         let save_seen = save_failed.clone();
+        let lexicon: LexiconSlot = Arc::new(RwLock::new(None));
+        let lexicon_written = lexicon.clone();
         // Do not retain Store's service registry from its own thread.
         let store = store.dictionary_context();
         std::thread::Builder::new()
@@ -861,10 +926,12 @@ impl Service {
                     warnings: Vec::new(),
                     fresh: false,
                     probes: Default::default(),
+                    lexicons: Default::default(),
                     definitions: None,
                     save_error: None,
                     failed_queries: Default::default(),
                     word_forms,
+                    lexicon: lexicon_written,
                     prefs_error: None,
                 };
                 downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
@@ -961,7 +1028,7 @@ impl Service {
                 }
             })
             .expect("spawn dictionary worker");
-        Self { tx, revision, stopped, folders, sent, unsaved, save_failed }
+        Self { tx, revision, stopped, folders, sent, unsaved, save_failed, lexicon }
     }
     fn send(&self, command: Command) {
         if !matches!(command, Command::Prepare { .. }) {
@@ -1083,6 +1150,14 @@ impl Worker {
     }
     pub fn revision(&self) -> u64 {
         self.service.revision.load(Ordering::Relaxed).wrapping_add(self.service.folders.load(Ordering::Relaxed))
+    }
+    /// The Chinese word list built for `selection`, if `prepare` has finished
+    /// since the book context last changed. None means word selection keeps
+    /// running runs of han characters together, as before.
+    pub fn lexicon(&self, selection: &Selection) -> Option<Arc<Lexicon>> {
+        let slot = self.service.lexicon.read().unwrap();
+        let (_, lexicon) = slot.as_ref().filter(|(built, _)| built == selection)?;
+        Some(lexicon.clone())
     }
     /// Opening a hit queues behind the bounded search and keeps the session ID.
     pub fn open(&self, dictionary: &str) {

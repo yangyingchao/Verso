@@ -197,6 +197,32 @@ fn read_syn_record<'a>(
     folded_key(word, key)?;
     Ok(Some((word, target)))
 }
+/// Calls `f` with every headword of the dictionary whose metadata is `path`,
+/// in source order. Word selection collects Chinese headwords this way: one
+/// sequential read instead of a cache scan with a random read per record.
+pub fn headwords(path: &Path, current: &impl Fn() -> bool, mut f: impl FnMut(&str)) -> Result<()> {
+    let info = Info::read(path)?;
+    let base = basename(path).context("Not a StarDict .ifo or .ifo.gz file")?;
+    let (idx, compressed) = companion(&base, "idx", "idx.gz")?;
+    let source = File::open(&idx).with_context(|| format!("{}: Couldn't read index", idx.display()))?;
+    let input: Box<dyn Read> = if compressed { Box::new(GzDecoder::new(source)) } else { Box::new(source) };
+    let mut input = BufReader::with_capacity(65536, input);
+    let mut word_buf = Vec::new();
+    let mut count = 0u32;
+    loop {
+        if count % 256 == 0 {
+            ensure!(current(), "Lookup cancelled");
+        }
+        let Some(word) = read_word(&mut input, &mut word_buf)? else { break };
+        f(word);
+        // The offset/size pair follows the headword; its values are not needed.
+        let mut rest = [0u8; 12];
+        input.read_exact(&mut rest[..if info.wide { 12 } else { 8 }]).context("Truncated offset/size record")?;
+        count += 1;
+    }
+    ensure!(count == info.count, "Index has {count} words, .ifo says {}", info.count);
+    Ok(())
+}
 /// `false` when a lookup query exceeds the index limits, before or after
 /// folding. Such a query cannot match any headword.
 pub fn query_fits(query: &str) -> bool {
