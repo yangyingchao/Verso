@@ -290,7 +290,7 @@ impl PageId {
             Self::Reading => reading::summary(&s),
             Self::Display => display::summary(&s, store),
             Self::Library => library::summary(&s, store),
-            Self::Lookup => format!("Translate: {}", translate::translate_summary(&s)),
+            Self::Lookup => "Dictionaries and word lookup".into(),
             Self::Wifi => wifi::summary(&s, store),
             Self::Updates => updates::summary(&s, store),
             Self::Help => "Setup and problem reports".into(),
