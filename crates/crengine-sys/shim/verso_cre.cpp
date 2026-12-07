@@ -233,20 +233,29 @@ static bool word_run_at(LVDocView *v, lvPoint point, lString32 &text,
     return at > 0;
 }
 
+// A han character is its own word while dragging: expanding the run would
+// swallow the whole sentence as soon as the finger moves a pixel. (lStr_isCJK
+// also covers kana, which are single units for dragging too.)
+static bool han_at(ldomXPointerEx p, ldomXRange &range) {
+    if (p.isNull() || !p.isText() || !word_char(p) || !lStr_isCJK(p.getChar())) return false;
+    range = ldomXRange(p, ldomXPointerEx(p.getNode(), p.getOffset() + 1));
+    return true;
+}
+
 // Forgiving hit-test for dragging an active selection: crengine snaps points
 // in margins, interline gaps and the empty space past a short line to the
 // nearest visible text position on the page.
 static bool extend_at(LVDocView *v, lvPoint point, ldomXRange &range) {
     ldomXPointerEx p = v->getNodeByPoint(point, false, true);
     if (p.isNull() || !p.isText()) return false;
-    if (expand_word(p, range)) return true;
+    if (han_at(p, range) || expand_word(p, range)) return true;
     lChar32 c = p.getChar();
     if (!c || space_char(c)) {
         ldomXPointerEx scan = p;
         while (scan.prevVisibleChar(true)) {
             lChar32 sc = scan.getChar();
             if (!sc || space_char(sc)) continue;
-            if (expand_word(scan, range)) return true;
+            if (han_at(scan, range) || expand_word(scan, range)) return true;
             range = ldomXRange(scan, ldomXPointerEx(scan.getNode(), scan.getOffset() + 1));
             return true;
         }
@@ -254,7 +263,7 @@ static bool extend_at(LVDocView *v, lvPoint point, ldomXRange &range) {
         while (scan.nextVisibleChar(true)) {
             lChar32 sc = scan.getChar();
             if (!sc || space_char(sc)) continue;
-            if (expand_word(scan, range)) return true;
+            if (han_at(scan, range) || expand_word(scan, range)) return true;
             range = ldomXRange(scan, ldomXPointerEx(scan.getNode(), scan.getOffset() + 1));
             return true;
         }

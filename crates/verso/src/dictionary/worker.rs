@@ -703,7 +703,7 @@ impl Inner {
             report.push("no dictionary".into());
         }
         let lexicon = Arc::new(Lexicon::union(sources.iter().map(|lexicon| &**lexicon)));
-        let text = format!("Chinese words {}: {}", lexicon.len(), report.join(", "));
+        let text = format!("{} words · {}", lexicon.len(), report.join(", "));
         *self.lexicon_report.lock().unwrap() = Some(text);
         *self.lexicon.write().unwrap() = Some((selection.clone(), lexicon));
     }
@@ -1184,10 +1184,10 @@ impl Worker {
         let (_, lexicon) = slot.as_ref().filter(|(built, _)| built == selection)?;
         Some(lexicon.clone())
     }
-    /// Takes the last Chinese word list build's report, once, for the reader
-    /// to show. Diagnostic: removed once word selection is verified.
-    pub fn take_lexicon_report(&self) -> Option<String> {
-        self.service.lexicon_report.lock().unwrap().take()
+    /// What the last Chinese word list build read, if one has run since the
+    /// book context changed.
+    pub fn lexicon_report(&self) -> Option<String> {
+        self.service.lexicon_report.lock().unwrap().clone()
     }
     /// Opening a hit queues behind the bounded search and keeps the session ID.
     pub fn open(&self, dictionary: &str) {

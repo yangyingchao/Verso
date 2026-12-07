@@ -48,6 +48,7 @@ enum SetsRow {
     Heading(&'static str),
     Set(usize),
     WordForms,
+    ChineseWords,
     Card,
 }
 enum Field {
@@ -354,6 +355,7 @@ impl Dictionaries {
                         SetsRow::Heading(_) => Row::new("").inert(),
                         SetsRow::Set(i) => Row::new(&self.sets[i].name).sub(languages(&self.sets[i])).chevron(),
                         SetsRow::WordForms => Row::new("Word forms").sub(self.word_forms_summary()).chevron(),
+                        SetsRow::ChineseWords => Row::new("Chinese words").sub(self.chinese_words_summary()),
                         SetsRow::Card => Row::new("Lookup card").sub(card_sub).chevron(),
                     })
                     .collect()
@@ -475,12 +477,13 @@ impl Dictionaries {
         crate::dictionary::downloads::Installed::read(&folder).pack(id).cloned()
     }
     /// The rows of `View::Sets`: dictionary sets, then an Options heading,
-    /// Word forms and Lookup card.
+    /// Word forms, Chinese words and Lookup card.
     fn sets_rows(&self) -> Vec<SetsRow> {
-        let mut items = Vec::with_capacity(self.sets.len() + 3);
+        let mut items = Vec::with_capacity(self.sets.len() + 4);
         items.extend((0..self.sets.len()).map(SetsRow::Set));
         items.push(SetsRow::Heading("Options"));
         items.push(SetsRow::WordForms);
+        items.push(SetsRow::ChineseWords);
         items.push(SetsRow::Card);
         items
     }
@@ -510,6 +513,11 @@ impl Dictionaries {
             parts.push(format!("{problems} need attention"));
         }
         if parts.is_empty() { "None installed".into() } else { parts.join(" · ") }
+    }
+    /// One line in `View::Sets`: what the last Chinese word list build read,
+    /// or that none has run for the current book.
+    fn chinese_words_summary(&self) -> String {
+        self.worker.lexicon_report().unwrap_or_else(|| "Not built".into())
     }
     /// The offered pack, for the word-forms row that is it.
     fn offered(&self, forms: &WordFormsStatus) -> Option<&Module> {
@@ -651,7 +659,7 @@ impl Dictionaries {
                 Some(SetsRow::Set(i)) => self.open(View::Set(self.sets[*i].id.clone()), cx.theme),
                 Some(SetsRow::WordForms) => self.open(View::WordForms, cx.theme),
                 Some(SetsRow::Card) => self.open(View::Card, cx.theme),
-                Some(SetsRow::Heading(_)) | None => {}
+                Some(SetsRow::Heading(_)) | Some(SetsRow::ChineseWords) | None => {}
             },
             View::WordForms => {
                 let Some(forms) = self.word_forms.get(index) else { return };
@@ -1156,7 +1164,7 @@ mod tests {
         let screen = Rect::new(0, 0, 1272, 1696);
         let mut s = Dictionaries::new(&t, screen, store.clone(), Waker::new(|| {}), None);
         wait(&mut s, &t);
-        // Default, Options heading, Word forms, Lookup card.
+        // Default, Options heading, Word forms, Chinese words, Lookup card.
         let rows: Vec<_> = s.list.rows.iter().map(|r| (r.label.as_str(), r.sub.as_deref())).collect();
         assert_eq!(
             rows,
@@ -1164,6 +1172,7 @@ mod tests {
                 ("Default", Some("Fallback for books without an assigned set")),
                 ("", None),
                 ("Word forms", Some("English")),
+                ("Chinese words", Some("Not built")),
                 ("Lookup card", Some("Always at the bottom")),
             ]
         );
@@ -1172,13 +1181,13 @@ mod tests {
         assert!(matches!(tap(&mut s, get, &t), Action::Push(_)));
         s.returning = false;
         // Lookup card: its switch saves the placement the reader reads and updates the subtitle.
-        row(&mut s, 3, &t);
+        row(&mut s, 4, &t);
         assert!(matches!(s.view, View::Card));
         row(&mut s, 0, &t);
         assert!(!store.settings().dictionary_at_bottom);
         s.back(&t);
         assert!(matches!(s.view, View::Sets));
-        assert_eq!(s.list.rows[3].sub.as_deref(), Some("Opens away from the word"));
+        assert_eq!(s.list.rows[4].sub.as_deref(), Some("Opens away from the word"));
         // Word forms opens its sub-view; Rescan updates both the sub-view and the summary.
         row(&mut s, 2, &t);
         assert!(matches!(s.view, View::WordForms));
