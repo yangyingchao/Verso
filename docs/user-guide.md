@@ -531,6 +531,11 @@ books reopen instantly.
 - **Single word:** long-press a word and lift your finger to open the
   dictionary card. The card also has *Highlight*, *Note*, *Search* and
   *Extend*.
+- **Chinese:** long-press a han character to select a word from your enabled
+  dictionaries. Verso takes the longest headword that contains the character,
+  or that character alone when no headword does. Without Chinese dictionaries,
+  the whole run of characters is selected, as before. Tapping a word in a
+  Chinese definition works the same way.
 - **Passage:** long-press and drag across the text, or adjust the handles after
   you lift your finger, to open the floating bar: **Highlight**, **Note**,
   **Search**, **Dict**, **Wiki**, **Translate** and **Extend**. To select

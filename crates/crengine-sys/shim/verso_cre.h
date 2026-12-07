@@ -53,6 +53,16 @@ typedef struct VersoCrePageInfo {
  * until the next call. Returns 1 for a selection, 0 for no text, -1 on error. */
 int verso_cre_select(VersoCreDoc *doc, int page, int mode, int x, int y,
                      const char *start, const char *end);
+/* The contiguous run of word characters around a touch, for selecting from a
+ * dictionary's headwords: its UTF-8 text (NUL-terminated) and the character
+ * index of the touched one. Two-call: a NULL text asks for the length first,
+ * with *touch set. A later call replaces the stored run. Returns 1 for a run,
+ * 0 for no text, -1 on error. */
+int verso_cre_word_run(VersoCreDoc *doc, int page, int x, int y,
+                       char *text, int len, int *touch);
+/* The serialized position of boundary `index` in the last word run: 0 is its
+ * start, and its character count is the end. Returns the UTF-8 length. */
+int verso_cre_word_position(VersoCreDoc *doc, int index, char *buf, int len);
 /* Snapshot fields: 0=start, 1=exclusive end, 2=plain text,
  * 3=visible endpoint bits (start=1, end=2), 4=start page. */
 int verso_cre_selection_text(VersoCreDoc *doc, int field, char *buf, int len);

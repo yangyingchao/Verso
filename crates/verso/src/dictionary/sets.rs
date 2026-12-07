@@ -28,7 +28,7 @@ impl Default for Preferences {
 }
 
 /// Book context is resolved afresh for every query, including edited queries.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     pub book_set: Option<String>,
     pub language: String,

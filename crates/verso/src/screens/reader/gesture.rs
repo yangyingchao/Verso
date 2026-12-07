@@ -33,7 +33,8 @@ impl Reader {
                 }
             }
             if let Some(context) = self.selection_context() {
-                self.selection.on_gesture(g, context, &self.worker, cx);
+                let lexicon = matches!(g, Gesture::LongPress(_)).then(|| self.selection_lexicon()).flatten();
+                self.selection.on_gesture(g, context, &self.worker, lexicon, cx);
                 self.selection_released(cx);
             }
             return Action::None;
@@ -186,7 +187,10 @@ impl Reader {
         }
         if matches!(self.overlay, Overlay::None)
             && let Some(context) = self.selection_context()
-            && self.selection.on_gesture(g, context, &self.worker, cx)
+            && {
+                let lexicon = matches!(g, Gesture::LongPress(_)).then(|| self.selection_lexicon()).flatten();
+                self.selection.on_gesture(g, context, &self.worker, lexicon, cx)
+            }
         {
             if self.highlight.take().is_some() {
                 cx.redraw();

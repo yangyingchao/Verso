@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use cosmic_text::LayoutRun;
 use unicode_segmentation::UnicodeSegmentation;
+use verso_dict::{Lexicon, is_han};
 
 use super::*;
 
@@ -34,6 +35,21 @@ impl TextRenderer {
         rect: Rect,
         point: Point,
         slop: i32,
+    ) -> Option<StyledWordHit> {
+        self.hit_test_styled_page_with_lexicon(pagination, page, rect, point, slop, None)
+    }
+
+    /// [`Self::hit_test_styled_page`], with a dictionary's headwords: a touch
+    /// on a han character selects the longest headword covering it, as page
+    /// selection does. Other characters are unaffected.
+    pub fn hit_test_styled_page_with_lexicon(
+        &mut self,
+        pagination: &mut StyledPagination,
+        page: usize,
+        rect: Rect,
+        point: Point,
+        slop: i32,
+        lexicon: Option<&Lexicon>,
     ) -> Option<StyledWordHit> {
         if rect.w != pagination.width || rect.h != pagination.height || page >= pagination.pages.len() {
             return None;
@@ -83,7 +99,7 @@ impl TextRenderer {
             pick_glyph(&run, lx - paragraph.indent, slop).map(|byte| start + byte)
         });
         pagination.layouts.push_back((index, buffer));
-        let (bytes, is_link) = token_at(paragraph, at?)?;
+        let (bytes, is_link) = token_at(paragraph, at?, lexicon)?;
         let query = paragraph.text[bytes.clone()].split_whitespace().collect::<Vec<_>>().join(" ");
         let rects = self.token_rects(pagination, page, rect, block, bytes);
         Some(StyledWordHit { query, rects, is_link })
@@ -192,8 +208,9 @@ fn is_joiner(cluster: &str) -> bool {
 /// What a touch at byte `at` of `paragraph` looks up: the whole contiguous
 /// underlined reference around it, or else the word around it, either
 /// trimmed to start and end with a word character. Phonetic text stops a
-/// word, and a token must contain a letter.
-fn token_at(paragraph: &StyledParagraph, at: usize) -> Option<(Range<usize>, bool)> {
+/// word, and a token must contain a letter. With `lexicon`, a touch on a han
+/// character selects the longest headword covering it, as page selection does.
+fn token_at(paragraph: &StyledParagraph, at: usize, lexicon: Option<&Lexicon>) -> Option<(Range<usize>, bool)> {
     let spans = &paragraph.spans;
     let style = |s: &StyledSpan, flag| s.style.contains(flag);
     let found = spans.iter().position(|s| s.bytes.contains(&at));
@@ -225,7 +242,16 @@ fn token_at(paragraph: &StyledParagraph, at: usize) -> Option<(Range<usize>, boo
         let lo = spans.iter().filter(special).map(|s| s.bytes.end).filter(|&end| end <= at).max().unwrap_or(0);
         let hi = spans.iter().filter(special).map(|s| s.bytes.start).find(|&start| start > at);
         let hi = hi.unwrap_or(paragraph.text.len());
-        let word = word_at(&paragraph.text[lo..hi], at - lo)?;
+        let window = &paragraph.text[lo..hi];
+        let at = at - lo;
+        let word = if let Some(lexicon) = lexicon.filter(|_| window[at..].chars().next().is_some_and(is_han)) {
+            // Same rule as page selection: the longest headword covering the
+            // touch, or the single character when none does.
+            let single = at..at + window[at..].chars().next().map_or(0, char::len_utf8);
+            lexicon.longest_match(window, at).unwrap_or(single)
+        } else {
+            word_at(window, at)?
+        };
         (lo + word.start..lo + word.end, false)
     };
     paragraph.text[range.clone()].chars().any(char::is_alphabetic).then_some((range, is_link))
