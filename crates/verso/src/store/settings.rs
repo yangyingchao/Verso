@@ -3,7 +3,7 @@
 use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_to_edit};
 use crate::document::{TextShaping, Typography};
 use crate::library::format::TextFiles;
-use crate::page_layout::PageLayout;
+use crate::page_layout::{BarItem, PageLayout, PageNumbers};
 use crate::screens::top_drawer::Tile;
 use crate::ui::widgets::{KeyboardLayout, fix_keyboard_layouts};
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,11 @@ pub struct Settings {
     pub typography: Typography,
     /// Margins and the reader's top and bottom bars.
     pub page_layout: PageLayout,
+    /// Which page numbering the reader uses outside the page bars. Missing in
+    /// a saved file reads as `None`, which `normalize` migrates from the bars;
+    /// read through `Settings::page_numbers()`.
+    #[serde(default)]
+    pub page_numbers: Option<PageNumbers>,
     /// The old progress-footer toggle, read once to migrate into
     /// `page_layout` and never written again.
     #[serde(rename = "footer", skip_serializing)]
@@ -64,6 +69,9 @@ pub struct Settings {
     pub library_sort: crate::library::sort::Sort,
     /// Series numbers on library covers. Settings → Library.
     pub series_badges: bool,
+    /// Stretch book covers to fill their 2:3 frame without margins.
+    /// Settings → Library.
+    pub stretch_covers: bool,
     /// Library and Search items as cover tiles or rows of text, chosen in
     /// the sort menu.
     pub library_view: LibraryView,
@@ -101,6 +109,9 @@ pub struct Settings {
     /// problem reports (`report.sh`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepl_api_key: Option<String>,
+    /// Reading-position sync with a server; Off until set up. Settings →
+    /// Reading → Progress sync. Read field by field (`sync::Config`).
+    pub progress_sync: crate::sync::Config,
     /// First-time setup was finished or skipped; until then it shows over
     /// Home on every launch (`screens/setup.rs`).
     pub setup_done: bool,
@@ -126,6 +137,9 @@ pub struct Settings {
     pub sleep_order: SleepOrder,
     /// How sleep pictures meet the screen's shape.
     pub sleep_fit: SleepFit,
+    /// How the sleep screen's book cover meets the screen's shape: Fit by
+    /// default, unlike pictures, so covers look as they did before it.
+    pub sleep_cover_fit: SleepFit,
     /// What shows through a sleep picture's see-through pixels.
     pub sleep_background: SleepBackground,
     /// The Top Drawer's tiles in drawer order, Settings last. A file without
@@ -141,10 +155,10 @@ pub struct Settings {
     /// Group a day's sessions by book in Reading Stats' Calendar tab.
     pub stats_group_by_book: bool,
     /// Ask before exiting (about a running SSH server when there is one);
-    /// off, exits never ask and SSH keeps running. Settings → Reading.
+    /// off, exits never ask and SSH keeps running. Settings → Advanced.
     pub confirm_exit: bool,
     /// The on-screen keyboard's layouts, which Globe cycles; English alone
-    /// for everyone until chosen. Settings → Reading → Keyboard layouts.
+    /// for everyone until chosen. Settings → Display → Interface → Keyboard layouts.
     /// Read forgivingly (`read_keyboard_layouts`).
     #[serde(deserialize_with = "read_keyboard_layouts")]
     pub keyboard_layouts: Vec<KeyboardLayout>,
@@ -170,6 +184,7 @@ impl Default for Settings {
         Self {
             typography: Typography::default(),
             page_layout: PageLayout::default(),
+            page_numbers: Some(PageNumbers::Screen),
             legacy_footer: None,
             library_folder: None,
             library_folders: None,
@@ -188,6 +203,7 @@ impl Default for Settings {
             folder_preview: FolderPreview::default(),
             library_sort: Default::default(),
             series_badges: true,
+            stretch_covers: false,
             library_view: LibraryView::default(),
             library_progress_style: ProgressStyle::default(),
             library_progress_by_length: false,
@@ -202,6 +218,7 @@ impl Default for Settings {
             translate_language: None,
             translate_provider: TranslateProvider::default(),
             deepl_api_key: None,
+            progress_sync: Default::default(),
             setup_done: false,
             dark_mode: false,
             dark_page_flash: None,
@@ -212,6 +229,7 @@ impl Default for Settings {
             sleep_show: SleepShow::default(),
             sleep_order: SleepOrder::default(),
             sleep_fit: SleepFit::default(),
+            sleep_cover_fit: SleepFit::Fit,
             sleep_background: SleepBackground::default(),
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
@@ -224,6 +242,10 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Which page numbering the reader uses outside the page bars.
+    pub fn page_numbers(&self) -> PageNumbers {
+        self.page_numbers.unwrap_or(PageNumbers::Screen)
+    }
     /// Which `.txt` files the library lists.
     pub fn text_files(&self) -> TextFiles {
         TextFiles { show: self.text_files, min_kb: self.text_files_min_kb }
@@ -236,6 +258,19 @@ impl Settings {
     pub fn normalize(&mut self) {
         self.page_layout.migrate(self.legacy_footer.take(), self.typography.legacy_margins.take());
         self.page_layout.normalize();
+        if self.page_numbers.is_none() {
+            let shown_has = |item| {
+                [&self.page_layout.top, &self.page_layout.bottom]
+                    .into_iter()
+                    .filter(|bar| bar.on)
+                    .any(|bar| bar.slots.contains(&Some(item)))
+            };
+            self.page_numbers = Some(if shown_has(BarItem::BookPage) && !shown_has(BarItem::PageTotal) {
+                PageNumbers::Book
+            } else {
+                PageNumbers::Screen
+            });
+        }
         self.typography.normalize();
         if !FolderPreview::OFFERED.contains(&self.folder_preview) {
             self.folder_preview = FolderPreview::default();
@@ -281,8 +316,8 @@ fn read_drawer_tiles<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Res
     Ok(fix_drawer_tiles(names.iter().filter_map(|name| Tile::deserialize(name).ok())))
 }
 /// Drops repeats, puts Settings last (adding it when missing) and keeps at
-/// most `MAX_DRAWER_TILES`, Settings included and the tiles only some
-/// Kindles show (`TileSupport`) not counted.
+/// most `MAX_DRAWER_TILES`, Settings included and the tiles not always
+/// shown (`TileSupport`) not counted.
 pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
     let mut fixed = Vec::new();
     let mut counted = 1;
@@ -290,7 +325,7 @@ pub fn fix_drawer_tiles(tiles: impl IntoIterator<Item = Tile>) -> Vec<Tile> {
         if tile == Tile::Settings || fixed.contains(&tile) {
             continue;
         }
-        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation | Tile::SwapPageButtons) {
+        if !matches!(tile, Tile::Bluetooth | Tile::PageAnimation | Tile::SwapPageButtons | Tile::Sync) {
             if counted == MAX_DRAWER_TILES {
                 continue;
             }
@@ -559,6 +594,7 @@ mod tests {
         settings.normalize();
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
+        assert!(!settings.progress_sync.on, "progress sync is off");
         assert_eq!(settings.ui_font, None, "the interface font is Inter");
         assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
         // A minimum over the limit reads as the default; the limit itself stays.
@@ -571,6 +607,7 @@ mod tests {
             (settings.sleep_show, settings.sleep_order, settings.sleep_fit, settings.sleep_background),
             (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill, SleepBackground::Transparent)
         );
+        assert_eq!(settings.sleep_cover_fit, SleepFit::Fit, "sleep covers keep their bars by default");
         // Covers is disabled: a saved choice reads as Stack.
         let mut covers: Settings = serde_json::from_str(r#"{"folder_preview":"covers"}"#)?;
         covers.normalize();
@@ -619,8 +656,8 @@ mod tests {
                 Tile::Settings
             ]
         );
-        // The tiles only some Kindles show don't count toward the eight.
-        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","refresh","transfer","sleep"]}"#;
+        // The tiles not always shown don't count toward the eight.
+        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","sync","refresh","transfer","sleep"]}"#;
         assert_eq!(
             read(device_tiles)?,
             [
@@ -632,6 +669,7 @@ mod tests {
                 Tile::Orientation,
                 Tile::PageAnimation,
                 Tile::SwapPageButtons,
+                Tile::Sync,
                 Tile::Refresh,
                 Tile::Transfer,
                 Tile::Settings
@@ -865,6 +903,41 @@ mod tests {
         assert_eq!(serde_json::from_str::<Settings>(&json)?.text_shaping, TextShaping::FreeType);
         let full: Settings = serde_json::from_str(r#"{"text_shaping":"full"}"#)?;
         assert_eq!(full.text_shaping, TextShaping::Full);
+        Ok(())
+    }
+    #[test]
+    fn page_numbers_migrates_from_bars_and_round_trips() -> Result<()> {
+        let load = |json: &str| -> Result<Settings> {
+            let mut s: Settings = serde_json::from_str(json)?;
+            s.normalize();
+            Ok(s)
+        };
+        // Fresh default is Screen.
+        let mut fresh = Settings::default();
+        fresh.normalize();
+        assert_eq!(fresh.page_numbers(), PageNumbers::Screen);
+        // Missing field with BookPage (and no PageTotal) in a shown bar -> Book.
+        let migrated =
+            load(r#"{"page_layout":{"bottom":{"on":true,"slots":["chapter_title","book_page","percent"]}}}"#)?;
+        assert_eq!(migrated.page_numbers(), PageNumbers::Book);
+        // Both BookPage and PageTotal in shown bars -> Screen.
+        let both = load(
+            r#"{"page_layout":{"top":{"on":true,"slots":["book_page",null,null]},"bottom":{"on":true,"slots":[null,"page_total",null]}}}"#,
+        )?;
+        assert_eq!(both.page_numbers(), PageNumbers::Screen);
+        // BookPage only in a bar that is off -> Screen.
+        let hidden = load(
+            r#"{"page_layout":{"top":{"on":false,"slots":["book_page",null,null]},"bottom":{"on":true,"slots":[null,"percent",null]}}}"#,
+        )?;
+        assert_eq!(hidden.page_numbers(), PageNumbers::Screen);
+        // Explicit Screen stays Screen even with BookPage in a shown slot.
+        let explicit =
+            load(r#"{"page_numbers":"screen","page_layout":{"bottom":{"on":true,"slots":[null,"book_page",null]}}}"#)?;
+        assert_eq!(explicit.page_numbers(), PageNumbers::Screen);
+        // Round-trip.
+        let json = serde_json::to_string(&migrated)?;
+        assert!(json.contains(r#""page_numbers":"book""#), "{json}");
+        assert_eq!(load(&json)?.page_numbers(), PageNumbers::Book);
         Ok(())
     }
 }

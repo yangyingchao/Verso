@@ -2,9 +2,12 @@
 //! status. Every request must name the Kindle in its Host header; every API
 //! call needs the session cookie, and every write X-Verso-Request too.
 
+use crate::lock::MutexExt;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -13,6 +16,7 @@ use super::books::Books;
 use super::dictionaries::Dictionaries;
 use super::files::Files;
 use super::http::{Body, Method, Request, Response};
+use super::progress_sync::ProgressSync;
 use super::server::Handler;
 use super::translate::Translate;
 use super::upload::{err, read_json};
@@ -45,6 +49,8 @@ pub struct Context {
     pub files: Option<Files>,
     /// Translate tab handlers; None only in minimal unit tests.
     pub translate: Option<Translate>,
+    /// Sync tab handlers; None only in minimal unit tests.
+    pub progress_sync: Option<ProgressSync>,
 }
 
 pub struct Api {
@@ -60,7 +66,7 @@ impl Api {
     }
 
     fn auth(&self) -> MutexGuard<'_, Auth> {
-        self.auth.lock().unwrap_or_else(|e| e.into_inner())
+        self.auth.lock_unpoisoned()
     }
 
     /// The code the Kindle shows, and how often it has changed.
@@ -78,7 +84,7 @@ impl Api {
 
     fn host_ok(&self, request: &Request) -> bool {
         let Some(host) = request.header("host") else { return false };
-        let mut names = self.names.lock().unwrap_or_else(|e| e.into_inner());
+        let mut names = self.names.lock_unpoisoned();
         if auth::host_allowed(host, &names, self.cx.port) {
             return true;
         }
@@ -163,6 +169,8 @@ impl Api {
             (Method::Post, "/api/files/move") => self.files().map_or_else(not_found, |f| f.move_to(body)),
             (Method::Get, "/api/translate") => self.translate().map_or_else(not_found, |t| t.get()),
             (Method::Put, "/api/translate") => self.translate().map_or_else(not_found, |t| t.update(body)),
+            (Method::Get, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.get()),
+            (Method::Put, "/api/sync") => self.progress_sync().map_or_else(not_found, |s| s.update(body)),
             _ => not_found(),
         }
     }
@@ -181,6 +189,10 @@ impl Api {
 
     fn translate(&self) -> Option<&Translate> {
         self.cx.translate.as_ref()
+    }
+
+    fn progress_sync(&self) -> Option<&ProgressSync> {
+        self.cx.progress_sync.as_ref()
     }
 
     fn login(&self, request: &Request, body: &mut Body<'_>) -> Response {
@@ -262,7 +274,7 @@ fn page_policy() -> &'static str {
             let open = format!("<{tag}>");
             let start = page.find(&open).expect("the page has its inline block") + open.len();
             let end = start + page[start..].find(&format!("</{tag}>")).expect("the inline block ends");
-            format!("'sha256-{}'", base64(&Sha256::digest(&page.as_bytes()[start..end])))
+            format!("'sha256-{}'", STANDARD.encode(Sha256::digest(&page.as_bytes()[start..end])))
         };
         format!(
             "default-src 'none'; script-src {}; style-src {}; img-src data:; connect-src 'self'; \
@@ -271,23 +283,6 @@ fn page_policy() -> &'static str {
             hash("style")
         )
     })
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-        let n = u32::from(b[0]) << 16 | u32::from(b[1]) << 8 | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -299,15 +294,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
-
-    #[test]
-    fn encodes_base64() {
-        assert_eq!(base64(b""), "");
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
-        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-    }
 
     #[test]
     fn the_page_makes_no_requests_elsewhere() {
@@ -349,6 +335,7 @@ mod tests {
                 dictionaries: None,
                 files: None,
                 translate: None,
+                progress_sync: None,
             },
         ));
         let server = Server::start("127.0.0.1:0".parse().unwrap(), api.clone(), Timeouts::default()).unwrap();

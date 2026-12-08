@@ -134,7 +134,8 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     let toc: Vec<_> = (0..100)
         .map(|i| TocEntry { title: format!("Chapter {i}"), level: 1, page: i / 5, position: Position(format!("{i}")) })
         .collect();
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, 0, r.pages)));
+    let numbering = r.page_numbering();
+    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false)));
     let contents_page = |r: &Reader| match &r.overlay {
         Overlay::Contents(contents) => contents.visual_state().1.0,
         _ => panic!("Contents closed"),
@@ -372,16 +373,18 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(r.layout_at.is_none());
     assert!(commands.try_recv().is_err());
     r.settings_save_pending = false;
-    // On a PDF, external typography saves update stored typography without relayout or Command::Contrast.
+    // On a PDF, external typography and margin-only layout saves update stored settings without relayout.
     r.pdf = Some(PdfView::default());
     r.layout_at = None;
     settings.typography.size_pt = 24.0;
     settings.typography.contrast = 2;
     settings.page_layout = r.settings.page_layout.clone();
+    settings.page_layout.margins.top = 16;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.typography.size_pt, 24.0);
     assert_eq!(r.settings.typography.contrast, 2);
+    assert_eq!(r.settings.page_layout.margins.top, 16);
     assert!(r.layout_at.is_none());
     assert!(commands.try_recv().is_err());
     settings.typography.contrast = 3;
@@ -391,10 +394,29 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(r.layout_at.is_none());
     assert!(commands.try_recv().is_err());
     r.pdf = None;
-    // Returning from Settings syncs newly saved typography and page_layout immediately and redraws.
+    // Returning from Settings syncs newly saved typography, page_layout and page_numbers
+    // immediately, rebuilds an open Contents overlay, and redraws.
     r.layout_at = None;
+    r.pages = 25;
+    r.target = 7;
+    r.toc = vec![
+        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()) },
+        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()) },
+    ];
+    r.page_map = PageMap {
+        publisher: true,
+        entries: vec![
+            crate::document::PageMapEntry { page: 7, label: "12".into() },
+            crate::document::PageMapEntry { page: 20, label: "340".into() },
+        ],
+    };
+    r.open_contents(&theme);
+    let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
+    assert_eq!(contents.position(), "p. 8 / 25");
+    assert_eq!(contents.row_values(), vec![Some("1"), Some("8")]);
     settings.typography.size_pt = 18.0;
     settings.page_layout.bottom.on = true;
+    settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
     r.store.save_settings(&settings)?;
     let mut needs_redraw = false;
     r.on_return(&mut EventCx {
@@ -411,7 +433,67 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert!(needs_redraw);
     assert_eq!(r.settings.typography.size_pt, 18.0);
     assert!(r.settings.page_layout.bottom.on);
+    assert_eq!(r.settings.page_numbers(), crate::page_layout::PageNumbers::Book);
+    let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
+    assert_eq!(contents.position(), "p. 12 / 340");
+    assert_eq!(contents.row_values(), vec![None, Some("12")]);
     assert!(r.layout_at.is_some());
+    // Changing Page numbers also refreshes an open Highlights overlay on return.
+    r.annotations.ready = true;
+    r.annotations.collection.add(crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: "h1".into(),
+        book: "b".into(),
+        fingerprint: String::new(),
+        range: crate::document::TextRange { start: Position("a".into()), end: Position("b".into()) },
+        quotation: "Quoted text".into(),
+        created: "2026-01-01T00:00:00Z".into(),
+        chapter: "Chapter 1".into(),
+        note: None,
+        provenance: None,
+    });
+    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7 }];
+    test_cx(&theme, |cx| r.open_highlights(None, cx));
+    let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
+    assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 12")]);
+    settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_return(cx));
+    let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
+    assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 8 (book 12)")]);
+    // A relayout's Reply::Opened refreshes an open Highlights list so stale
+    // page numbers switch to "Locating…" while annotations re-resolve.
+    let mut opened_redraw = false;
+    r.receive(
+        Reply::Opened {
+            generation: r.cache.generation,
+            metadata: Metadata::default(),
+            toc: vec![],
+            page_map: r.page_map.clone(),
+            pages: 20,
+            current: 7,
+            part: 0,
+            lost: false,
+            pdf: None,
+        },
+        &mut EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now: Instant::now(),
+            toast: &mut None,
+            forced: &mut vec![],
+            needs_redraw: &mut opened_redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+        },
+    );
+    assert!(opened_redraw);
+    let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
+    assert_eq!(view.row_subs(), vec![Some("Chapter 1 · Locating…")]);
     // The new refresh interval applies to the next turns.
     let start = Instant::now();
     let modes: Vec<_> =

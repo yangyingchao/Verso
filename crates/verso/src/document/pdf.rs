@@ -18,7 +18,8 @@
 //! - **Drawing:** the part is rendered straight into the screen buffer, gray
 //!   or RGBA, in light polarity (dark mode flips it like text, so photos
 //!   become negatives; a comic's pages are drawn pre-flipped, so they show
-//!   as they are), then the contrast is applied as a gamma table.
+//!   as they are), then the contrast is applied as a gamma table. A gray
+//!   part of a page that draws images is dithered to the panel's grays.
 //! - **Search:** a hit's position names the part that shows it (valid for
 //!   the view it was found in); its rects come back through
 //!   `SelectionQuery::Boxes`, mapped through crop, scale and part.
@@ -39,6 +40,7 @@ use super::{
     Steps, TextRange, TocEntry, Typography,
 };
 use crate::geom::{Point, Rect};
+use crate::gfx::dither_row;
 use crate::page_layout::PageLayout;
 
 /// The resource store (decoded images, fonts, glyphs) of the open PDF's context.
@@ -247,10 +249,11 @@ pub fn parse_position(p: &Position) -> Option<(usize, usize)> {
 }
 
 /// The area of a `width` × `height` screen pages are drawn in: all of its
-/// width, and between the reader's top and bottom bars and margins.
+/// width, and between any enabled top and bottom bars or progress line
+/// (ignoring reflowable text margins).
 pub fn viewport(width: u32, height: u32, dpi: u32, layout: &PageLayout) -> Rect {
     let (w, h) = (width as i32, height as i32);
-    let g = layout.geometry(w, h, dpi as f32, 0);
+    let g = layout.fixed_geometry(w, h, dpi as f32);
     let (top, bottom) = (g.top.clamp(0, h / 4), g.bottom.clamp(0, h / 4));
     Rect::new(0, top, w, h - top - bottom)
 }
@@ -707,18 +710,23 @@ pub fn info(path: &Path, noun: &str) -> Result<Info> {
 }
 
 /// The PDF's cover: page 1 cropped to its content like a book page, fit
-/// inside `width` × `height`. Returns its size and RGBA pixels.
-pub fn cover(path: &Path, width: u32, height: u32) -> Result<(u32, u32, Vec<u8>)> {
+/// inside `width` × `height`, or filling it cropped centred when `fill` is
+/// true. Returns its size and RGBA pixels.
+pub fn cover(path: &Path, width: u32, height: u32, fill: bool) -> Result<(u32, u32, Vec<u8>)> {
     let pdf = Pdf::open(path, LIBRARY_STORE_BYTES)?;
     let (pw, ph) = pdf.page_size(0)?;
     ensure!(pw > 0.0 && ph > 0.0, "page 1 has no size");
     let found = pdf.content_box(0, (pw, ph), &mut Vec::new())?;
     let b = book_crop(1, &[(0, found)]).odd.unwrap_or(CropBox { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 });
     let (bw, bh) = ((b.right - b.left) * pw, (b.bottom - b.top) * ph);
-    let scale = (width as f32 / bw).min(height as f32 / bh);
+    let (sx, sy) = (width as f32 / bw, height as f32 / bh);
+    let scale = if fill { sx.max(sy) } else { sx.min(sy) };
     let w = ((bw * scale).round() as u32).clamp(1, width);
     let h = ((bh * scale).round() as u32).clamp(1, height);
-    let src = Rect::new((b.left * pw * scale).round() as i32, (b.top * ph * scale).round() as i32, w as i32, h as i32);
+    // Fill's overflow is cut off centred.
+    let x = b.left * pw * scale + ((bw * scale - w as f32) / 2.0).max(0.0);
+    let y = b.top * ph * scale + ((bh * scale - h as f32) / 2.0).max(0.0);
+    let src = Rect::new(x.round() as i32, y.round() as i32, w as i32, h as i32);
     let mut px = vec![255; w as usize * h as usize * 4];
     pdf.render(0, scale, src, 4, &mut px, 0, w as usize * 4)?;
     Ok((w, h, px))
@@ -940,14 +948,25 @@ impl PdfDocument {
         let images = self.pdf.render(self.page, part.scale, part.src, n, out, offset, stride)?;
         self.images.insert(self.page, images);
         let flip = if dark && self.comic { 0xff } else { 0 };
-        if self.gamma.is_none() && flip == 0 {
+        // Pictures on a gray screen are dithered to the panel's grays (the
+        // whole part: MuPDF only says whether the page drew any).
+        let dither = images && n == 1;
+        if self.gamma.is_none() && flip == 0 && !dither {
             return Ok(());
         }
-        let table: [u8; 256] = std::array::from_fn(|v| self.gamma.map_or(v as u8, |g| g[v]) ^ flip);
+        let gamma: [u8; 256] = std::array::from_fn(|v| self.gamma.map_or(v as u8, |g| g[v]));
+        let table: [u8; 256] = std::array::from_fn(|v| gamma[v] ^ flip);
         for row in 0..part.src.h as usize {
             let start = offset + row * stride;
             let line = &mut out[start..start + part.src.w as usize * n];
-            if n == 1 {
+            if dither {
+                // Dithered in light polarity, then flipped like the table.
+                line.iter_mut().for_each(|v| *v = gamma[*v as usize]);
+                dither_row(line, x as usize, y as usize + row);
+                if flip != 0 {
+                    line.iter_mut().for_each(|v| *v ^= flip);
+                }
+            } else if n == 1 {
                 line.iter_mut().for_each(|v| *v = table[*v as usize]);
             } else {
                 for px in line.chunks_exact_mut(n) {
@@ -1345,6 +1364,7 @@ mod tests {
         assert!(rows(0..viewport.y as usize), "nothing above the viewport");
         assert!(rows(viewport.bottom() as usize..h), "nothing below it");
         assert!(!d.page_info().unwrap().has_images);
+        assert!(gray.iter().any(|v| v % 17 != 0), "text keeps its smoothing grays");
 
         let mut rgba = vec![0u8; w * h * 4];
         d.draw_rgba(&mut rgba, w * 4, false).unwrap();
@@ -1362,6 +1382,7 @@ mod tests {
         let mut image = open("image.pdf", View::Page, (w as u32, h as u32));
         image.draw(&mut gray, w, false).unwrap();
         assert!(image.page_info().unwrap().has_images);
+        assert!(gray.iter().all(|v| v % 17 == 0), "a page with images is dithered to the panel's grays");
     }
 
     #[test]
@@ -1381,6 +1402,13 @@ mod tests {
                 let flipped = [255 - k[0], 255 - k[1], 255 - k[2], k[3]];
                 let shown = if comic && inside(i) { flipped } else { *k };
                 assert_eq!(*l, shown, "{name}: pixel {i}");
+            }
+            // Gray parts are dithered in light polarity, then flipped the same way.
+            let (mut light, mut dark) = (vec![0u8; w * h], vec![0u8; w * h]);
+            d.draw(&mut light, w, false).unwrap();
+            d.draw(&mut dark, w, true).unwrap();
+            for (i, (&l, &k)) in light.iter().zip(&dark).enumerate() {
+                assert_eq!(l, if comic && inside(i) { 255 - k } else { k }, "{name}: gray pixel {i}");
             }
         }
     }

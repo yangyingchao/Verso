@@ -50,22 +50,26 @@ impl Reader {
         }
         // The KOReader card's buttons answer it. A touch elsewhere counts as
         // Stay here, and does what it would have done anyway.
-        if self.koreader_card_visible()
-            && let Some(card) = self.koreader.card_mut()
+        if self.card_visible()
+            && let Some(card) = self.offer.card_mut()
         {
             match card.on_gesture(&g) {
                 (true, answer) => {
                     cx.redraw(); // pressed feedback
                     if let Some(answer) = answer {
-                        self.koreader_answer(answer, Some(cx));
+                        self.offer_answer(answer, Some(cx));
                     }
                     return Action::None;
                 }
                 (false, _) if !matches!(g, Gesture::Down(_) | Gesture::Move(_)) => {
-                    self.koreader_answer(koreader::Answer::Stay, Some(cx));
+                    self.offer_answer(offer::Answer::Stay, Some(cx));
                 }
                 (false, _) => {}
             }
+        }
+        // Touches on the pills never turn pages or select text.
+        if self.pill_gesture(&g, cx) {
+            return Action::None;
         }
         if let Gesture::Down(p) = g {
             self.back_touch = self.back_visible() && self.back_rect.contains(p);
@@ -331,7 +335,8 @@ impl Reader {
             }
             Overlay::Highlights(view) => {
                 cx.redraw();
-                if let Some(event) = view.gesture(&g, &self.annotations, &self.page_map, cx.theme) {
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                if let Some(event) = view.gesture(&g, &self.annotations, numbering, cx.theme) {
                     self.annotation_event(event, cx);
                 }
             }
@@ -365,27 +370,29 @@ impl Reader {
                         };
                     }
                     Some(MenuEvent::Close) => self.overlay = Overlay::None,
-                    Some(MenuEvent::Contents) => {
-                        self.overlay = Overlay::Contents(Box::new(Contents::new(
-                            cx.theme,
-                            self.screen,
-                            &self.toc,
-                            self.target,
-                            self.pages,
-                        )))
-                    }
+                    Some(MenuEvent::Contents) => self.open_contents(cx.theme),
                     Some(MenuEvent::Search) => self.open_search(None, cx),
                     Some(MenuEvent::Bookmark) => self.toggle_bookmark(false, true, cx),
                     Some(MenuEvent::Notes) => self.open_highlights(None, cx),
                     Some(MenuEvent::Text) if self.pdf.is_some() => self.page_view(cx.theme),
                     Some(MenuEvent::Text) => self.text(cx.theme),
                     Some(MenuEvent::Layout) => {
-                        self.overlay = Overlay::Layout(Box::new(LayoutView::new(
-                            cx.theme,
-                            self.screen,
-                            &self.settings.page_layout,
-                            &self.settings.typography,
-                        )))
+                        let view = if self.pdf.is_some() {
+                            LayoutView::for_fixed_page(
+                                cx.theme,
+                                self.screen,
+                                &self.settings.page_layout,
+                                &self.settings.typography,
+                            )
+                        } else {
+                            LayoutView::new(
+                                cx.theme,
+                                self.screen,
+                                &self.settings.page_layout,
+                                &self.settings.typography,
+                            )
+                        };
+                        self.overlay = Overlay::Layout(Box::new(view));
                     }
                     Some(MenuEvent::QuickSettings) => {
                         self.overlay = Overlay::None;

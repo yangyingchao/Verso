@@ -14,6 +14,7 @@
 
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
+use super::dither::{dither_row, dither_row_from};
 use crate::geom::Rect;
 use crate::platform::Orientation;
 
@@ -418,13 +419,13 @@ impl Canvas {
         // Integer-coordinate rounded fills have exact pixel-aligned straight
         // sides between the two corner bands. Fill the straight middle directly
         // with `fill_rect` and only rasterize the top and bottom corner bands
-        // through tiny-skia (with a 1 px outset + 2 px margin matching draw_path).
+        // through tiny-skia (draw_path's 1 px outset plus a 2 px margin).
         let bounds = Rect::new(rect.x - 1, rect.y - 1, rect.w + 2, rect.h + 2);
         let Some(area) = bounds.intersect(&self.bounds()) else { return };
         let top_end = ((rect.y as f32 + rad + 3.0).ceil() as i32).clamp(area.y, area.bottom());
         let bottom_start = ((rect.bottom() as f32 - rad - 3.0).floor() as i32).clamp(area.y, area.bottom());
         if top_end >= bottom_start {
-            self.draw_path(&path, None, gray, Some(radius));
+            self.draw_path(&path, None, gray);
             return;
         }
         self.fill_rect(Rect::new(rect.x, top_end, rect.w, bottom_start - top_end), gray);
@@ -466,7 +467,7 @@ impl Canvas {
         let Some(path) = rounded_path(inner, rad) else { return };
         let stroke = Stroke { width, ..Stroke::default() };
         if !integer_width {
-            self.draw_path(&path, Some(&stroke), gray, None);
+            self.draw_path(&path, Some(&stroke), gray);
             return;
         }
         // Integer-width outlines (rounded, or square 1 px hairlines and small
@@ -481,7 +482,7 @@ impl Canvas {
         let top_end = ((inner.top() + rad + half + 2.0).ceil() as i32).clamp(area.y, area.bottom());
         let bottom_start = ((inner.bottom() - rad - half - 2.0).floor() as i32).clamp(area.y, area.bottom());
         if top_end >= bottom_start {
-            self.draw_path(&path, Some(&stroke), gray, None);
+            self.draw_path(&path, Some(&stroke), gray);
             return;
         }
         let paint = paint(gray);
@@ -521,19 +522,19 @@ impl Canvas {
         let Some(path) = rounded_path(inner, rad) else { return };
         let Some(dash) = tiny_skia::StrokeDash::new(vec![dash.max(1.0), dash.max(1.0)], 0.0) else { return };
         let stroke = Stroke { width, dash: Some(dash), ..Stroke::default() };
-        self.draw_path(&path, Some(&stroke), gray, None);
+        self.draw_path(&path, Some(&stroke), gray);
     }
 
     pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, gray: u8) {
         if let Some(path) = PathBuilder::from_circle(cx, cy, r) {
-            self.draw_path(&path, None, gray, None);
+            self.draw_path(&path, None, gray);
         }
     }
 
     /// Strokes a circle *inside* radius `r`.
     pub fn stroke_circle(&mut self, cx: f32, cy: f32, r: f32, width: f32, gray: u8) {
         if let Some(path) = PathBuilder::from_circle(cx, cy, r - width / 2.0) {
-            self.draw_path(&path, Some(&Stroke { width, ..Stroke::default() }), gray, None);
+            self.draw_path(&path, Some(&Stroke { width, ..Stroke::default() }), gray);
         }
     }
 
@@ -545,13 +546,13 @@ impl Canvas {
         }
         pb.close();
         if let Some(path) = pb.finish() {
-            self.draw_path(&path, None, gray, None);
+            self.draw_path(&path, None, gray);
         }
     }
 
     /// Seed shape-sized RGBA surfaces with the opaque destination before using
     /// the existing rasterizer, preserving antialiasing and blend rounding.
-    fn draw_path(&mut self, path: &Path, stroke: Option<&Stroke>, gray: u8, corner_radius: Option<f32>) {
+    fn draw_path(&mut self, path: &Path, stroke: Option<&Stroke>, gray: u8) {
         let b = path.bounds();
         let outset = stroke.map_or(1.0, |s| s.width / 2.0 + 1.0);
         let x = (b.left() - outset).floor() as i32;
@@ -559,38 +560,17 @@ impl Canvas {
         let bounds = Rect::new(x, y, (b.right() + outset).ceil() as i32 - x, (b.bottom() + outset).ceil() as i32 - y);
         let Some(area) = bounds.intersect(&self.bounds()) else { return };
         // Never split a curve across surfaces: clipping the middle of a curve
-        // changes tiny-skia's subdivision and can change edge coverage. Rounded
-        // fills have two curved caps and a straight middle. Circles and strokes
-        // stay in a single shape-sized surface: shifting a stroked cap to a
-        // separate surface can also change edge coverage through rounding.
-        let (mut top_end, bottom_start) = if let Some(radius) = corner_radius {
-            let radius = radius.max(0.0).min(b.width() / 2.0).min(b.height() / 2.0);
-            ((b.top() + radius + outset + 2.0).ceil() as i32, (b.bottom() - radius - outset - 2.0).floor() as i32)
-        } else {
-            (area.bottom(), area.bottom())
-        };
-        if top_end >= bottom_start {
-            top_end = area.bottom();
-        }
+        // changes tiny-skia's subdivision and can change edge coverage, and
+        // shifting a stroked cap to a separate surface can also change it
+        // through rounding. (`fill_rounded_rect` fills its straight middle
+        // itself and only comes here when there is none.)
         let paint = paint(gray);
         if let Pixels::Rgba(_) = self.pixels {
             // Nothing to copy: tiny-skia draws straight into the rows.
             self.rasterize_path(area, path, stroke, &paint);
             return;
         }
-        let mut top = area.y;
-        while top < area.bottom() {
-            let end = if top < top_end {
-                top_end
-            } else if top < bottom_start {
-                (top + SHAPE_ROWS as i32).min(bottom_start)
-            } else {
-                area.bottom()
-            }
-            .min(area.bottom());
-            self.rasterize_path(Rect::new(area.x, top, area.w, end - top), path, stroke, &paint);
-            top = end;
-        }
+        self.rasterize_path(area, path, stroke, &paint);
         self.trim_shape_rgba();
     }
 
@@ -691,8 +671,22 @@ impl Canvas {
 
     /// Copies an 8-bit grayscale picture (`stride` bytes per row) onto the
     /// canvas, pre-flipping pixels when `self.dark` is true so copying to the
-    /// panel restores the picture unchanged.
+    /// panel restores the picture unchanged. A gray canvas dithers it to the
+    /// panel's grays.
     pub fn blit_gray_picture(&mut self, rect: Rect, src: &[u8], stride: usize) {
+        let Some(r) = rect.intersect(&self.bounds()) else { return };
+        if matches!(self.pixels, Pixels::Rgba(_)) {
+            return self.blit_gray_inner(rect, src, stride, self.dark);
+        }
+        let flip = if self.dark { 0xff } else { 0 };
+        let src = |i: usize| &src[source_at(rect, r, stride, i)..][..r.w as usize];
+        let (x, y) = (r.x as usize, r.y as usize);
+        self.rows_mut(r, |i, row| dither_row_from(row, src(i), x, y + i, flip), |_, _| {});
+    }
+
+    /// `blit_gray_picture` for a picture already dithered to the panel's
+    /// grays (`dither_picture`), copied as it is.
+    pub fn blit_dithered_gray_picture(&mut self, rect: Rect, src: &[u8], stride: usize) {
         self.blit_gray_inner(rect, src, stride, self.dark);
     }
 
@@ -715,16 +709,21 @@ impl Canvas {
     /// Copies a 24-bit RGB picture (`stride` pixels per row) onto the canvas,
     /// pre-flipping pixels when `self.dark` is true (on `Gray8`, flipping after
     /// `luma` to avoid 1-LSB truncation drift) so copying to the panel restores
-    /// the picture unchanged.
+    /// the picture unchanged. A gray canvas dithers it to the panel's grays.
     pub fn blit_rgb_picture(&mut self, rect: Rect, src: &[u8], stride: usize) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let flip = if self.dark { 0xff } else { 0 };
         let src = |i: usize| &src.as_chunks::<3>().0[source_at(rect, r, stride, i)..][..r.w as usize];
+        let (x, y) = (r.x as usize, r.y as usize);
         self.rows_mut(
             r,
             |i, row| {
                 for (out, px) in row.iter_mut().zip(src(i)) {
-                    *out = luma(px[0], px[1], px[2]) ^ flip;
+                    *out = luma(px[0], px[1], px[2]);
+                }
+                dither_row(row, x, y + i);
+                if flip != 0 {
+                    row.iter_mut().for_each(|v| *v ^= flip);
                 }
             },
             |i, row| {
@@ -739,7 +738,7 @@ impl Canvas {
     /// black (`channels` 1 for gray, 3 for RGB, `stride` pixels per row) and
     /// `alpha` how much of each pixel is the picture. Blended as the panel
     /// shows it, pre-flipped when `self.dark` is true, like the other
-    /// pictures.
+    /// pictures, and dithered on a gray canvas.
     pub fn blend_picture(&mut self, rect: Rect, src: &[u8], channels: usize, alpha: &[u8], stride: usize) {
         let Some(r) = rect.intersect(&self.bounds()) else { return };
         let flip = if self.dark { 0xff } else { 0 };
@@ -753,6 +752,7 @@ impl Canvas {
             let s = source_at(rect, r, stride, i);
             (&src[s * channels..(s + n) * channels], &alpha[s..s + n])
         };
+        let (x, y) = (r.x as usize, r.y as usize);
         self.rows_mut(
             r,
             |i, row| {
@@ -762,7 +762,12 @@ impl Canvas {
                         1 => src[j],
                         _ => luma(src[3 * j], src[3 * j + 1], src[3 * j + 2]),
                     };
-                    *out = over(gray, *out, alpha[j]);
+                    // In the panel's polarity, so the dither sees what it shows.
+                    *out = over(gray, *out, alpha[j]) ^ flip;
+                }
+                dither_row(row, x, y + i);
+                if flip != 0 {
+                    row.iter_mut().for_each(|v| *v ^= flip);
                 }
             },
             |i, row| {

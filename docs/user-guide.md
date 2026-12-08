@@ -172,15 +172,20 @@ time the Kindle wakes.
   The rest follow, ordered by the first number in their file name or title.
   When only some books of a series have this metadata, check that the order
   looks right. To show series numbers on covers, turn on **Settings → Library →
-  Series numbers on covers**.
+  Covers → Series numbers on covers**.
 - **Navigation:** tap a folder to open it, and the back arrow to go up. Tap the
   current path to see the folder's full location. Swipe, or tap the pager
   arrows, to turn pages. They wrap around: ‹ on the first page goes to the
   last. Tap the outlined page counter (`1 / N`) for a **Go to page** slider.
-- **Folder previews** (**Settings → Library → Folder previews**):
-  - **Stack** (default): three covers, with the book you read last in front.
-  - **Latest**: the cover of the book you read last, under a folder tab.
-  - **Icon**: a folder icon with the number of books.
+- **Covers** (**Settings → Library → Covers**):
+  - **Folder previews**: **Stack** (default, three covers with the book you read
+    last in front), **Latest** (the cover of the book you read last under a
+    folder tab), or **Icon** (a folder icon with the number of books).
+  - **Stretch covers to fill** (off by default): stretches book covers to fill
+    their 2:3 frame without margins, instead of keeping their original aspect
+    ratio.
+  - **Series numbers on covers** (on by default): shows each book's series
+    number in the top-right corner of its cover.
 - **Progress bars** appear under covers, and under rows in List view. In
   **Settings → Library → Progress bars**, choose a **Style**: *Solid* (default)
   or *Dotted*, where the read part shows as larger dots. **Bar length follows
@@ -230,8 +235,8 @@ matter: `di tim` finds *Đi tìm*, and `елка` finds *Ёлка*.
 The touch keyboard types in **English** by default. Verso also has **Deutsch**,
 **Dansk**, **Norsk**, **Svenska / Suomi** (one layout for Swedish and Finnish),
 **Русский** and **Українська** layouts. Turn the ones you want on in
-**Settings → Reading → Keyboard layouts**. The globe key then switches between
-the layouts you turned on. The keyboard has Shift
+**Settings → Display → Interface → Keyboard layouts**. The globe key then
+switches between the layouts you turned on. The keyboard has Shift
 (double-tap it for Caps Lock), `123` and `ABC` to switch to symbols and back,
 cursor arrows (`←` and `→`) and a submit key.
 
@@ -344,14 +349,22 @@ opening. Amazon's AZW3, KFX and MOBI books aren't supported.
   extension (1.6.0 or later), and map them to *Next page* and *Previous page*
   on its **Auto** tab. Mappings on its **Kindle** tab either don't reach Verso
   or follow your tap zones.
+- **Page turn animation** (**Settings → Display**, off by default): when on,
+  a page swipes in from the side as it turns. The setting is only on Kindles
+  with a MediaTek chip: Paperwhite 5 and 6, Colorsoft, Basic 4 and 5, and the
+  Scribes. Page turns that flash, such as chapter starts, pages with pictures
+  and the periodic full refresh, don't animate. In dark mode, some Kindles play
+  the animation and others, such as the Paperwhite 6, turn the page without
+  it. The Colorsoft never animates dark pages.
 - **Bookmark corner:** tapping the top-right corner adds or removes a bookmark
   on the page. You can turn this off in **Settings → Reading → Tap zones**.
-- **Confirm before exiting** (**Settings → Reading**, off by default): when on,
+- **Confirm before exiting** (**Settings → Advanced**, off by default): when on,
   Exit asks before leaving, and offers to stop the SSH server if it is running.
   When off, SSH keeps running after you exit.
 - **Back pill:** after you jump somewhere (from Contents, Notes, the chapter
   arrows, the slider or a link), a `← Back to p. N` pill takes you back in one
-  tap. It goes away once you turn pages again.
+  tap. It follows **Settings → Reading → Page numbers** and goes away once you
+  turn pages again.
 
 ### Top Drawer
 
@@ -382,6 +395,8 @@ Reader Menu.
     **Settings → Display**. It switches that setting on or off.
   - **Swap keys**, on Kindles with page buttons. It switches **Settings →
     Reading → Swap page buttons** on or off.
+  - **Sync**, while progress sync isn't Off. It works like **Sync now** in
+    **Settings → Reading → Progress sync**, and a message shows the result.
 
 Choose and order the tiles in **Settings → Display → Interface → Top Drawer**. Tap a tile's
 number to turn it off, ▲ or ▼ to move it, or a tile under **More tiles** to add
@@ -422,23 +437,24 @@ a remote may disconnect for a moment when Wi-Fi turns off.
 
 - **Reader Menu:** the top bar has back, the book's title, the **Bookmark
   ribbon**, **Search**, the light and the battery. The bottom panel shows your
-  progress and a slider to jump through the book, with chapter buttons (`‹`
-  and `›`). Below them are two pairs of buttons: **Contents** and **Notes**,
-  and **Aa** and **Layout**. **Aa** opens **Text**, or **Page view** for PDFs and
-  comics.
+  progress (using your **Page numbers** setting) and a slider to jump through
+  the book, with chapter buttons (`‹` and `›`). Below them are two pairs of
+  buttons: **Contents** and **Notes**, and **Aa** and **Layout**. **Aa** opens
+  **Text**, or **Page view** for PDFs and comics.
 - **Contents:** the table of contents is indented by level and spread over
   pages. It opens at the entry you're reading, which is marked with a bar, and
-  shows your current page. A table longer than two pages opens folded to the
-  top level, except around the entry you're reading. Tap `▸` or `▾` to open or
-  fold a section, and tap a title to go there.
+  shows your current page. Entry numbers and your current page follow
+  **Settings → Reading → Page numbers**. A table longer than two pages opens
+  folded to the top level, except around the entry you're reading. Tap `▸` or
+  `▾` to open or fold a section, and tap a title to go there.
 - **Search in book:** matches appear as they're found, each with its chapter,
-  page and surrounding text. Tap a match to jump to it and step between results
-  from the bar at the bottom. Tap `⌄` (**Fold**) or swipe down to tuck the bar
-  away so the whole page shows. The page's bottom bar then shows your search
-  and `‹ 10 of 200 ›`, so you can keep stepping through matches. Tap **Show
-  bar** or swipe up from the bottom edge to bring the search bar back (if
-  you've turned the page's bottom bar off, a short line on the bottom edge
-  marks where to tap).
+  page (following **Page numbers**) and surrounding text. Tap a match to jump
+  to it and step between results from the bar at the bottom. Tap `⌄` (**Fold**)
+  or swipe down to tuck the bar away so the whole page shows. The page's bottom
+  bar then shows your search and `‹ 10 of 200 ›`, so you can keep stepping
+  through matches. Tap **Show bar** or swipe up from the bottom edge to bring
+  the search bar back (if you've turned the page's bottom bar off, a short line
+  on the bottom edge marks where to tap).
 - **Footnotes and links:** tapping a footnote marker opens the note in a
   **Note** sheet, with pages if it's long. **Go to note** shows the full passage
   in the book. Other links inside the book jump straight to their target, and
@@ -484,6 +500,10 @@ books reopen instantly.
   - **Format tab:** **Word spacing** (50 to 200%), **Alignment** (the book's
     own, *Left* or *Justify*) and **Paragraphs** (the book's own, *Indent*,
     *Spaced* or *Both*). Hold `−` or `+` beside a number to keep changing it.
+  - **Book margins** (on the Format tab, on by default): many books add page
+    margins of their own on top of Verso's. Turn this off to remove them, so
+    that only the margins you set in **Layout** apply. Margins the book puts on
+    individual parts, such as quotations, stay.
 - **Page view**, for PDFs and comics: open it from the Reader Menu. Verso
   remembers it for each book.
   - **View:** *Page* fits the whole page on the screen. *Width* fills the
@@ -500,20 +520,30 @@ books reopen instantly.
     or book title, pages or time left, percent, clock or battery) or *Nothing*.
     *Book page* shows the publisher's page numbers when the EPUB has them, and
     otherwise steady pages of about 1,024 characters that don't change with
-    your font settings. Time-left estimates learn how fast you read.
+    your font settings. The bar items stay independent of **Page numbers**, so
+    you can still show screen pages, book pages, or both in the bars. Time-left
+    estimates learn how fast you read.
   - **Progress line:** *Off*, *Top* or *Bottom* (default), with optional
     **Chapter marks**. It runs in a thin strip between the text and that edge's
     bar, or on its own when the bar is off. The bars sit close to the screen
     edge, so they take little room from the text.
   - **Margins:** Side (default 3 mm), Top (default 2 mm) and Bottom (default
     2 mm), each from 2 to 20 mm. **Reset** brings back the defaults. In
-    landscape, the text column is centred.
+    landscape, the text column is centred. PDFs and comics ignore text margins,
+    leaving space only for enabled bars and the progress line.
+- **Page numbers** (**Settings → Reading → Page numbers**) chooses whether
+  Contents, the Reader Menu, the Notes list, Search results and the Back pill
+  show *Screen pages* (default) or *Book pages*. *Book pages* uses the
+  publisher's page numbers when the book has them, and otherwise steady pages
+  of about 1,024 characters. Front matter before the first numbered page leaves
+  the page number blank rather than mixing in screen pages. PDFs and comics
+  always show screen pages.
 - **Full page refresh** (**Settings → Display → Full page refresh**) sets how
   often the whole screen flashes as you turn pages, which clears ghosting:
   *Every page*, *Every 6*, *Every 12* or *Never* (default). Chapter starts and
   images always flash, and when you flip pages quickly, the regular flashes
   wait until you stop. Dark mode has its own refresh settings, described under
-  **Display** in section 10.
+  **Display** in section 11.
 - **Text shaping** (**Settings → Advanced**) takes effect the next time you
   open a book:
   - *Light* (default): even letter spacing, without ligatures.
@@ -711,6 +741,10 @@ when you exit to connect over USB, or after 10 minutes without activity.
   Deleting a library folder or a KOReader folder asks you to confirm twice.
 - **Translate:** pick the translation service, and paste or remove a DeepL key.
   The page isn't encrypted, so only do this on a network you trust.
+- **Sync:** paste the address, username and password of your progress sync
+  server. Verso keeps only a hash of the password, and the page never shows it
+  again. Turn sync on and choose the server on the Kindle, in **Settings →
+  Reading → Progress sync**. The same network warning applies.
 
 ---
 
@@ -738,7 +772,96 @@ imported, or bring back items you removed in Verso.
 
 ---
 
-## 9. Updates, downloads and rollback
+## 9. Syncing your reading position
+
+Progress sync keeps your place in a book the same on every device that reads
+against the same server: Verso on this Kindle, KOReader on another reader, and
+BookOrbit's web reader in a browser. Only reading positions are synced. Books,
+highlights, bookmarks and reading statistics never leave the Kindle.
+
+Turn it on in **Settings → Reading → Progress sync** by setting **Sync** to
+**On**. The page then shows the two directions of sync, each **Automatic** (the
+default) or **Manual**:
+
+- **Check the server** looks for a place in the book that another device read
+  further to.
+- **Send my position** sends your place in the book to the server.
+
+Below them are the **Server** page, the **Sync options** page and **Sync now**.
+**Sync now** sends your place in the open book, sends any other positions that
+haven't been sent yet, and checks the open book. The line under it shows the last result. Turning sync Off keeps your
+choices for when you turn it on again.
+
+On the **Server** page:
+
+- **Server:** *BookOrbit* (add `/api/v1/koreader` to its address for you),
+  *KOReader* (the public server KOReader's own plugin uses), or *Other* for any
+  server that speaks the same protocol.
+- **Address, username and password:** create the account on the server itself
+  (in BookOrbit's settings, or in KOReader for the public server); Verso never
+  creates one. The password is saved only as a hash, never itself. **Test
+  connection** checks the address and login without syncing. If the server
+  says the login is wrong, automatic sync waits until you change it.
+
+You can also paste the address, username and password from a phone or computer
+in the Wi-Fi transfer web app's **Sync** tab, which never shows them again.
+
+With **Check the server** on Automatic, Verso checks when you open a book and
+when the Kindle wakes with a book open. With **Send my position** on Automatic,
+it sends your position when you close the book, when the Kindle sleeps, and
+while you read. Sends while you read only use Wi-Fi that's already connected.
+Sleep never waits for the network. Positions that couldn't be sent wait, and go
+out the next time Wi-Fi connects or the Kindle wakes. A direction on **Manual**
+does nothing by itself: **Sync now**, in Settings or as a Top Drawer tile, does
+both a send and a check.
+
+The **Sync options** page sets when the Automatic directions run:
+
+- **Check when a book opens** and **Check when the Kindle wakes** are both on by
+  default. With both off, only **Sync now** checks.
+- **Send while reading** sets how often your position is sent while you read:
+  *Off*, *1 min*, *5 min* (the default) or *15 min*. The send happens on the
+  first page turn after that time. Closing the book and sleeping always send.
+- **Turn Wi-Fi on to sync** works with Automatic Wi-Fi (**Settings → Wi-Fi &
+  transfer**). Opening, waking and closing a book turn Wi-Fi on for the sync
+  when the battery is at the level you pick or charging: *Never*, *10%+*,
+  *20%+* (the default), *30%+* or *Always*. Wi-Fi goes off again about 3
+  minutes later. **Sync now** always turns Wi-Fi on. Without Automatic Wi-Fi,
+  this option is greyed out and sync uses Wi-Fi only when it's already on.
+
+When another device read further, Verso shows the same card KOReader's own
+progress check uses: *"Phone: p. 214 · 62% · 2 hours ago"*, with **Stay here**
+and **Go there**. An answer that arrives after you've turned the page, or after
+the Kindle wakes, shows as a small pill over the page instead, which goes away
+on the next turn. Verso never jumps on its own: **Go there** is the only thing
+that moves you, and it leaves a way back.
+
+Verso never overwrites a position another device read further to. When a send
+stops for that reason, Verso remembers the other device's position. It offers
+it the next time you open the book, even with checking on Manual or without a
+network.
+
+The first **Sync now** for an account also sends the position of every book
+you've opened before, the most recently opened first. Books that another device
+read further are skipped and show the card when you next open them. Later taps
+send only what changed. After you switch to another server or account, its
+first **Sync now** sends all your books again.
+
+A book is matched by its content, not its name: the server compares the first
+few kilobytes of the file, so only byte-identical copies of the same book sync
+with each other. On a plain kosync server that's all it takes. BookOrbit syncs
+only books uploaded to its own library, so upload the book there too. Verso
+skips a book BookOrbit doesn't have and goes on with the others. Only EPUB,
+PDF, CBZ and CBT books sync.
+
+An `http://` address (one without encryption) works, with a warning under the
+field: your login and reading positions can be read on the network. Only
+progress sync accepts such an address; everything else in Verso that talks to
+a server stays encrypted.
+
+---
+
+## 10. Updates, downloads and rollback
 
 Verso checks for updates at `updates.verso-reader.app`, a mirror of the
 GitHub Releases, over HTTPS. It checks when it starts and when the Kindle
@@ -811,7 +934,7 @@ and others the next time you open them.
 
 ---
 
-## 10. Settings, sleep screen and problem reports
+## 11. Settings, sleep screen and problem reports
 
 **Settings** (the gear on Home and Library, or in the Top Drawer) groups
 everything into eight pages, each showing a summary of its current settings:
@@ -826,9 +949,9 @@ tap Back to return to the results.
 Two pages are worth a note:
 
 - **Display** has orientation, full page refresh, [Sleep screen](#sleep-screen)
-  and **Interface**. Interface has the interface font, the
-  [Top Drawer](#top-drawer) tiles and **Dark mode**. Text sheets never flash in
-  dark mode, which has its own page, with an on/off switch and these settings:
+  and **Interface**. Interface has the interface font, **Dark mode**, the
+  [Top Drawer](#top-drawer) tiles and the keyboard layouts. Text sheets never
+  flash in dark mode, which has its own page, with an on/off switch and these settings:
   - **Preset:** *Fewer flashes*, *Balanced* (default) or *Less ghosting*. *Less
     ghosting* gives cleaner page updates, with more flicker, on screens that
     support it. A preset sets the next three rows; if you change them yourself,
@@ -872,6 +995,10 @@ screen**:
 - **Show:** *Book cover* (default), *Pictures*, or *Cover while reading*, which
   shows the cover if the Kindle goes to sleep in a book, and a picture
   otherwise.
+- **Fill the screen with the cover:** off by default, so the whole cover shows
+  with bars on two sides. Turn it on to enlarge the cover until it fills the
+  screen. Covers seldom have the screen's shape, so a little of the cover's top
+  and bottom, or of its sides, is cut off.
 - **Order:** *Shuffle* (default), which shows every picture once before any
   repeats, or *In order*, by file name.
 - **Fit:** *Fill* (default), which crops a picture to fill the screen, or
@@ -907,7 +1034,7 @@ read through the text file before sharing it publicly.
 
 ---
 
-## 11. Known limitations in 0.2
+## 12. Known limitations in 0.2
 
 - **Text files and KOReader:** KOReader lays a `.txt` out as preformatted text, so
   its reading position can't be matched in Verso. Verso doesn't offer or import

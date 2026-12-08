@@ -16,7 +16,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Result;
 
-use crate::page_layout::PageLayout;
+use crate::page_layout::{PageLayout, PageNumbers};
 use verso_dict::Lexicon;
 
 pub use crengine::{CreDocument, CreEngine};
@@ -110,6 +110,8 @@ pub struct Typography {
     pub hyphenate: bool,
     /// The book's own CSS (sizes, indents, colours); off uses only Verso's.
     pub book_styles: bool,
+    /// The book's own page margins (on `body`); off leaves only Verso's.
+    pub book_margins: bool,
     /// The old Narrow/Normal/Wide preset, read once to migrate settings into
     /// `PageLayout` and never written again.
     #[serde(rename = "margins", skip_serializing)]
@@ -130,6 +132,7 @@ impl Default for Typography {
             alignment: Alignment::Book,
             hyphenate: true,
             book_styles: true,
+            book_margins: true,
             legacy_margins: None,
         }
     }
@@ -346,8 +349,9 @@ impl PageMap {
 
     /// The last entry's label when it is a plain ASCII number (e.g. `"340"`).
     pub fn total_label(&self) -> Option<&str> {
-        let last = self.entries.last()?.label.as_str();
-        (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())).then_some(last)
+        let last = strip_label_prefix(self.entries.last()?.label.as_str());
+        (!last.is_empty() && last.len() <= MAX_PAGE_LABEL_CHARS && last.bytes().all(|b| b.is_ascii_digit()))
+            .then_some(last)
     }
 
     /// First and last book-page labels visible on 0-based `screen_page`,
@@ -368,16 +372,25 @@ impl PageMap {
     /// Book page label(s) for `screen_page`: `"12"` or `"12–13"`.
     pub fn format_page(&self, screen_page: usize) -> Option<String> {
         let (first, last) = self.labels_on(screen_page)?;
-        Some(if first == last { first.to_string() } else { format!("{first}–{last}") })
+        let first = clean_label(first);
+        let last = clean_label(last);
+        if first.is_empty() || last.is_empty() {
+            return None;
+        }
+        Some(if first == last { first } else { format!("{first}–{last}") })
     }
 
     /// Status-bar form for `screen_page`: `"12 / 340"`, `"12–13 / 340"`, or
     /// `"iv"` when the active label or total is non-numeric.
     pub fn format_bar(&self, screen_page: usize) -> Option<String> {
         let (first, last) = self.labels_on(screen_page)?;
-        let page = if first == last { first.to_string() } else { format!("{first}–{last}") };
+        let first = clean_label(first);
+        let last = clean_label(last);
+        if first.is_empty() || last.is_empty() {
+            return None;
+        }
+        let page = if first == last { first } else { format!("{first}–{last}") };
         if let Some(total) = self.total_label()
-            && !last.is_empty()
             && last.bytes().all(|b| b.is_ascii_digit())
         {
             Some(format!("{page} / {total}"))
@@ -385,6 +398,119 @@ impl PageMap {
             Some(page)
         }
     }
+
+    /// Label for one point (Contents entry, search hit, highlight, return
+    /// label): 1-based screen page in `Screen` mode or with an empty map;
+    /// the first cleaned book-page label on `screen_page` in `Book` mode
+    /// (`None` before the first marker).
+    pub fn point_label(&self, mode: PageNumbers, screen_page: usize) -> Option<String> {
+        if mode == PageNumbers::Screen || self.is_empty() {
+            return Some((screen_page + 1).to_string());
+        }
+        let (first, _) = self.labels_on(screen_page)?;
+        let label = clean_label(first);
+        (!label.is_empty()).then_some(label)
+    }
+
+    /// Label for the current reading position (Contents header, Reader Menu):
+    /// `"N / total"` in `Screen` mode or with an empty map; `format_bar`
+    /// (`"12–13 / 340"` or `"iv"`, `None` before the first marker) in `Book`
+    /// mode. Returns `None` while `screen_pages == 0`.
+    pub fn position_label(&self, mode: PageNumbers, screen_page: usize, screen_pages: usize) -> Option<String> {
+        if screen_pages == 0 {
+            return None;
+        }
+        let page = screen_page.min(screen_pages - 1);
+        if mode == PageNumbers::Screen || self.is_empty() {
+            return Some(format!("{} / {screen_pages}", page + 1));
+        }
+        self.format_bar(page)
+    }
+}
+
+/// Page-number inputs shared by UI that formats page labels.
+#[derive(Clone, Copy)]
+pub struct PageNumbering<'a> {
+    pub map: &'a PageMap,
+    pub mode: PageNumbers,
+}
+
+impl PageNumbering<'_> {
+    pub fn point_label(self, screen_page: usize) -> Option<String> {
+        self.map.point_label(self.mode, screen_page)
+    }
+
+    pub fn position_label(self, screen_page: usize, screen_pages: usize) -> Option<String> {
+        self.map.position_label(self.mode, screen_page, screen_pages)
+    }
+}
+
+/// Maximum characters kept in a cleaned publisher page label.
+const MAX_PAGE_LABEL_CHARS: usize = 12;
+
+/// Maximum raw UTF-8 bytes inspected when cleaning a publisher page label.
+const MAX_RAW_PAGE_LABEL_BYTES: usize = 256;
+
+fn bound_raw_label(raw: &str) -> &str {
+    if raw.len() <= MAX_RAW_PAGE_LABEL_BYTES {
+        return raw;
+    }
+    let mut end = MAX_RAW_PAGE_LABEL_BYTES;
+    while !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    &raw[..end]
+}
+
+fn strip_label_prefix(raw: &str) -> &str {
+    let mut s = bound_raw_label(raw).trim_matches(|c: char| c.is_whitespace() || c.is_control());
+    loop {
+        let mut stripped = false;
+        for prefix in ["page", "p."] {
+            if let Some(head) = s.get(..prefix.len())
+                && head.eq_ignore_ascii_case(prefix)
+                && s[prefix.len()..].chars().next().is_some_and(char::is_whitespace)
+            {
+                s = s[prefix.len()..].trim_start_matches(|c: char| c.is_whitespace() || c.is_control());
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            return s;
+        }
+    }
+}
+
+fn clean_label(raw: &str) -> String {
+    let mut out = String::new();
+    let mut count = 0;
+    let mut in_space = false;
+    for ch in strip_label_prefix(raw).chars() {
+        if ch.is_whitespace() {
+            in_space = !out.is_empty();
+        } else if !ch.is_control() {
+            if in_space {
+                if count == MAX_PAGE_LABEL_CHARS {
+                    return truncate_label(&out);
+                }
+                out.push(' ');
+                count += 1;
+                in_space = false;
+            }
+            if count == MAX_PAGE_LABEL_CHARS {
+                return truncate_label(&out);
+            }
+            out.push(ch);
+            count += 1;
+        }
+    }
+    out
+}
+
+fn truncate_label(s: &str) -> String {
+    let prefix: String = s.chars().take(MAX_PAGE_LABEL_CHARS - 1).collect();
+    format!("{}…", prefix.trim_end())
 }
 
 #[derive(Clone, Debug, Default)]

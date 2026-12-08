@@ -57,6 +57,71 @@ fn page_map_formats_single_spanning_continuing_roman_and_missing_labels() {
     assert_eq!(alpha_end.total_label(), None);
     assert_eq!(alpha_end.format_bar(0).as_deref(), Some("1"));
     assert!(PageMap::default().is_empty());
+
+    // Unified label helpers: Screen mode, empty-map fallback, Book point/position forms.
+    assert_eq!(map.point_label(PageNumbers::Screen, 0).as_deref(), Some("1"));
+    assert_eq!(map.position_label(PageNumbers::Screen, 7, 25).as_deref(), Some("8 / 25"));
+    assert_eq!(map.position_label(PageNumbers::Screen, 0, 0), None);
+    let empty = PageMap::default();
+    assert_eq!(empty.point_label(PageNumbers::Book, 7).as_deref(), Some("8"));
+    assert_eq!(empty.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("8 / 25"));
+    // Book mode: point_label uses the first label on the screen page, None before first marker.
+    assert_eq!(map.point_label(PageNumbers::Book, 0), None);
+    assert_eq!(map.point_label(PageNumbers::Book, 2).as_deref(), Some("iv"));
+    assert_eq!(map.point_label(PageNumbers::Book, 7).as_deref(), Some("12"));
+    // Book mode: position_label uses range + total, or omits non-numeric total.
+    assert_eq!(map.position_label(PageNumbers::Book, 0, 25), None);
+    assert_eq!(map.position_label(PageNumbers::Book, 2, 25).as_deref(), Some("iv"));
+    assert_eq!(map.position_label(PageNumbers::Book, 7, 25).as_deref(), Some("12–13 / 340"));
+    assert_eq!(alpha_end.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("1"));
+    // Label cleaning: trims "Page " / "p. " prefixes (including newlines/tabs),
+    // collapses whitespace, drops control chars, cuts labels over 12 chars with
+    // "…", and ignores overly long numeric totals.
+    let messy = PageMap {
+        publisher: true,
+        entries: vec![
+            PageMapEntry { label: "Page\n  12".into(), page: 0 },
+            PageMapEntry { label: "p.\t13".into(), page: 0 },
+            PageMapEntry { label: "Introduction to Part One".into(), page: 2 },
+            PageMapEntry { label: "14\x00\n\t15".into(), page: 3 },
+            PageMapEntry { label: "\x01 \n".into(), page: 4 },
+            PageMapEntry { label: "Page\n340".into(), page: 5 },
+        ],
+    };
+    assert_eq!(messy.point_label(PageNumbers::Book, 0).as_deref(), Some("12"));
+    assert_eq!(messy.position_label(PageNumbers::Book, 0, 10).as_deref(), Some("12–13 / 340"));
+    assert_eq!(messy.point_label(PageNumbers::Book, 2).as_deref(), Some("Introductio…"));
+    assert_eq!(messy.position_label(PageNumbers::Book, 2, 10).as_deref(), Some("Introductio…"));
+    assert_eq!(messy.point_label(PageNumbers::Book, 3).as_deref(), Some("14 15"));
+    assert_eq!(messy.point_label(PageNumbers::Book, 4), None);
+    let huge_total = PageMap {
+        publisher: true,
+        entries: vec![
+            PageMapEntry { label: "1".into(), page: 0 },
+            PageMapEntry { label: "9999999999999".into(), page: 1 },
+        ],
+    };
+    assert_eq!(huge_total.total_label(), None);
+    assert_eq!(huge_total.position_label(PageNumbers::Book, 0, 5).as_deref(), Some("1"));
+    // Huge whitespace/control-char labels are bounded to the first 256 bytes
+    // (at a UTF-8 char boundary), and cleaning is idempotent.
+    let huge_ws = format!("{}42", " \t\x01\n".repeat(100_000));
+    let non_ascii_boundary = format!("a{}", "é".repeat(200));
+    let bounded = PageMap {
+        publisher: true,
+        entries: vec![
+            PageMapEntry { label: huge_ws.clone(), page: 0 },
+            PageMapEntry { label: non_ascii_boundary.clone(), page: 1 },
+        ],
+    };
+    assert_eq!(bounded.point_label(PageNumbers::Book, 0), None);
+    assert_eq!(bounded.total_label(), None);
+    assert_eq!(bounded.point_label(PageNumbers::Book, 1).as_deref(), Some("aéééééééééé…"));
+    for sample in ["Page 12", "Page Page 12", "\x00Page 12", "Introduction to Part One", &huge_ws, &non_ascii_boundary]
+    {
+        let once = clean_label(sample);
+        assert_eq!(clean_label(&once), once, "clean_label must be idempotent for {sample:?}");
+    }
 }
 
 #[test]

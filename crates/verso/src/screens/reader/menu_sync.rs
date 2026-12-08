@@ -6,6 +6,20 @@
 use super::*;
 
 impl Reader {
+    pub(super) fn page_numbering(&self) -> PageNumbering<'_> {
+        PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() }
+    }
+    pub(super) fn open_contents(&mut self, theme: &Theme) {
+        self.overlay = Overlay::Contents(Box::new(Contents::new(
+            theme,
+            self.screen,
+            &self.toc,
+            self.page_numbering(),
+            self.target,
+            self.pages,
+            self.bars.pages_stale,
+        )));
+    }
     pub(super) fn menu(&mut self, cx: &EventCx) {
         self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(
             cx.theme,
@@ -63,9 +77,13 @@ impl Reader {
         if layout == self.settings.page_layout {
             return;
         }
-        let moves_text = layout.moves_text(&self.settings.page_layout);
+        let moves = if self.pdf.is_some() {
+            layout.moves_fixed(&self.settings.page_layout)
+        } else {
+            layout.moves_text(&self.settings.page_layout)
+        };
         self.settings.page_layout = layout;
-        if moves_text {
+        if moves {
             self.changed();
         } else {
             self.save_text_settings();
@@ -126,8 +144,9 @@ impl Reader {
     }
     /// Lays the book out again (debounced) for new text settings.
     fn relayout(&mut self) {
-        self.koreader_answer(koreader::Answer::Stay, None);
-        self.koreader.abandon();
+        self.offer_answer(offer::Answer::Stay, None);
+        let dropped = self.offer.abandon();
+        self.offer_dropped(dropped);
         self.pending_turn = false;
         if self.jump != 0 {
             self.pending_position = self.jump_destination.take();
@@ -171,13 +190,34 @@ impl Reader {
         self.settings_seen = self.store.settings_saves();
         self.settings.tap_zones = saved.tap_zones;
         self.settings.bookmark_corner = saved.bookmark_corner;
+        let page_numbers_changed = self.settings.page_numbers() != saved.page_numbers();
+        self.settings.page_numbers = saved.page_numbers;
+        if page_numbers_changed {
+            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+            match &mut self.overlay {
+                Overlay::Contents(contents) => {
+                    contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
+                }
+                Overlay::Highlights(view) => {
+                    view.refresh_keep(&self.annotations, numbering);
+                }
+                _ => {}
+            }
+        }
         self.settings.developer = saved.developer;
         self.settings.page_animation = saved.page_animation;
+        if saved.progress_sync != self.settings.progress_sync {
+            self.sync_config_changed(&saved.progress_sync);
+        }
         if !self.settings_save_pending {
             let mut needs_relayout = false;
             let mut contrast_only = false;
             if saved.page_layout != self.settings.page_layout {
-                needs_relayout |= saved.page_layout.moves_text(&self.settings.page_layout);
+                needs_relayout |= if self.pdf.is_some() {
+                    saved.page_layout.moves_fixed(&self.settings.page_layout)
+                } else {
+                    saved.page_layout.moves_text(&self.settings.page_layout)
+                };
                 self.settings.page_layout = saved.page_layout.clone();
             }
             if saved.typography != self.settings.typography {

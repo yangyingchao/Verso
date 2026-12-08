@@ -110,7 +110,8 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps, Hunspell handles (`malloc_trim(0)` on release), and swapping/removing downloaded packs. |
 | `verso-dict-download` | `dictionary::downloads` (`Store::dictionary_downloads`) | Fetches the signed `dictionaries/catalog.json`, downloads/resumes pack archives, checks SHA-256, unpacks to `.staging/<id>`, and hands off to `verso-dictionary` to swap in. |
 | `verso-annotations` | Per open `Reader` | Checks KOReader `.sdr` mtime before hashing, computes SHA-256 book fingerprint, loads/commits immutable annotation records + manifest, KOReader highlight import and Markdown export. |
-| `verso-position` | Per open `Reader` | Single ordered FIFO writing `books/<id>.json` (`Presented`, `Status`, `Language`, `Seen`), `reading-speed.json`, reading statistics (`stats/`) and syncing `home.json`/`opened.json`. |
+| `verso-position` | Per open `Reader` | Single ordered FIFO writing `books/<id>.json` (`Presented`, `Status`, `Language`, `Seen`, `SyncSeen`), `reading-speed.json`, reading statistics (`stats/`) and syncing `home.json`/`opened.json`. |
+| `verso-sync` | `Store::sync()` (`OnceLock`, lazy, stripped from worker clones) | **Sole owner of `sync-state.json` and every progress-sync request** (kosync over ureq; plain HTTP only for an `http://` sync address). The UI only sends jobs (`Pull`, `Push`, `Flush`, `SyncNow`, `Check`) and takes replies; it never waits. Pushes queue in `pending`; every send GETs first and drops the push when another device read further. Network errors back off (1, 5, 15 min or `Retry-After`), and a 401 stops automatic sync until the login changes. Whether a request may go out, and whether to hold Wi-Fi for it, is the `Reach` hook's call from the trigger and the `WifiRule` setting (`service::reach`): in Automatic Wi-Fi mode open, wake and close hold Wi-Fi when the battery is at the rule's level or charging, and *Sync now* always holds; everything else needs a connection already. A login's first online *Sync now* reads `library.json` and `books/<id>.json` once (`Hooks::opened_books`) to queue every opened book; a `PUT` 404/422 drops only that book. Rules: `sync/service.rs`. |
 | `verso-navigation` | `Books` | Coalescing async writer for `library-navigation.json` and the library sort choice (`library_sort` in `settings.json`, serialized with other settings writers through `Store::update_settings`), queued after the frame presents, so FUSE fsyncs never stall UI turns. |
 | `verso-wifi` / `verso-wifi-bt` | `wifi::Keeper` (one, in `Store`) | **Sole owner of Wi-Fi switches.** Features take a `Hold` (workers may block in `wait_connected`); screens only read `Status`. `-bt` brings Bluetooth back after an off. In Automatic mode it also notes the launch state for `verso.sh` to restore. Rules: `platform/wifi/keeper.rs`. |
 | `verso-net` | `App` (`DrawerWorker`, lazy) | Reads Wi-Fi, Bluetooth and SSH state and runs SSH start/stop off the UI thread. Each Bluetooth switch gets a one-shot `verso-bluetooth` thread, as it can take tens of seconds. |
@@ -139,6 +140,12 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
   (4 bytes/px, when `has_color_panel && bpp == 32`) once at startup, branching
   per draw call rather than per pixel. Monochrome Kindles keep 1 byte/px
   buffers, 8-bit crengine rendering and grayscale cover caches.
+- **Pictures are dithered** on `Gray8` to the panel's 16 grays (ordered 8×8,
+  `gfx/dither.rs`; panel grays stay exact): crengine's `setDitherImages`,
+  gray PDF parts of pages with images, and the canvas `*_picture` blits.
+  Draw new picture paths through those; something drawn every frame (library
+  covers) is dithered once into its cache and copied with
+  `blit_dithered_gray_picture`.
 - Kindle panels cannot rotate in hardware (`canRotate = 0`), so Verso turns
   frames as it copies them, in any of four orientations (`Orientation`, which
   also maps rects and touches both ways). The landscape ones draw on a
@@ -183,7 +190,7 @@ against the previous frame in **16×16 tiles**:
   non-blocking flashes never stall same-frame chrome updates.
 - **Frame check (`frame_watch.rs`):** after the launch and wake frames the log
   says whether the framebuffer still holds Verso's frame (2 s later on the
-  Kindle, and at the first touch). For 5 s after the launch frame it also
+  Kindle, and at the first touch). For 10 s after the launch frame it also
   looks every 0.1 s and draws the whole screen again (`Ui`) if Amazon's UI
   drew over it.
 - **Image viewer (`screens/reader/image_viewer.rs`):** `Page.image_rects`
@@ -252,7 +259,11 @@ support are checked once per run).
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress,
                                finished, status_at, rereading, did_not_finish, language, reading_speed,
-                               pdf_view, koreader_seen, wikipedia_language, stats: cached reading totals)
+                               pdf_view, koreader_seen, sync_seen, wikipedia_language, stats: cached reading totals)
+  sync-state.json              Progress sync (rebuildable): this device's id, cached book keys by
+                               library stamp (kosync's partial MD5), pending positions; scoped to
+                               `login` (cleared on change): pushed timestamps, `refused` (records that
+                               stopped a send), `backfilled`; written by `verso-sync` only
   stats/YYYY.json              Reading sessions of one local year: the source of truth
   stats/books.json             Names and finished dates, kept after a book is deleted
   stats/summary.json           Derived today/week time, so Home never parses a year

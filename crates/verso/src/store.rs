@@ -4,7 +4,7 @@
 //! `home.json`, `opened.json`, `library-navigation.json`, `reading-speed.json`,
 //! `books/<id>.json`, `covers/`, `annotations/`, `dictionaries.json`,
 //! `dictionary-folders.json`), caches normalized `Settings`, and coordinates
-//! shared lazy handles (`dictionary_service`, `library_worker`, `updates`, `wifi`).
+//! shared lazy handles (`dictionary_service`, `library_worker`, `updates`, `sync`, `wifi`).
 //! Atomic counters (`settings_saves`, `book_saves`, `bulk_saves`) keep cached
 //! readers/writers coherent without polling FUSE. Worker clones strip service
 //! handles so threads never hold `Arc` cycles. `Store::freeze` silences all
@@ -18,6 +18,7 @@ mod settings;
 use crate::document::Position;
 use crate::library::LibraryIndex;
 use crate::library::collections::{Navigation, distinct_roots, normalize};
+use crate::lock::MutexExt;
 pub use crate::online::translate::Provider as TranslateProvider;
 pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
@@ -82,6 +83,9 @@ pub struct BookState {
     /// The last KOReader position offered, taken or imported for this book.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub koreader_seen: Option<crate::koreader::Seen>,
+    /// The last sync server position offered or answered for this book.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync_seen: Option<crate::sync::Seen>,
     /// Reading time, pages and pace, kept by `verso-position` (`stats`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stats: Option<crate::stats::BookStats>,
@@ -135,6 +139,9 @@ pub struct Store {
     updates: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::update::Updates>>>,
     /// Online lookups, made on first use; it holds no `Store`.
     online: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::online::Service>>>,
+    /// Progress sync's `verso-sync` thread, made on first use. It holds a
+    /// clone without the service handles (`dictionary_context`).
+    sync: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::sync::service::Service>>>,
     /// Every Wi-Fi switch, made on first use; it holds no `Store`.
     wifi: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::platform::wifi::Keeper>>>,
     /// Set when the web app's Files tab wrote into Verso's live data
@@ -203,6 +210,7 @@ impl Store {
             library_worker: Default::default(),
             updates: Default::default(),
             online: Default::default(),
+            sync: Default::default(),
             wifi: Default::default(),
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
@@ -224,14 +232,11 @@ impl Store {
     /// The book fonts `verso-book` registered (empty before it finishes or in
     /// tests without a book thread).
     pub fn fonts(&self) -> Vec<crate::document::FontFace> {
-        self.fonts
-            .as_ref()
-            .and_then(|shared| shared.lock().unwrap_or_else(|e| e.into_inner()).clone())
-            .unwrap_or_default()
+        self.fonts.as_ref().and_then(|shared| shared.lock_unpoisoned().clone()).unwrap_or_default()
     }
     /// True while a book thread is attached and still registering fonts.
     pub fn fonts_pending(&self) -> bool {
-        self.fonts.as_ref().is_some_and(|shared| shared.lock().unwrap_or_else(|e| e.into_inner()).is_none())
+        self.fonts.as_ref().is_some_and(|shared| shared.lock_unpoisoned().is_none())
     }
     pub fn with_color(mut self, color: crate::gfx::ColorMode) -> Self {
         self.color = color;
@@ -305,19 +310,21 @@ impl Store {
         Self {
             dictionary_service: Default::default(),
             dictionary_downloads: Default::default(),
+            sync: Default::default(),
             wifi: Default::default(),
             ..self.clone()
         }
     }
     /// Returns the shared library worker, starting one if none is running.
     pub fn library_worker(&self, waker: crate::platform::Waker) -> crate::library::worker::Worker {
-        let mut slot = self.library_worker.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.library_worker.lock_unpoisoned();
         if let Some(inner) = slot.upgrade() {
             return crate::library::worker::Worker::from_inner(inner);
         }
         let context = Self {
             dictionary_service: Default::default(),
             library_worker: Default::default(),
+            sync: Default::default(),
             wifi: Default::default(),
             ..self.clone()
         };
@@ -332,7 +339,7 @@ impl Store {
     }
     /// The shared library worker, if one is running; never starts one.
     pub fn running_library_worker(&self) -> Option<crate::library::worker::Worker> {
-        let inner = self.library_worker.lock().unwrap_or_else(|e| e.into_inner()).upgrade()?;
+        let inner = self.library_worker.lock_unpoisoned().upgrade()?;
         Some(crate::library::worker::Worker::from_inner(inner))
     }
     /// The defaults while `settings.json` can't be read (see `read_settings`);
@@ -348,7 +355,7 @@ impl Store {
     }
     /// The settings to change and save, or why they can't be read.
     fn settings_to_edit(&self) -> Result<Settings> {
-        let mut slot = self.settings_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = self.settings_cache.lock_unpoisoned();
         if let Some(cached) = slot.as_ref() {
             return Ok(cached.clone());
         }
@@ -360,7 +367,7 @@ impl Store {
     /// changes them, so concurrent edits of other fields aren't lost.
     #[cfg(test)]
     pub fn save_settings(&self, s: &Settings) -> Result<()> {
-        let _guard = self.settings_write.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.settings_write.lock_unpoisoned();
         self.write_settings_locked(s).map(|_| ())
     }
     /// Keeps the name the mDNS responder won (`verso-2` if another device
@@ -377,14 +384,14 @@ impl Store {
     /// Serialized read-modify-write of `settings.json`, returning the
     /// `(before, after)` `settings_saves` counters for this write.
     pub fn update_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(u64, u64)> {
-        let _guard = self.settings_write.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.settings_write.lock_unpoisoned();
         let mut settings = self.settings_to_edit()?;
         edit(&mut settings);
         self.write_settings_locked(&settings)
     }
     fn write_settings_locked(&self, s: &Settings) -> Result<(u64, u64)> {
         atomic(&self.root.join("settings.json"), s)?;
-        *self.settings_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(normalize_settings(s.clone()));
+        *self.settings_cache.lock_unpoisoned() = Some(normalize_settings(s.clone()));
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
     }
@@ -440,7 +447,7 @@ impl Store {
     /// Home's lock, so independent `Store` handles are covered too.
     pub(crate) fn lock_books(&self) -> BookWrite {
         static BOOK_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        BookWrite { _guard: BOOK_WRITE.lock().unwrap_or_else(|e| e.into_inner()) }
+        BookWrite { _guard: BOOK_WRITE.lock_unpoisoned() }
     }
     /// Writes authoritative `books/<id>.json` under `lock_books`. Derived
     /// Home caches are the caller's (`sync_home`, after letting go).
@@ -597,14 +604,14 @@ impl Store {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => {
                 let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
-                self.removed_books.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), saves);
+                self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
                 Ok(())
             }
         }
     }
     /// Whether `id`'s record was removed after `book_saves` read `since`.
     pub(crate) fn book_removed_since(&self, id: &str, since: u64) -> bool {
-        self.removed_books.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|&at| at > since)
+        self.removed_books.lock_unpoisoned().get(id).is_some_and(|&at| at > since)
     }
     /// Whether the book has a reading state; deleting a book in Verso
     /// removes it (`remove_book`).
@@ -738,6 +745,15 @@ impl Store {
     pub fn online(&self) -> &std::sync::Arc<crate::online::Service> {
         self.online.get_or_init(|| crate::online::Service::new(self.wifi()))
     }
+    /// Progress sync. Its thread holds a clone without the service handles.
+    pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
+        self.sync.get_or_init(|| crate::sync::service::Service::new(self.dictionary_context(), self.wifi()))
+    }
+    /// Progress sync if it has started: Settings reads its status without
+    /// starting it.
+    pub fn sync_started(&self) -> Option<&std::sync::Arc<crate::sync::service::Service>> {
+        self.sync.get()
+    }
     /// The Wi-Fi keeper, in the mode the settings ask for.
     pub fn wifi(&self) -> std::sync::Arc<crate::platform::wifi::Keeper> {
         self.wifi
@@ -754,6 +770,11 @@ impl Store {
                 std::sync::Arc::new(keeper)
             })
             .clone()
+    }
+    /// Syncs through `service` instead of the configured server.
+    #[cfg(test)]
+    pub fn with_sync(self, service: std::sync::Arc<crate::sync::service::Service>) -> Self {
+        Self { sync: std::sync::Arc::new(std::sync::OnceLock::from(service)), ..self }
     }
     /// Looks things up through `service` instead of the internet.
     #[cfg(test)]
@@ -829,6 +850,7 @@ impl Store {
             library_worker: Default::default(),
             updates: Default::default(),
             online: Default::default(),
+            sync: Default::default(),
             wifi: Default::default(),
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,

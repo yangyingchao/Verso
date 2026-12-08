@@ -13,7 +13,7 @@ impl Reader {
             cx.theme,
             self.screen,
             &self.annotations,
-            &self.page_map,
+            self.page_numbering(),
             ids,
             here,
             &self.store.settings().keyboard_layouts,
@@ -112,7 +112,8 @@ impl Reader {
                     // A removed bookmark's mark goes when the list closes,
                     // which draws the page again.
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        view.after_remove(&self.annotations, &self.page_map, cx.theme);
+                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        view.after_remove(&self.annotations, numbering, cx.theme);
                     }
                 }
             }
@@ -139,7 +140,8 @@ impl Reader {
                     }
                     annotations::NoteTarget::Existing(i) => self.annotations.set_note(i, note).map(|_| {
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                            view.refresh_keep(&self.annotations, numbering);
                             view.close_note(cx.theme);
                         }
                     }),
@@ -151,7 +153,8 @@ impl Reader {
             Event::DeleteNote(i) => match self.annotations.set_note(i, None) {
                 Ok(_) => {
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        view.refresh_keep(&self.annotations, numbering);
                         view.detail(i);
                     }
                 }
@@ -178,7 +181,8 @@ impl Reader {
                             cx.toast("Couldn’t remember the highlight style", None);
                         }
                         if let Overlay::Highlights(view) = &mut self.overlay {
-                            view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                            view.refresh_keep(&self.annotations, numbering);
                         }
                     }
                     Err(message) => cx.toast(message, None),
@@ -247,10 +251,19 @@ impl Reader {
     pub(super) fn mark_changed(&mut self) {
         self.mark_fast = matches!(self.overlay, Overlay::None);
     }
+    /// Page geometry for the open book: fixed-page geometry for PDFs and
+    /// comics (ignoring reflowable text margins), reflowable geometry otherwise.
+    pub(super) fn page_geometry(&self, dpi: f32) -> crate::page_layout::PageGeometry {
+        if self.pdf.is_some() {
+            self.settings.page_layout.fixed_geometry(self.screen.w, self.screen.h, dpi)
+        } else {
+            let font_px = self.settings.typography.font_px(dpi);
+            self.settings.page_layout.geometry(self.screen.w, self.screen.h, dpi, font_px)
+        }
+    }
     /// Where the bookmark mark hangs, for the current margins.
     pub(super) fn mark_rect(&self, t: &Theme) -> Rect {
-        let font_px = self.settings.typography.font_px(t.dpi);
-        let side = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px).side;
+        let side = self.page_geometry(t.dpi).side;
         reader::bookmark_mark(self.screen, side, |mm| t.mm(mm))
     }
     /// The bookmark corner's side in pixels, when the corner tap is on.

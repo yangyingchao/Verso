@@ -72,7 +72,8 @@ impl Books {
         {
             book.metadata = metadata;
         }
-        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode()) {
+        let fill = self.store.settings().sleep_cover_fit == crate::store::SleepFit::Fill;
+        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode(), fill) {
             Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {
                 log::debug!("sleep cover unavailable: {e:#}");
@@ -739,6 +740,10 @@ impl Screen for Books {
         }
         // A new day or week since the card was drawn.
         self.reload_stats_card();
+        // The open book asks the server for its position after a wake.
+        if let Some(r) = &mut self.reader {
+            r.on_wake(now);
+        }
     }
     fn set_dark(&mut self, dark: bool, cx: &mut EventCx) {
         self.worker.set_dark(dark);

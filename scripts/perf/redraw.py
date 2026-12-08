@@ -189,7 +189,7 @@ def library_turns(args):
         wait_for(f'grep -q "startup stage: background complete" {APP}/verso.log', 600)
         remote('sleep 3')
         probe = f'VERSO_BENCH_TRACE={trace} {APP}/bin/probe'
-        remote(f'{probe} tap {pid} 1 1 prime; sleep 2; {probe} tap {pid} 636 1559 library; sleep 8')
+        remote(f'{probe} tap {pid} 1 1 prime; sleep 2; {probe} tap {pid} 338 1559 library; sleep 8')
         remote(f'cp {APP}/verso.log {APP}/{run}.setup.log; : > {APP}/verso.log; '
                f'cat /proc/{pid}/stat > {APP}/{run}.start.stat')
         remote(f'i=1; while [ "$i" -le {args.library_turns} ]; do '
@@ -281,6 +281,8 @@ def main():
                         help='Sample settled idle CPU outside the timed turns (0 skips)')
     parser.add_argument('--page-layout', type=json.loads,
                         help='JSON for settings.page_layout (reader bars and margins); default is the old footer')
+    parser.add_argument('--progress-sync', type=json.loads,
+                        help='JSON for settings.progress_sync, for sync runs (reading runs only)')
     parser.add_argument('--reading-speed', type=float,
                         help='Seed reading-speed.json (chars/sec, 10 samples) so time-left bar items render')
     parser.add_argument('--queued-input', action='store_true',
@@ -346,6 +348,8 @@ def main():
     else:
         typography['margins'] = 0
         settings['footer'] = True
+    if args.progress_sync is not None:
+        settings['progress_sync'] = args.progress_sync
     upload(state + '/settings.json', json.dumps(settings).encode())
     if args.reading_speed is not None:
         upload(state + '/reading-speed.json',
@@ -395,7 +399,7 @@ def main():
         forward = (1500, 600) if landscape else (1100, 1000)
         # Prime axes: evdev can omit unchanged ABS values between sessions.
         # Verso launches on Home; tap the bottom Library card before opening the first book.
-        home = tap(848 if landscape else 636, 1135 if landscape else 1559, 'library') + '; sleep 2; '
+        home = tap(848 if landscape else 338, 1135 if landscape else 1559, 'library') + '; sleep 2; '
         remote(f'{tap(1, 1, "prime")}; sleep 2; {home}{tap(200, 550, "open")}; sleep 5')
         wait_for(f'grep -q "page .* rendered in" {APP}/verso.log', 120)
         remote(f'{tap(*center, "seek_menu")}; sleep 1; '

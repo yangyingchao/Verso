@@ -83,7 +83,7 @@ impl Screen for Reader {
     }
 
     fn top_drawer_opened(&mut self) {
-        self.koreader_answer(koreader::Answer::Stay, None);
+        self.offer_answer(offer::Answer::Stay, None);
         // Settings opens from the drawer: a pending text or layout save would
         // otherwise be written over what it changes. A failure shows in the pill.
         let _ = self.flush_text_settings();
@@ -135,8 +135,7 @@ impl Screen for Reader {
             let layout = &self.settings.page_layout;
             if layout.top.on || layout.bottom.on || layout.progress != crate::page_layout::ProgressLine::Off {
                 let started = Instant::now();
-                let font_px = self.settings.typography.font_px(t.dpi);
-                let geometry = layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
+                let geometry = self.page_geometry(t.dpi);
                 let data = bar_data(
                     &self.toc,
                     &self.metadata,
@@ -190,13 +189,13 @@ impl Screen for Reader {
         // bars' geometry), or on the bottom edge; with no page there is
         // nothing to fold onto.
         if !self.selection.extending
-            && let Some(bar) = &mut self.search_bar
-            && (!bar.folded() || self.shown.is_some())
+            && self.search_bar.as_ref().is_some_and(|bar| !bar.folded() || self.shown.is_some())
         {
-            let font_px = self.settings.typography.font_px(t.dpi);
-            let geometry = self.settings.page_layout.geometry(self.screen.w, self.screen.h, t.dpi, font_px);
-            bar.place_folded(geometry.bottom_bar);
-            bar.draw(cx, &self.search);
+            let bottom_bar = self.page_geometry(t.dpi).bottom_bar;
+            if let Some(bar) = &mut self.search_bar {
+                bar.place_folded(bottom_bar);
+                bar.draw(cx, &self.search);
+            }
         }
         self.back_rect = Rect::default();
         if self.back_visible() {
@@ -204,8 +203,12 @@ impl Screen for Reader {
             let pill = Toast { text: self.back_label(), icon: Some(Icon::ArrowLeft), until: Instant::now() };
             self.back_rect = pill.draw_above(cx, self.screen.bottom() - t.mm(1.5));
         }
-        if self.koreader_card_visible()
-            && let Some(card) = self.koreader.card()
+        // The server's position, above the back pill when both show.
+        let bottom =
+            if self.back_rect.is_empty() { self.screen.bottom() - t.mm(1.5) } else { self.back_rect.y - t.mm(2.0) };
+        self.draw_pill(cx, bottom);
+        if self.card_visible()
+            && let Some(card) = self.offer.card()
         {
             card.draw(cx);
         }
@@ -221,7 +224,18 @@ impl Screen for Reader {
                 let laid_out = !self.laying_out && self.layout_at.is_none();
                 let on = self.shown.as_ref().is_some_and(|p| self.annotations.bookmarked(p.number));
                 menu.set_bookmark(on, laid_out && !self.annotations.checking());
-                menu.draw(cx, title, self.pages, percent, laid_out);
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                menu.draw(
+                    cx,
+                    &MenuBook {
+                        chapter: title,
+                        pages: self.pages,
+                        percent,
+                        pages_ready: laid_out,
+                        pages_stale: self.bars.pages_stale,
+                        numbering,
+                    },
+                );
             }
             Overlay::Text(sheet) => sheet.draw(cx, &self.settings.typography),
             Overlay::PageView(sheet) => sheet.draw(cx),
@@ -230,8 +244,14 @@ impl Screen for Reader {
             Overlay::Contents(contents) => contents.draw(cx),
             Overlay::Lookup(lookup) => lookup.draw(cx),
             Overlay::SelectionActions(actions) => actions.draw(cx),
-            Overlay::Search(view) => view.draw(cx, &self.search, &self.toc, self.cache.generation),
-            Overlay::Highlights(view) => view.draw(cx, &self.annotations, &self.page_map),
+            Overlay::Search(view) => {
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                view.draw(cx, &self.search, &self.toc, self.cache.generation, numbering);
+            }
+            Overlay::Highlights(view) => {
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                view.draw(cx, &self.annotations, numbering);
+            }
             Overlay::Footnote(note) => note.draw(cx),
             Overlay::RemoveBookmark(confirm) => confirm.draw(cx),
             Overlay::Install(sheet) => sheet.draw(cx),
@@ -258,8 +278,8 @@ impl Screen for Reader {
     /// zone, and page an open list or card as a swipe on it would; over a
     /// selection or other overlays they do nothing.
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
-        if self.koreader_card_visible() {
-            self.koreader_answer(koreader::Answer::Stay, Some(cx));
+        if self.card_visible() {
+            self.offer_answer(offer::Answer::Stay, Some(cx));
         }
         // Over the end-of-book sheet, back closes it and turns back.
         if matches!(self.overlay, Overlay::End(_)) {
@@ -310,7 +330,7 @@ impl Screen for Reader {
     }
     fn busy(&self) -> bool {
         self.annotations.resolving
-            || self.koreader.busy()
+            || self.offer.busy()
             || self.language.busy()
             || self.annotations.paint_pending
             || self.annotations.importing
@@ -429,6 +449,8 @@ impl Screen for Reader {
             self.sync_settings(&saved);
             cx.redraw();
         }
+        // A pull *Sync now* asked for while Settings was on top.
+        self.receive_sync(cx);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         if self.store.settings_saves() != self.settings_seen {
@@ -443,14 +465,16 @@ impl Screen for Reader {
         let bookmarked = self.page_bookmarked();
         if self.annotations.drain(self.cache.generation, &self.worker, cx) {
             if let Overlay::Highlights(view) = &mut self.overlay {
-                view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                view.refresh_keep(&self.annotations, numbering);
             }
             self.redraw_for_annotations(bookmarked, cx);
         }
         if let Some(result) = self.annotations.koreader.take() {
-            self.koreader_checked(result);
+            self.koreader_checked(result, cx);
         }
         self.receive_language();
+        self.receive_sync(cx);
         let had_error = self.save_error.is_some();
         for result in self.persistence.drain() {
             self.save_error = result.err().map(|e| format!("{e:#}"));
@@ -508,6 +532,7 @@ impl Screen for Reader {
         }
         self.save();
         self.track_reading(Moment::now());
+        self.sync_presented(Instant::now());
     }
     fn set_covered(&mut self, covered: bool) {
         self.covered = covered;
@@ -525,6 +550,7 @@ impl Screen for Reader {
         if let Err(e) = self.save_all() {
             log::error!("saving before sleep: {e:#}");
         }
+        self.queue_sync(crate::sync::service::Trigger::Sleep);
         // Sleep interrupts reading; after wake the bars show the new time.
         self.bars.sampler.reset();
         self.bars.live_due = true;
@@ -533,6 +559,9 @@ impl Screen for Reader {
         if !matches!(&self.overlay, Overlay::Highlights(view) if view.editing_note()) {
             self.overlay = Overlay::None;
         }
+    }
+    fn on_wake(&mut self, _now: Instant) {
+        self.sync_on_wake();
     }
     fn on_quit(&mut self) -> anyhow::Result<()> {
         self.stop_pending();

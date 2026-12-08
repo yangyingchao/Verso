@@ -42,7 +42,8 @@ impl Reader {
                         self.prefetch();
                     }
                     if let Overlay::Highlights(view) = &mut self.overlay {
-                        view.refresh_keep(&self.annotations, &self.page_map, cx.theme);
+                        let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                        view.refresh_keep(&self.annotations, numbering);
                     }
                     self.redraw_for_annotations(bookmarked, cx);
                 }
@@ -92,7 +93,8 @@ impl Reader {
             }
             Reply::Link { request, result } => self.link_arrived(request, result, cx),
             Reply::Image { request, result } => self.image_arrived(request, result, cx),
-            Reply::Located { request, found } => self.koreader_located(request, found, cx),
+            Reply::Located { request, found } if self.pill_lookup(request) => self.pill_located(request, found, cx),
+            Reply::Located { request, found } => self.offer_located(request, found, cx),
             Reply::Opening { request, result } => {
                 let chapter =
                     reader::chapter(&self.toc, request.page).map(|i| self.toc[i].title.clone()).unwrap_or_default();
@@ -140,21 +142,19 @@ impl Reader {
                     self.persistence.save_pdf_view(view.clone());
                 }
                 // Not lost progress: a KOReader position that doesn't fit.
-                if lost && generation == self.bars.opened && self.koreader.saved_from_koreader() {
-                    cx.toast(koreader::LOST, None);
+                if lost && generation == self.bars.opened && self.offer.saved_from_koreader() {
+                    cx.toast(offer::LOST, None);
                 }
-                self.koreader_locate();
+                self.offer_locate(cx);
                 self.annotations.resolve(generation, &self.worker);
                 self.target = current.min(self.pages - 1);
                 self.target_part = part;
                 if matches!(self.overlay, Overlay::Contents(_)) {
-                    self.overlay = Overlay::Contents(Box::new(Contents::new(
-                        cx.theme,
-                        self.screen,
-                        &self.toc,
-                        self.target,
-                        self.pages,
-                    )));
+                    self.open_contents(cx.theme);
+                    cx.redraw();
+                } else if let Overlay::Highlights(view) = &mut self.overlay {
+                    let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+                    view.refresh_keep(&self.annotations, numbering);
                     cx.redraw();
                 } else if matches!(self.overlay, Overlay::Menu(_)) {
                     cx.redraw();
@@ -243,7 +243,8 @@ impl Reader {
             }
             Reply::Error { generation, message } if generation == 0 || generation == self.cache.generation => {
                 log::error!("{message}");
-                self.koreader.abandon();
+                let dropped = self.offer.abandon();
+                self.offer_dropped(dropped);
                 self.error = Some(message.clone());
                 // A failed layout drops the resolution it would have started.
                 self.annotations.resolving = false;
@@ -367,12 +368,13 @@ impl Reader {
         {
             self.show_hit(request, rects);
         }
-        self.koreader.shown(page.generation, page.number);
+        self.offer.shown(page.generation, page.number);
         if page.number == self.target {
             // A last part asked for is now known.
             self.target_part = page.part;
         }
         self.shown = Some(page.clone());
+        self.pill_shown(cx);
         if self.selection.extending
             && let Some(context) = self.selection_context()
         {
@@ -415,6 +417,10 @@ impl Reader {
         if let Overlay::Menu(menu) = &mut self.overlay {
             menu.progress.value = page.number as f32;
             menu.progress.max = self.pages.saturating_sub(1) as f32;
+        }
+        if layout_changed && let Overlay::Contents(contents) = &mut self.overlay {
+            let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
+            contents.refresh_labels(numbering, self.target, self.pages, self.bars.pages_stale);
         }
         if layout_changed && let Some(position) = self.pending_position.take() {
             self.jump_position(None, position, cx);

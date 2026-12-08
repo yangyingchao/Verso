@@ -52,6 +52,15 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     assert!(!r.back_visible(), "not before the jump arrives");
     arrive(&mut r, 9);
     assert_eq!(r.back_label(), "Back to p. 4 · One");
+    // In Book pages mode, the pill uses the book label, or falls back before the first marker.
+    r.page_map =
+        PageMap { publisher: true, entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 3 }] };
+    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
+    assert_eq!(r.back_label(), "Back to p. 12 · One");
+    r.page_map.entries[0].page = 5;
+    assert_eq!(r.back_label(), "Back to where you were");
+    r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Screen);
+    r.page_map = PageMap::default();
     let pill = draw(&mut r);
     assert!(!pill.is_empty() && pill.bottom() <= 800);
 
@@ -452,7 +461,8 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
     r.shown = Some(test_page(2, 0));
     r.cache.insert(test_page(2, 1), (0, 0));
     let old_toc = vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()) }];
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &old_toc, 0, r.pages)));
+    let numbering = r.page_numbering();
+    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &old_toc, numbering, 0, r.pages, false)));
     r.laying_out = false; // The new layout has finished since opening Contents.
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
@@ -472,7 +482,8 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
     let theme = Theme::for_dpi(150);
     // Initial open hasn't finished yet: pages is 0 and toc is empty.
     assert_eq!(r.pages, 0);
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &r.toc, r.target, r.pages)));
+    r.bars.pages_stale = true;
+    r.open_contents(&theme);
     let toc = vec![TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()) }];
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
@@ -490,7 +501,13 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
             },
             cx,
         );
-        r.laying_out = false;
+        // Pages are still stale until the first page of the new layout arrives.
+        let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
+        assert_eq!(contents.position(), "");
+        r.receive(Reply::Page(test_page(r.cache.generation, 0)), cx);
+        let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
+        assert_eq!(contents.position(), "p. 1 / 10");
+        while commands.try_recv().is_ok() {}
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
     });

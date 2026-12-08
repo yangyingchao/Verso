@@ -41,7 +41,8 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
     }
     let info =
         DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-    // What the panel shows at pixels 0, 1 and 2, over an awake frame of 200.
+    // What the panel shows at pixels 0, 1 and 2, over an awake frame of 200,
+    // before the picture is dithered to the panel's grays.
     for (background, dark, panel) in [
         (SleepBackground::Transparent, false, [200, 150, 100]),
         (SleepBackground::Transparent, true, [55, 77, 100]),
@@ -55,6 +56,8 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
         app.draw_sleep_screen();
         let flip = if dark { 0xff } else { 0 };
         let shown: Vec<u8> = app.canvas.gray_data()[..3].iter().map(|&p| p ^ flip).collect();
+        let mut panel = panel;
+        crate::gfx::dither_row(&mut panel, 0, 0);
         assert_eq!(shown, panel, "{background:?} dark {dark}");
     }
 }
@@ -235,4 +238,26 @@ fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
     app.set_initial_frontlight(Some(Frontlight { brightness: 1, warmth: Some(0) }));
     assert_eq!(app.frontlight, Some(hw));
     assert_eq!(backgrounds.get(), 1);
+}
+
+/// Waking on Home sends what a sleep with Wi-Fi off left waiting while
+/// sending is Automatic; over a book, the reader's wake pull does.
+#[test]
+fn a_wake_without_a_book_sends_what_is_waiting() {
+    use crate::sync::Direction;
+    use crate::sync::service::{Offline, Reach, Trigger, tests::setup_with};
+    let reach: Box<Reach> = Box::new(|trigger, _, _| if trigger == Trigger::Sleep { Err(Offline) } else { Ok(None) });
+    let sync = setup_with(Some(Direction::Automatic), reach);
+    sync.config.lock().unwrap().check = Direction::Manual;
+    sync.push_for("/body/p[1]", Trigger::Sleep);
+    let store = crate::store::Store::at(sync.data.join("app")).with_sync(sync.service.clone());
+    let config = sync.config.lock().unwrap().clone();
+    store.update_settings(|s| s.progress_sync = config).unwrap();
+    let net = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+    let mut app = book_app(false);
+    let waker = crate::platform::Waker::new(|| {});
+    app.set_services(Services { store, waker, net: net.clone(), wifi: net.keeper() });
+    app.on_wake();
+    sync.service.wait_idle();
+    assert_eq!(sync.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
 }
