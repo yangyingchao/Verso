@@ -21,7 +21,56 @@ pub struct Export {
     pub total: usize,
 }
 
-pub fn markdown(export: &Export, exported: &str) -> String {
+pub fn markdown(export: &Export, exported: &str, json: bool) -> String {
+    if json {
+        use serde_json::{Map, Value};
+        let entries: Vec<Value> = export
+            .records
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let mut entry = Map::new();
+                if a.kind == Kind::Bookmark {
+                    entry.insert("kind".into(), "bookmark".into());
+                } else {
+                    let drawer = match a.style {
+                        super::Style::Highlight => "lighten",
+                        super::Style::Underline => "underscore",
+                        super::Style::Strikethrough => "strikeout",
+                    };
+                    entry.insert("drawer".into(), drawer.into());
+                    entry.insert("color".into(), a.color.name().to_ascii_lowercase().into());
+                }
+                if let Some(page) = export.pages.get(i).copied().flatten() {
+                    entry.insert("page".into(), ((page + 1) as u64).into());
+                }
+                if !a.chapter.is_empty() {
+                    entry.insert("chapter".into(), a.chapter.clone().into());
+                }
+                let time = super::created_local(&a.created);
+                if !time.is_empty() {
+                    entry.insert("time".into(), time.into());
+                }
+                entry.insert("text".into(), a.quotation.clone().into());
+                if let Some(note) = a.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                    entry.insert("note".into(), note.into());
+                }
+                Value::Object(entry)
+            })
+            .collect();
+        let mut doc = Map::new();
+        doc.insert("title".into(), one_line(&export.title).into());
+        doc.insert("author".into(), one_line(&export.author).into());
+        doc.insert("exported".into(), exported.into());
+        if export.total > 0 {
+            doc.insert("number_of_pages".into(), (export.total as u64).into());
+        }
+        doc.insert("entries".into(), Value::Array(entries));
+        let mut out = serde_json::to_string_pretty(&Value::Object(doc)).unwrap_or_default();
+        out.push('\n');
+        return out;
+    }
+
     let mut out = String::new();
     let title = one_line(&export.title);
     out.push_str(&format!("# {}\n\n", if title.is_empty() { "Untitled" } else { &title }));
@@ -92,7 +141,7 @@ pub fn markdown(export: &Export, exported: &str) -> String {
 
 /// A stable, FAT-safe file name: the title plus the full book identity, so the
 /// same book overwrites its previous export and two same-titled books don't.
-pub fn file_name(title: &str, book: &str) -> String {
+pub fn file_name(title: &str, book: &str, json: bool) -> String {
     let mut name: String =
         one_line(title).chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
     name = name.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_owned();
@@ -103,7 +152,8 @@ pub fn file_name(title: &str, book: &str) -> String {
     // Duplicate copies share the first 16 hex digits; their path-derived
     // disambiguator follows a dash. Keep it and any annotation-id suffix.
     let id: String = book.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-    let suffix = format!(" ({id}).md");
+    let ext = if json { "json" }else { "md" };
+    let suffix = format!(" ({id}).{ext}");
     // FAT filenames are limited to 255 bytes, including the identity suffix.
     while name.len() > 255usize.saturating_sub(suffix.len()) {
         name.pop();
@@ -116,10 +166,10 @@ pub fn file_name(title: &str, book: &str) -> String {
 }
 
 /// Writes atomically (temp file, fsync, rename) and returns the destination.
-pub fn write(store: &Store, book: &str, export: &Export) -> Result<PathBuf> {
+pub fn write(store: &Store, book: &str, export: &Export, json: bool) -> Result<PathBuf> {
     ensure!(!export.records.is_empty(), "this book has no highlights or bookmarks to export");
-    let path = store.export_dir().join(file_name(&export.title, book));
-    atomic_bytes(&path, markdown(export, &super::exported_now()).as_bytes())
+    let path = store.export_dir().join(file_name(&export.title, book, json));
+    atomic_bytes(&path, markdown(export, &super::exported_now(), true).as_bytes())
         .with_context(|| format!("couldn't write {}", path.display()))?;
     Ok(path)
 }
@@ -159,7 +209,7 @@ mod tests {
         let mut e = export();
         e.records[0].created = "2026-11-14 23:08:00 UTC".into();
         e.records[1].created.clear();
-        let md = markdown(&e, "2026-11-15 12:00:00");
+        let md = markdown(&e, "2026-11-15 12:00:00", false);
         assert!(md.starts_with("# Война и мир\n\nЛев Толстой\n\n*3 highlights · 1 note · exported"));
         assert_eq!(md.matches("## Глава 1").count(), 1, "consecutive entries share a chapter heading");
         assert!(md.contains("> Первая строка\n>\n> second paragraph\n"));
@@ -175,7 +225,7 @@ mod tests {
         // Only a highlight that isn't a yellow fill names its style and colour.
         e.records[1].style = crate::annotations::Style::Underline;
         e.records[1].color = crate::annotations::Color::Blue;
-        let styled = markdown(&e, "2026-11-15 12:00:00");
+        let styled = markdown(&e, "2026-11-15 12:00:00", false);
         assert!(styled.contains("\n*Underline · Blue · p. 5 of 412*\n"), "{styled}");
         assert_eq!(styled.replace("Underline · Blue · ", ""), md);
     }
@@ -185,14 +235,14 @@ mod tests {
         e.records[1].kind = Kind::Bookmark;
         e.records[1].quotation = "Opening words".into();
         e.book_pages = vec![Some("12–13".into()), Some("14".into()), None];
-        let md = markdown(&e, "2026-11-15 12:00:00");
+        let md = markdown(&e, "2026-11-15 12:00:00", false);
         assert!(md.contains("p. 3 of 412 (book p. 12–13)"), "{md}");
         assert!(md.contains("**Bookmark** · p. 5 of 412 (book p. 14) — \"Opening words…\""), "{md}");
         // Unresolved entry still has no page.
         assert!(!md.contains("(book p. )"));
         // Without book_pages, format stays unchanged.
         e.book_pages = vec![None, None, None];
-        let plain = markdown(&e, "2026-11-15 12:00:00");
+        let plain = markdown(&e, "2026-11-15 12:00:00", false);
         assert!(plain.contains("p. 3 of 412 ·"));
         assert!(!plain.contains("book p."));
     }
@@ -216,7 +266,7 @@ mod tests {
         e.records.insert(2, blank);
         e.records.push(lost);
         e.pages = vec![Some(2), Some(213), Some(214), Some(4), None, None];
-        let md = markdown(&e, "2026-11-22 12:00:00 UTC");
+        let md = markdown(&e, "2026-11-22 12:00:00 UTC", false);
         assert!(md.contains("*3 highlights · 3 bookmarks · 2 notes · exported"), "{md}");
         assert_eq!(md.matches("## Глава 1").count(), 1, "bookmarks share the chapter heading");
         assert!(
@@ -236,16 +286,16 @@ mod tests {
     }
     #[test]
     fn file_names_are_fat_safe_stable_and_distinct() {
-        assert_eq!(file_name("A: B/C?", "0123456789abcdef"), "A_ B_C_ (0123456789abcdef).md");
-        assert_eq!(file_name(" .. ", "x"), "Untitled (x).md");
-        assert_ne!(file_name("Same", "aaaaaaaa"), file_name("Same", "bbbbbbbb"));
+        assert_eq!(file_name("A: B/C?", "0123456789abcdef", false), "A_ B_C_ (0123456789abcdef).md");
+        assert_eq!(file_name(" .. ", "x", false), "Untitled (x).md");
+        assert_ne!(file_name("Same", "aaaaaaaa", false), file_name("Same", "bbbbbbbb", false));
         let copy_a = "0123456789abcdef-1111111111111111";
         let copy_b = "0123456789abcdef-2222222222222222";
-        assert_ne!(file_name("Same", copy_a), file_name("Same", copy_b));
-        assert_ne!(file_name("Same", copy_a), file_name("Same", &format!("{copy_a}-n1")));
-        let long = file_name(&"Ж".repeat(200), "id");
+        assert_ne!(file_name("Same", copy_a, false), file_name("Same", copy_b, false));
+        assert_ne!(file_name("Same", copy_a, false), file_name("Same", &format!("{copy_a}-n1"), false));
+        let long = file_name(&"Ж".repeat(200), "id", false);
         assert_eq!(long.chars().count(), 80 + " (id).md".len());
-        let long_cjk = file_name(&"漢".repeat(80), copy_a);
+        let long_cjk = file_name(&"漢".repeat(80), copy_a, false);
         assert!(long_cjk.len() <= 255);
     }
     #[test]
@@ -255,8 +305,8 @@ mod tests {
         let first = export();
         let mut second = export();
         second.records[0].note = Some("from the second copy".into());
-        let path_a = write(&store, "0123456789abcdef-1111111111111111", &first)?;
-        let path_b = write(&store, "0123456789abcdef-2222222222222222", &second)?;
+        let path_a = write(&store, "0123456789abcdef-1111111111111111", &first, false)?;
+        let path_b = write(&store, "0123456789abcdef-2222222222222222", &second, false)?;
         assert_ne!(path_a, path_b);
         assert!(!std::fs::read_to_string(&path_a)?.contains("from the second copy"));
         assert!(std::fs::read_to_string(&path_b)?.contains("from the second copy"));
@@ -273,13 +323,13 @@ mod tests {
         let before = std::fs::read(store.annotation_dir().join("book-book.json"))?;
         // A file where the export folder should be makes the write fail.
         std::fs::write(store.export_dir(), b"not a folder")?;
-        assert!(write(&store, "book", &export()).is_err());
+        assert!(write(&store, "book", &export(), false).is_err());
         assert_eq!(std::fs::read(store.annotation_dir().join("book-book.json"))?, before);
         std::fs::remove_file(store.export_dir())?;
-        let path = write(&store, "book", &export())?;
+        let path = write(&store, "book", &export(), false)?;
         assert!(path.starts_with(store.export_dir()));
         assert!(std::fs::read_to_string(&path)?.contains("Лев Толстой"));
-        assert!(write(&store, "book", &Export { records: vec![], ..export() }).is_err());
+        assert!(write(&store, "book", &Export { records: vec![], ..export() }, false).is_err());
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

@@ -128,7 +128,7 @@ impl Worker {
                             let _ = ack.send(result);
                         }
                         Command::Export(e) => send(Reply::Exported(
-                            export::write(&store, &b.annotation_id, &e).map_err(|e| format!("{e:#}")),
+                            export::write(&store, &b.annotation_id, &e, true).map_err(|e| format!("{e:#}")),
                         )),
                         Command::Stop => break,
                     }
