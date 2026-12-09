@@ -322,8 +322,8 @@ impl Books {
             book_pages: vec![],
             total: 0,
         };
-        let md = export::markdown(&exp, &annotations::exported_now());
-        let name = export::file_name(&exp.title, ann_id);
+        let md = export::markdown(&exp, &annotations::exported_now(), false);
+        let name = export::file_name(&exp.title, ann_id, false);
         Response::download(md.into_bytes(), &name)
     }
 
@@ -373,8 +373,8 @@ impl Books {
                 book_pages: vec![],
                 total: 0,
             };
-            let md = export::markdown(&exp, &exported);
-            let mut entry_name = export::file_name(&exp.title, ann_id);
+            let md = export::markdown(&exp, &exported, false);
+            let mut entry_name = export::file_name(&exp.title, ann_id, false);
             if !used_names.insert(entry_name.clone()) {
                 let stem = entry_name.strip_suffix(".md").unwrap_or(&entry_name).to_owned();
                 let mut n = 2u32;
