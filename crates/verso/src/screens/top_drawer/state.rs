@@ -41,6 +41,7 @@ impl TopDrawer {
             layout: DrawerLayout::new(screen, 0, 7),
             light: None,
             warmth: None,
+            light_icon: Rect::default(),
             tiles: Vec::new(),
             rotation: RotationPanel::new(screen, None),
             connections: ConnectionsPanel {
@@ -335,6 +336,10 @@ impl TopDrawer {
                 s.place_pagination(row_parts(&t, *row).slider, &t);
             }
         }
+        self.light_icon = match self.layout.sliders.first() {
+            Some(row) if self.light.is_some() => row_parts(&t, *row).icon.at_least(t.target, t.target),
+            _ => Rect::default(),
+        };
         self.place_connections(&t);
     }
 
@@ -458,6 +463,13 @@ impl TopDrawer {
             content_bottom,
             ssh_endpoint,
         };
+    }
+
+    /// Moves the light slider to `brightness`, clamped to the model's top step.
+    pub fn set_light_level(&mut self, brightness: u8) {
+        if let Some(s) = &mut self.light {
+            s.value = (brightness as f32).min(s.max);
+        }
     }
 
     /// Adds the light controls if the drawer opened before the startup

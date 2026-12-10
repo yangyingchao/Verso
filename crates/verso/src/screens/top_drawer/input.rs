@@ -57,6 +57,13 @@ impl TopDrawer {
         if self.outside || dismiss {
             return dismiss.then_some(DrawerEvent::Close);
         }
+        // The Light icon switches the light off and back on; the row's slider
+        // keeps its own touch.
+        if let Gesture::Tap(p) = *g
+            && self.light_icon.contains(p)
+        {
+            return Some(DrawerEvent::LightToggle);
+        }
         if let Some(home) = &mut self.back
             && home.on_gesture(g)
         {

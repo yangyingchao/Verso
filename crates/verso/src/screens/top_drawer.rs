@@ -113,6 +113,8 @@ pub enum DrawerEvent {
     CloseBook,
     /// Light or warmth moved: set the frontlight.
     Light(Frontlight),
+    /// The Light icon was tapped: switch the frontlight off, or back on.
+    LightToggle,
     /// Restore a vertical slider touch before dismissing the parent drawer.
     LightAndClose(Frontlight),
     /// Direct Wi-Fi radio intent, independent of Automatic policy.
@@ -328,6 +330,9 @@ pub struct TopDrawer {
     layout: DrawerLayout,
     light: Option<Slider>,
     warmth: Option<Slider>,
+    /// Where a tap switches the light off and back on: the Light icon, made
+    /// big enough to hit. Empty without a frontlight.
+    light_icon: Rect,
     /// The sliders' top step on this model.
     range: LightRange,
     /// The saved tiles (`Settings::drawer_tiles`); `tiles` is what shows.
