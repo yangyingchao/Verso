@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::App;
-use crate::platform::{RefreshMode, SleepRefusal, Waker, wifi};
+use crate::platform::{Frontlight, RefreshMode, SleepRefusal, Waker, wifi};
 use crate::screens::top_drawer::{self, DrawerEvent, DrawerWorker, NetOps, TopDrawer};
 use crate::screens::{Screen, TopDrawerBookAction};
 use crate::store::{AutoRotate, Store};
@@ -143,6 +143,29 @@ impl App {
             DrawerEvent::Light(light) => {
                 self.frontlight = Some(light);
                 self.light_request = Some(light);
+            }
+            DrawerEvent::LightToggle => {
+                let Some(light) = self.frontlight else { return };
+                let level = if light.brightness > 0 {
+                    // The icon switches it off: remember this level for it.
+                    if let Some(services) = &self.services
+                        && let Err(e) = services.store.update_settings(|s| s.frontlight_on = light.brightness)
+                    {
+                        log::error!("saving the light level: {e:#}");
+                    }
+                    0
+                } else {
+                    let saved = self.services.as_ref().map_or(0, |s| s.store.settings().frontlight_on);
+                    let top = self.light_range.brightness;
+                    if saved > 0 { saved.min(top) } else { top / 2 }
+                };
+                let light = Frontlight { brightness: level, warmth: light.warmth };
+                self.frontlight = Some(light);
+                self.light_request = Some(light);
+                if let Some(drawer) = &mut self.drawer {
+                    drawer.set_light_level(level);
+                }
+                self.needs_redraw = true;
             }
             DrawerEvent::Wifi(on) => {
                 if let Some(net) = &mut self.net {

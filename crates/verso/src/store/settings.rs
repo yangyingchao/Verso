@@ -169,6 +169,9 @@ pub struct Settings {
     /// The font that replaces Inter in the interface; `None` is Inter.
     /// Settings → Display → Interface → Interface font.
     pub ui_font: Option<UiFont>,
+    /// The brightness the drawer's Light icon turns back on to: the level
+    /// before that icon switched the light off. 0 until it first does.
+    pub frontlight_on: u8,
 }
 
 /// An interface font: its family name and file, from `FontFace`. The file
@@ -238,6 +241,7 @@ impl Default for Settings {
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
             ui_font: None,
+            frontlight_on: 7,
         }
     }
 }

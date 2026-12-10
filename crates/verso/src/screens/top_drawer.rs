@@ -183,6 +183,8 @@ pub enum DrawerEvent {
     Search,
     /// Light or warmth moved: set the frontlight.
     Light(Frontlight),
+    /// The Light icon was tapped: switch the frontlight off, or back on.
+    LightToggle,
     /// Turn Wi-Fi on or off.
     Wifi(bool),
     /// Turn Bluetooth on or off.
@@ -784,6 +786,9 @@ pub struct TopDrawer {
     layout: DrawerLayout,
     light: Option<Slider>,
     warmth: Option<Slider>,
+    /// Where a tap switches the light off and back on: the Light icon, made
+    /// big enough to hit. Empty without a frontlight.
+    light_icon: Rect,
     /// The sliders' top step on this model.
     range: LightRange,
     /// The saved tiles (`Settings::drawer_tiles`); `tiles` is what shows.
@@ -837,6 +842,7 @@ impl TopDrawer {
             layout: DrawerLayout::new(t, screen, 0, 7, false, false),
             light: None,
             warmth: None,
+            light_icon: Rect::default(),
             tiles: Vec::new(),
             rotation: RotationPanel::new(t, Rect::default(), orientation, None),
             rotation_open: false,
@@ -1031,6 +1037,17 @@ impl TopDrawer {
                 s.place(row_parts(t, row, wide).slider, t);
             }
         }
+        self.light_icon = match self.layout.sliders.first() {
+            Some(row) if self.light.is_some() => row_parts(t, *row, wide).icon.at_least(t.target, t.target),
+            _ => Rect::default(),
+        };
+    }
+
+    /// Moves the light slider to `brightness`, clamped to the model's top step.
+    pub fn set_light_level(&mut self, brightness: u8) {
+        if let Some(s) = &mut self.light {
+            s.value = (brightness as f32).min(s.max);
+        }
     }
 
     /// Adds the light controls if the drawer opened before the startup
@@ -1208,6 +1225,13 @@ impl TopDrawer {
         if self.outside {
             return matches!(g, Gesture::Tap(_) | Gesture::Swipe { dir: Direction::Up, .. })
                 .then_some(DrawerEvent::Close);
+        }
+        // The Light icon switches the light off and back on; the row's slider
+        // keeps its own touch.
+        if let Gesture::Tap(p) = *g
+            && self.light_icon.contains(p)
+        {
+            return Some(DrawerEvent::LightToggle);
         }
         if matches!(g, Gesture::Swipe { dir: Direction::Up, .. }) {
             return Some(DrawerEvent::Close);
