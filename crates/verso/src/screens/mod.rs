@@ -74,6 +74,11 @@ pub enum Action {
     AutoRotate(crate::store::AutoRotate),
     /// Open the Top Drawer (quick settings) over this screen.
     OpenTopDrawer,
+    /// Move the frontlight brightness this many steps, clamped to the
+    /// model's range (edge swipes in the reader ask for it).
+    Brightness(i8),
+    /// Ask before leaving Verso, whatever "Confirm before exiting" says.
+    AskExit,
     /// The interface font was saved: draw the interface in it (`None`:
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.

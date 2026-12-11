@@ -3,6 +3,7 @@
 //! the previous screen stays up while a book opens.
 use super::draw::bar_data;
 use super::*;
+use crate::geom::Point;
 
 impl Reader {
     pub(super) fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
@@ -596,6 +597,13 @@ impl Reader {
                 }
             }
             Overlay::None => {
+                // A swipe that starts in an edge strip has its own meaning;
+                // everywhere else it turns the page.
+                if let Gesture::Swipe { dir, from, .. } = g
+                    && let Some(action) = self.edge_swipe(from, dir, cx)
+                {
+                    return action;
+                }
                 let step = match g {
                     Gesture::Tap(p) => {
                         match reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme))
@@ -651,6 +659,50 @@ impl Reader {
             }
         }
         Action::None
+    }
+    /// What a swipe that started in an edge strip does, `None` for a swipe
+    /// anywhere else. The top 12% shows the contents (swiped left) or the
+    /// highlights (right); the left 15% moves the frontlight up 3 steps
+    /// (swiped up) or down 1; the right 15% asks to exit (up) or goes back
+    /// to the library (down).
+    fn edge_swipe(&mut self, from: Point, dir: Direction, cx: &mut EventCx) -> Option<Action> {
+        let (top, side) = (self.screen.h * 12 / 100, self.screen.w * 15 / 100);
+        if from.y < self.screen.y + top {
+            return match dir {
+                Direction::Left => {
+                    self.open_contents(cx.theme);
+                    cx.redraw();
+                    Some(Action::None)
+                }
+                Direction::Right => {
+                    self.open_highlights(None, cx);
+                    cx.redraw();
+                    Some(Action::None)
+                }
+                _ => None,
+            };
+        }
+        if from.x < self.screen.x + side {
+            return match dir {
+                Direction::Up => Some(Action::Brightness(3)),
+                Direction::Down => Some(Action::Brightness(-1)),
+                _ => None,
+            };
+        }
+        if from.x >= self.screen.right() - side {
+            return match dir {
+                Direction::Up => Some(Action::AskExit),
+                Direction::Down => Some(match self.close() {
+                    Ok(()) => Action::Pop,
+                    Err(e) => {
+                        cx.toast(e.to_string(), None);
+                        Action::None
+                    }
+                }),
+                _ => None,
+            };
+        }
+        None
     }
     /// True while a book is opening within the brief grace period before
     /// showing `"Opening book…"`, leaving the previous screen intact so cached

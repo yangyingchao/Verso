@@ -1272,6 +1272,21 @@ impl App {
                 self.ui_font_request = Some(font);
             }
             Action::OpenTopDrawer => self.open_drawer(),
+            Action::Brightness(delta) => {
+                if let Some(light) = self.frontlight {
+                    let top = self.light_range.brightness as i16;
+                    let level = (light.brightness as i16 + delta as i16).clamp(0, top) as u8;
+                    if level != light.brightness {
+                        let light = Frontlight { brightness: level, warmth: light.warmth };
+                        self.frontlight = Some(light);
+                        self.light_request = Some(light);
+                    }
+                }
+            }
+            Action::AskExit => {
+                let ssh = self.services.as_ref().is_some_and(|s| s.net.ssh_status().running);
+                self.show_exit_prompt(ssh);
+            }
         }
         self.finish_dark_wait_if_ready();
     }
