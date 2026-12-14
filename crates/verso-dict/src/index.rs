@@ -18,6 +18,17 @@ use std::{
     path::{Path, PathBuf},
 };
 const MAX_WORD_BYTES: usize = 4096;
+/// The most a compressed `.idx.gz` or `.syn.dz` may expand, as a multiple
+/// of its size. Real ones expand two to four times; the `.ifo` counts can't
+/// bound a gzip bomb, since the same file claims them. Small files may
+/// expand more (repetitive headwords), up to [`MIN_SOURCE_LIMIT`].
+const MAX_EXPANSION: u64 = 64;
+const MIN_SOURCE_LIMIT: u64 = 64 * 1024 * 1024;
+/// How many bytes of source records `path` may yield before the build stops.
+fn source_limit(path: &Path, compressed: bool) -> Result<u64> {
+    let len = fs::metadata(path)?.len();
+    Ok(if compressed { len.saturating_mul(MAX_EXPANSION).max(MIN_SOURCE_LIMIT) } else { len })
+}
 /// Bucket counts are powers of two between these: about two words a
 /// bucket, so a lookup reads two or three records instead of a chain of
 /// hundreds spread over the file.
@@ -38,7 +49,7 @@ const MAX_SLAB_WORD_BYTES: usize = 16 * 1024 * 1024;
 /// layout or `fold` (in verso-wordforms) changes: every cached index then
 /// rebuilds once, and packs built for another format install without their
 /// index, which the device builds.
-pub const INDEX_FORMAT: u32 = 2;
+pub const INDEX_FORMAT: u32 = 3;
 /// A lookup that walks more records than this in one bucket is refused: a
 /// sound index holds a handful, so only crafted collisions get this long.
 const MAX_CHAIN: usize = 20_000;
@@ -563,6 +574,7 @@ impl Index {
                 created_refs = true;
                 SynRefs::Disk(BufWriter::with_capacity(65536, File::create(&refs_path)?))
             };
+            let limit = source_limit(&idx, compressed)?.min(info.index_size);
             let source = File::open(&idx)?;
             let input: Box<dyn Read> = if compressed { Box::new(GzDecoder::new(source)) } else { Box::new(source) };
             let mut input = BufReader::with_capacity(65536, input);
@@ -589,6 +601,11 @@ impl Index {
                 }
                 bytes += word.len() as u64 + 1 + if info.wide { 12 } else { 8 };
                 count += 1;
+                ensure!(
+                    bytes <= limit,
+                    "{}: index larger than .ifo's idxfilesize or a plausible expansion",
+                    idx.display()
+                );
             }
             ensure!(
                 count == info.count && bytes == info.index_size,
@@ -611,6 +628,7 @@ impl Index {
             if let Some(mut lookup) = syn_lookup {
                 let (syn, compressed) = syn.as_ref().context("Missing synonym file")?;
                 // Read once, in order, so a `.syn.dz` streams through the decoder.
+                let limit = source_limit(syn, *compressed)?;
                 let source = File::open(syn)?;
                 let input: Box<dyn Read> =
                     if *compressed { Box::new(GzDecoder::new(source)) } else { Box::new(source) };
@@ -640,6 +658,7 @@ impl Index {
                     }
                     bytes += word.len() as u64 + 5;
                     count += 1;
+                    ensure!(bytes <= limit, "{}: synonyms expand past a plausible size", syn.display());
                 }
                 ensure!(
                     count == info.syn_count,
@@ -676,6 +695,8 @@ impl Index {
         );
         result
     }
+    /// Returns each matching definition (offset, size) at most once, even
+    /// when several aliases point to it. Exact spellings come first.
     pub fn find(&mut self, query: &str, current: &impl Fn() -> bool) -> Result<Vec<Entry>> {
         ensure!(query.len() <= MAX_WORD_BYTES, "Query is too long");
         let key = fold(query.trim());
@@ -712,6 +733,33 @@ impl Index {
         entries.reverse();
         entries.sort_by_key(|(word, _, _)| word != query.trim());
         Ok(entries)
+    }
+    /// Whether `query` has any matching key, without building the entries
+    /// `find` returns: walks the bucket only until the first matching key.
+    /// Validation, chain guards and the cancellation check are `find`'s.
+    pub fn contains(&mut self, query: &str, current: &impl Fn() -> bool) -> Result<bool> {
+        ensure!(query.len() <= MAX_WORD_BYTES, "Query is too long");
+        let key = fold(query.trim());
+        ensure!(key.len() <= MAX_WORD_BYTES, "Folded query is too long (limit 4096 bytes)");
+        let header = header_len(self.buckets);
+        let mut at = read_u64_at(&self.file, SIGNATURE + hash(&key, self.buckets) as u64 * 8)?;
+        let mut steps = 0usize;
+        while at != 0 {
+            steps += 1;
+            ensure!(steps <= MAX_CHAIN, "Too many colliding words in the cached index");
+            if steps.is_multiple_of(128) {
+                ensure!(current(), "Lookup cancelled");
+            }
+            let (next, found) = read_record(&self.file, self.len, header, at, |hdr, entry_key, _entry_word| {
+                ensure!(hdr.next == 0 || hdr.next < at, "Cyclic cached index");
+                Ok((hdr.next, entry_key == key))
+            })?;
+            if found {
+                return Ok(true);
+            }
+            at = next;
+        }
+        Ok(false)
     }
 }
 
@@ -786,6 +834,52 @@ mod tests {
     const QUERIES: [&str; 6] = ["apple", "Apple", "fruit", "cafe\u{301}", "ежик", "missing"];
 
     #[test]
+    fn repeated_aliases_keep_distinct_definitions_in_source_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let words = [("bank", "fund"), ("bank", "land")];
+        let aliases = [("banks", 0), ("banks", 1), ("banks", 0)];
+        let (ifo, info, data_len) = write_fixture(dir.path(), &words, &aliases, false);
+        let (mut index, _) = open_counting(&ifo, &dir.path().join("cache"), &info, data_len);
+        assert_eq!(index.find("banks", &|| true).unwrap(), [("bank".into(), 0, 4), ("bank".into(), 4, 4)]);
+    }
+
+    #[test]
+    fn contains_agrees_with_find() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ifo, info, data_len, _prebuilt) = pack(dir.path());
+        let (mut index, _) = open_counting(&ifo, &dir.path().join("cache"), &info, data_len);
+        // Case, accent and ё/е spellings fold to a stored key; aliases
+        // (`fruit`, `ежик`) are keys in their own right.
+        for query in ["apple", "Apple", "APPLE", "fruit", "café", "cafe\u{301}", "ежик", "ёж", "Ёж", "missing"]
+        {
+            assert_eq!(
+                index.contains(query, &|| true).unwrap(),
+                !index.find(query, &|| true).unwrap().is_empty(),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn contains_stops_when_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        // 200 homographs make one bucket chain long enough to reach the
+        // every-128 cancellation check without finding the probe key.
+        let defs: Vec<String> = (0..200).map(|i| format!("def{i}")).collect();
+        let words: Vec<_> = defs.iter().map(|d| ("word", d.as_str())).collect();
+        let (ifo, info, data_len) = write_fixture(dir.path(), &words, &[], false);
+        let (mut index, _) = open_counting(&ifo, &dir.path().join("cache"), &info, data_len);
+        let word_bucket = hash(&fold("word"), index.buckets);
+        let probe = (0..100_000)
+            .map(|i| format!("probe{i}"))
+            .find(|cand| hash(&fold(cand), index.buckets) == word_bucket)
+            .expect("a probe word in word's bucket");
+        assert!(!index.contains(&probe, &|| true).unwrap());
+        let err = index.contains(&probe, &|| false).unwrap_err();
+        assert!(err.to_string().contains("Lookup cancelled"), "{err}");
+    }
+
+    #[test]
     fn an_adopted_index_answers_like_a_device_build_without_building() {
         let dir = tempfile::tempdir().unwrap();
         let (ifo, info, data_len, prebuilt) = pack(dir.path());
@@ -814,12 +908,15 @@ mod tests {
     fn a_prebuilt_index_of_another_format_is_ignored_and_rebuilt() {
         let dir = tempfile::tempdir().unwrap();
         let (ifo, info, data_len, prebuilt) = pack(dir.path());
-        let mut bytes = fs::read(&prebuilt).unwrap();
-        let other = format!("verso-prebuilt-index-format-{}", INDEX_FORMAT + 1);
-        bytes[..other.len()].copy_from_slice(other.as_bytes());
-        fs::write(&prebuilt, bytes).unwrap();
         let cache = dir.path().join("cache");
-        assert!(!adopt(&prebuilt, &ifo, &cache).unwrap());
+        let good = fs::read(&prebuilt).unwrap();
+        for format in [INDEX_FORMAT - 1, INDEX_FORMAT + 1] {
+            let mut bytes = good.clone();
+            let other = format!("verso-prebuilt-index-format-{format}");
+            bytes[..other.len()].copy_from_slice(other.as_bytes());
+            fs::write(&prebuilt, bytes).unwrap();
+            assert!(!adopt(&prebuilt, &ifo, &cache).unwrap(), "format {format}");
+        }
         assert!(prebuilt.exists() && !Index::prepared(&ifo, &cache));
         let (mut index, built) = open_counting(&ifo, &cache, &info, data_len);
         assert!(built);
@@ -864,6 +961,21 @@ mod tests {
             .set_modified(later)
             .unwrap();
         assert!(!Index::prepared(&ifo, &cache), "a changed .syn.dz rebuilds");
+    }
+
+    #[test]
+    fn a_build_stops_once_the_index_outgrows_its_claimed_size() {
+        // A gzip bomb's .ifo can claim any wordcount; the build must stop at
+        // idxfilesize (or the expansion cap) instead of writing on.
+        let dir = tempfile::tempdir().unwrap();
+        let words: Vec<_> = (0..64).map(|i| (format!("w{i:02}"), "x")).collect();
+        let words: Vec<_> = words.iter().map(|(w, d)| (w.as_str(), *d)).collect();
+        let (ifo, mut info, data_len) = write_fixture(dir.path(), &words, &[], false);
+        info.count = u32::MAX;
+        info.index_size /= 2;
+        let cache = dir.path().join("cache");
+        let error = Index::open(&ifo, &cache, &info, || Ok(data_len), &|| true, &|| {}).err().unwrap();
+        assert!(format!("{error:#}").contains("larger than .ifo's idxfilesize"), "{error:#}");
     }
 
     #[test]
@@ -1009,5 +1121,89 @@ mod tests {
         let mut cyc_index = Index { file: cyc_file, len: cyc_len, buckets: index.buckets };
         let err = cyc_index.find(&w254, &|| true).unwrap_err();
         assert!(err.to_string().contains("Cyclic"), "{err}");
+    }
+
+    // ---- Tear properties: corruption robustness of the cache file ----
+
+    /// A small built cache used as the corruption base: a few dictionary
+    /// entries and one synonym, built by the real builder.
+    fn corrupt_base(dir: &Path) -> (Vec<u8>, usize) {
+        let words = [("run", "x"), ("Apple", "A fruit."), ("кот", "кот")];
+        let (ifo, info, data_len) = write_fixture(dir, &words, &[("ran", 0)], false);
+        let mut index = Index::open(&ifo, &dir.join("cache"), &info, || Ok(data_len), &|| true, &|| {}).unwrap();
+        assert_eq!(index.find("ran", &|| true).unwrap(), [("run".to_owned(), 0, 1)]);
+        let (cache_file, _) = cache_location(&ifo, &dir.join("cache")).unwrap();
+        (fs::read(cache_file).unwrap(), index.buckets)
+    }
+
+    /// Truncations at every offset, single-byte mutations and cyclic chains
+    /// in a built cache never panic or hang (with `panic = "abort"` a panic
+    /// closes the app): `find` and `record` return `Ok` or `Err` only. A
+    /// hang would stall this test rather than fail it, so the base index is
+    /// kept tiny; and every `find` is bounded anyway by the chain guards
+    /// (cyclic `next`, `MAX_CHAIN`).
+    #[tear_pbt::test]
+    fn corrupt_index_never_panics() {
+        use tear_pbt::prelude::*;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (base, buckets) = corrupt_base(dir.path());
+        let header = header_len(buckets) as usize;
+        let mode = r#gen::constant_from([0u8, 1, 2, 3]);
+        let case = r#gen::tuple((
+            mode,
+            r#gen::usize_range(0..=600usize),
+            r#gen::u8_range(0..=255u8),
+            r#gen::usize_range(0..=600usize),
+        ));
+
+        property(case, |_cx, (mode, a, b, c)| {
+            let bytes: Vec<u8> = match mode {
+                // Truncate at `a` (whole file .. empty).
+                0 => base[..a % (base.len() + 1)].to_vec(),
+                // One mutated byte.
+                1 => {
+                    let mut v = base.clone();
+                    let at = a % v.len();
+                    v[at] = b;
+                    v
+                }
+                // A cyclic chain: the first record's `next` points to itself.
+                2 => {
+                    let mut v = base.clone();
+                    v[header..header + 8].copy_from_slice(&(header as u64).to_le_bytes());
+                    v
+                }
+                // Every bucket head, record offsets/lengths and words nulled:
+                // reads must fail cleanly rather than wander.
+                _ => {
+                    let mut v = base.clone();
+                    for slot in v[64..header].iter_mut() {
+                        *slot = 0;
+                    }
+                    for word in v[header..].iter_mut() {
+                        *word = 0;
+                    }
+                    v
+                }
+            };
+            let _ = c; // offsets are taken mod the file length; `c` keeps the generator's shape
+
+            let path = dir.path().join("corrupt.index");
+            fs::write(&path, &bytes).unwrap();
+            let file = File::open(&path).unwrap();
+            let len = file.metadata().unwrap().len();
+            let mut index = Index { file, len, buckets };
+
+            // `record` at the first record (and past the end) is Ok or Err.
+            let _ = record(&index.file, index.len, header as u64, header as u64);
+            let _ = record(&index.file, index.len, header as u64, index.len);
+            for _ in 0..3 {
+                // Bounded pulls: whatever these return, they must return.
+                let _ = index.find("run", &|| true);
+                let _ = index.find("missing", &|| true);
+            }
+        })
+        .check();
     }
 }

@@ -3,6 +3,7 @@
 //! it and restarts Verso to install it, the question before going back to
 //! the previous version, the sheet that says why the launcher went back,
 //! and "What's new" after an update.
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use verso_update::Version;
@@ -11,7 +12,9 @@ use verso_update::launcher::{EXIT_GO_BACK, EXIT_INSTALL, Reason, Rollback};
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::platform::Waker;
+use crate::screens::format;
 use crate::screens::paged_text::PagedText;
 use crate::screens::{Action, EventCx, Screen, release_notes};
 use crate::ui::gesture::Gesture;
@@ -20,7 +23,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Sheet, TopBar};
 use crate::update::download::{DownloadError, Step};
 use crate::update::whats_new::{self, WhatsNew};
-use crate::update::{self, DownloadState, Job, Status, Updates};
+use crate::update::{self, DownloadState, FileOffer, Job, Status, Updates};
 
 /// A sheet at the bottom in portrait, or at the right in landscape, where a
 /// bottom sheet tall enough for its text would cover nearly everything.
@@ -32,25 +35,14 @@ pub(crate) fn sheet(title: impl Into<String>, height: i32, screen: Rect, t: &The
     }
 }
 
-/// \`2026-12-01\` → \`1 December 2026\`; anything else as it is.
-pub fn release_date(date: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    let mut parts = date.splitn(3, '-').map(|p| p.parse::<usize>().ok());
+/// `2026-12-01` → `1 December 2026`; anything else as it is.
+pub fn release_date(date: &str, l10n: L10n) -> String {
+    let mut parts = date.splitn(3, '-').map(|p| p.parse::<i32>().ok());
     match (parts.next().flatten(), parts.next().flatten(), parts.next().flatten()) {
-        (Some(year), Some(month @ 1..=12), Some(day @ 1..=31)) => format!("{day} {} {year}", MONTHS[month - 1]),
+        (Some(year), Some(month @ 1..=12), Some(day @ 1..=31)) => {
+            let m = format::date_month(month as u8, l10n);
+            l10n.fmt("date-release", &[("day", day.into()), ("month", (&*m).into()), ("year", year.into())])
+        }
         _ => date.to_owned(),
     }
 }
@@ -76,31 +68,70 @@ pub struct OfferSheet {
     pub offer: Offer,
     meta: Rect,
     notes: PagedText,
-    /// Why Update is off: Verso wasn't started by a launcher that installs.
-    blocked: Option<&'static str>,
+    /// The file offer the update is from, if it is not a download: what
+    /// Update installs, whatever a rescan finds meanwhile.
+    pub(crate) file: Option<Arc<FileOffer>>,
+    /// Under the notes, a line each: the parts a file also installs, and why
+    /// Update is off (a part file to copy, or no launcher that installs).
+    foot: String,
+    /// The height `foot` needs at the sheet's width, once measured.
+    foot_h: i32,
     update: Button,
     later: Button,
     skip: Button,
 }
 
 impl OfferSheet {
-    pub fn new(t: &Theme, screen: Rect, offer: Offer) -> Self {
-        let blocked = (!update::can_install()).then_some("Start Verso normally to install updates.");
-        let mut update = Button::new("Update", ButtonKind::Primary);
-        update.enabled = blocked.is_none();
+    /// `file`: the file offer this update comes from, if it does.
+    pub fn new(t: &Theme, screen: Rect, offer: Offer, file: Option<Arc<FileOffer>>, l10n: L10n) -> Self {
+        let (mut foot, mut can_update) = (Vec::new(), true);
+        if let Some(found) = file.as_ref().map(|f| &f.found) {
+            let names: Vec<&str> = found
+                .parts
+                .iter()
+                .map(|p| {
+                    let c = found.update.iter().flat_map(|u| &u.manifest.components).find(|c| c.id == p.id);
+                    c.map(|c| c.name.as_str()).filter(|n| !n.is_empty()).unwrap_or(&p.id)
+                })
+                .collect();
+            if !names.is_empty() {
+                foot.push(l10n.fmt("update-file-parts", &[("names", names.join(", ").into())]));
+            }
+            if !found.missing.is_empty() {
+                let files: Vec<&str> = found.missing.iter().map(|m| m.name.as_str()).collect();
+                foot.push(l10n.fmt("update-file-blocked", &[("files", files.join(", ").into())]));
+                can_update = false;
+            }
+        }
+        if !update::can_install() {
+            foot.push(l10n.t("update-blocked").into_owned());
+            can_update = false;
+        }
+        let mut update = Button::new(l10n.t("update-action"), ButtonKind::Primary);
+        update.enabled = can_update;
         let mut this = Self {
             sheet: sheet(format!("Verso {}", offer.version), t.mm(100.0), screen, t),
             screen,
-            notes: release_notes::paged(&offer.notes, Rect::default(), t),
+            notes: release_notes::paged(&offer.notes, Rect::default(), t, l10n),
             offer,
             meta: Rect::default(),
-            blocked,
+            file,
+            foot: foot.join("\n"),
+            foot_h: t.mm(7.0),
             update,
-            later: Button::new("Later", ButtonKind::Secondary),
-            skip: Button::new("Skip this version", ButtonKind::Secondary),
+            later: Button::new(l10n.t("update-later"), ButtonKind::Secondary),
+            skip: Button::new(l10n.t("update-skip"), ButtonKind::Secondary),
         };
         this.place(t);
         this
+    }
+
+    /// The job Update runs: the sheet's own file offer, or the download of its version.
+    pub fn job(&self) -> Job {
+        match &self.file {
+            Some(file) => Job::UpdateFromFiles(file.clone()),
+            None => Job::Update(self.offer.version.clone()),
+        }
     }
 
     /// Lays the sheet out at its size: the buttons along its bottom, the
@@ -115,7 +146,8 @@ impl OfferSheet {
         // Room for two lines: the meta line splits on 800x600.
         self.meta = Rect { h: t.mm(7.0), ..c };
         let notes_top = c.y + t.mm(6.0) + t.mm(12.0);
-        let notes_bottom = self.update.rect().y - t.mm(if self.blocked.is_some() { 12.0 } else { 4.0 });
+        let notes_bottom =
+            if self.foot.is_empty() { self.update.rect().y - t.mm(4.0) } else { self.foot_rect(t).y - t.mm(3.0) };
         self.notes.place(Rect::new(c.x, notes_top, c.w, (notes_bottom - notes_top).max(1)), t);
     }
 
@@ -124,6 +156,11 @@ impl OfferSheet {
     fn lay_out(&mut self, text: &mut crate::gfx::TextRenderer, t: &Theme) {
         if self.notes.laid_out() {
             return;
+        }
+        let foot_h = text.measure(&self.foot, t.small, Some(self.meta.w as f32)).1.ceil() as i32;
+        if !self.foot.is_empty() && foot_h.max(t.mm(7.0)) != self.foot_h {
+            self.foot_h = foot_h.max(t.mm(7.0));
+            self.place(t);
         }
         self.notes.lay_out(text);
         if let Some(height) = fitted_height(&self.sheet, &self.notes, self.screen) {
@@ -134,33 +171,36 @@ impl OfferSheet {
     }
 
     /// One line, or two split at the dot where one doesn't fit (800x600).
-    fn meta_line(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> String {
-        let (size, date) = (update::file_size(self.offer.download), release_date(&self.offer.released));
-        let line = format!("{size} download · released {date}");
-        if text.width(&line, t.small) <= self.meta.w as f32 {
-            line
+    fn meta_line(&self, text: &mut crate::gfx::TextRenderer, t: &Theme, l10n: L10n) -> String {
+        let date = release_date(&self.offer.released, l10n);
+        let (one, two, first) = if self.file.is_some() {
+            ("update-meta-file-line", "update-meta-file-two-lines", ("device", crate::platform::device_name().into()))
         } else {
-            format!("{size} download\nReleased {date}")
-        }
+            let size = format::file_size(self.offer.download, l10n);
+            ("update-meta-line", "update-meta-two-lines", ("size", size.into()))
+        };
+        let args = [first, ("date", date.into())];
+        let line = l10n.fmt(one, &args);
+        if text.width(&line, t.small) <= self.meta.w as f32 { line } else { l10n.fmt(two, &args) }
     }
 
-    /// Where Update is off, the line that says why, above it.
-    fn blocked_rect(&self, t: &Theme) -> Rect {
-        let c = self.sheet.content(t);
-        Rect::new(c.x, self.update.rect().y - t.mm(9.0), c.w, t.mm(7.0))
+    /// The lines under the notes: the parts a file installs, and where Update is off, why.
+    fn foot_rect(&self, t: &Theme) -> Rect {
+        let m = self.meta;
+        Rect::new(m.x, self.update.rect().y - self.foot_h - t.mm(2.0), m.w, self.foot_h)
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         self.lay_out(cx.text, t);
         self.sheet.draw(cx);
-        let meta = self.meta_line(cx.text, t);
+        let meta = self.meta_line(cx.text, t, cx.l10n);
         cx.paragraph(&meta, t.small.gray(INK2), self.meta, HAlign::Left);
         let notes = self.notes.body();
-        cx.section_label("What’s new", Rect::new(notes.x, notes.y - t.mm(8.0), notes.w, t.mm(8.0)));
+        cx.section_label(&cx.l10n.t("update-whats-new"), Rect::new(notes.x, notes.y - t.mm(8.0), notes.w, t.mm(8.0)));
         self.notes.draw(cx);
-        if let Some(why) = self.blocked {
-            cx.paragraph(why, t.small.gray(INK2), self.blocked_rect(t), HAlign::Left);
+        if !self.foot.is_empty() {
+            cx.paragraph(&self.foot, t.small.gray(INK2), self.foot_rect(t), HAlign::Left);
         }
         self.update.draw(cx);
         self.later.draw(cx);
@@ -195,7 +235,7 @@ impl OfferSheet {
     /// Carries out Later or Skip.
     pub fn apply(&self, event: &OfferEvent, updates: &Updates) {
         match event {
-            OfferEvent::Later => updates.postpone(),
+            OfferEvent::Later => updates.postpone(&self.offer.version),
             OfferEvent::Skip => updates.skip(&self.offer.version),
             OfferEvent::Close | OfferEvent::Update => {}
         }
@@ -227,6 +267,7 @@ pub struct UpdateScreen {
     waker: Waker,
     job: Job,
     status: Status,
+    l10n: L10n,
     /// The download was started (it waits while a check runs).
     started: bool,
     battery: Option<crate::platform::Battery>,
@@ -242,17 +283,21 @@ pub struct UpdateScreen {
 
 impl UpdateScreen {
     pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, waker: Waker, job: Job, cx: &EventCx) -> Self {
-        let mut top = TopBar::new(if matches!(job, Job::Update(_)) { "Update" } else { "Downloads" }, false);
+        let l10n = cx.l10n;
+        let mut top = TopBar::new(
+            if job.update_version().is_some() { l10n.t("update-title") } else { l10n.t("downloads-title") },
+            false,
+        );
         top.place(screen, t);
         let c = screen.split_top(t.top_bar).1.inset(t.margin);
         let w = c.w.min(t.mm(110.0));
         let body = Rect::new(c.x + (c.w - w) / 2, c.y + t.mm(8.0), w, c.h - t.mm(8.0));
         let bottom = c.bottom() - t.button_h;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(l10n.t("common-cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(body.x, bottom, body.w, t.button_h), t);
-        let mut close = Button::new("Close", ButtonKind::Secondary);
+        let mut close = Button::new(l10n.t("common-close"), ButtonKind::Secondary);
         close.place(Rect::new(body.x, bottom, body.w, t.button_h), t);
-        let mut retry = Button::new("Try again", ButtonKind::Primary);
+        let mut retry = Button::new(l10n.t("common-try-again"), ButtonKind::Primary);
         retry.place(Rect::new(body.x, bottom - t.mm(3.0) - t.button_h, body.w, t.button_h), t);
         let status = updates.status();
         let mut this = Self {
@@ -261,6 +306,7 @@ impl UpdateScreen {
             waker,
             job,
             status,
+            l10n,
             started: false,
             battery: cx.battery,
             cancel,
@@ -293,51 +339,69 @@ impl UpdateScreen {
 
     /// The heading, the line under it and how far along (0–1000), if known.
     fn progress(&self) -> (String, String, Option<u64>) {
+        let l10n = self.l10n;
         let heading = match &self.job {
-            Job::Update(version) => format!("Verso {version}"),
-            Job::InstallModule(id) => format!("Installing {}", self.module_name(id)),
-            Job::RemoveModule(id) => format!("Removing {}", self.module_name(id)),
+            Job::Update(_) | Job::UpdateFromFiles(_) => {
+                self.job.update_version().map_or_else(String::new, |version| format!("Verso {version}"))
+            }
+            Job::InstallModule(id) => l10n.fmt("update-installing-module", &[("name", self.module_name(id).into())]),
+            Job::InstallModuleFromFile(file) => {
+                l10n.fmt("update-installing-module", &[("name", self.module_name(&file.part.id).into())])
+            }
+            Job::RemoveModule(id) => l10n.fmt("update-removing-module", &[("name", self.module_name(id).into())]),
         };
         if !self.started {
-            return (heading, "Waiting for the update check to finish…".into(), None);
+            return (heading, l10n.t("update-waiting-check").into_owned(), None);
         }
         if self.status.cancelling {
-            return (heading, "Cancelling…".into(), None);
+            return (heading, l10n.t("common-cancelling").into_owned(), None);
         }
         if self.refused {
-            return ("Couldn't restart".into(), "Verso couldn't save your reading state, so it stayed open. The update is downloaded and installs when you try again.".into(), None);
+            return (l10n.t("update-refused-title").into_owned(), l10n.t("update-refused-body").into_owned(), None);
         }
         match &self.status.download {
-            Some(DownloadState::Working(Step::Preparing)) | None => (heading, "Getting ready…".into(), Some(0)),
+            Some(DownloadState::Working(Step::Preparing)) | None => {
+                (heading, l10n.t("update-preparing").into_owned(), Some(0))
+            }
             Some(DownloadState::Working(Step::Downloading { done, total })) => (
                 heading,
-                format!("Downloading… {} of {}", megabytes_done(*done), update::file_size(*total)),
+                l10n.fmt(
+                    "update-downloading-progress",
+                    &[("done", megabytes_done(*done, l10n).into()), ("total", format::file_size(*total, l10n).into())],
+                ),
                 Some(done * 1000 / (*total).max(1)),
             ),
             Some(DownloadState::Working(Step::Unpacking { .. } | Step::Finishing)) => {
-                (heading, "Checking the downloaded files…".into(), Some(1000))
+                (heading, l10n.t("update-checking-files").into_owned(), Some(1000))
             }
             Some(DownloadState::Ready(_)) => {
-                let heading = if matches!(self.job, Job::Update(_)) { "Updating…" } else { "Restarting…" };
-                (heading.into(), "Verso restarts in a moment.".into(), None)
+                let heading = if self.job.update_version().is_some() {
+                    l10n.t("update-updating")
+                } else {
+                    l10n.t("update-restarting")
+                };
+                (heading.into_owned(), l10n.t("update-restarts-soon").into_owned(), None)
             }
-            Some(DownloadState::Failed(e)) => (e.title().into(), e.plain(), None),
+            Some(DownloadState::Failed(e)) => {
+                (format::download_error_title(e, l10n).into_owned(), format::download_error_plain(e, l10n), None)
+            }
         }
     }
 
-    /// A module's description from the last check, else its id.
-    fn module_name<'a>(&'a self, id: &'a str) -> &'a str {
-        let module = self.status.state.modules.iter().find(|m| m.id == id);
-        module.map(|m| m.description.as_str()).filter(|d| !d.is_empty()).unwrap_or(id)
+    /// A module's description from the list Downloads shows, else its id.
+    fn module_name(&self, id: &str) -> String {
+        let modules = self.updates.modules();
+        let module = modules.iter().find(|(m, _)| m.id == id);
+        module.map(|(m, _)| m.description.as_str()).filter(|d| !d.is_empty()).unwrap_or(id).to_owned()
     }
 
     fn sync_buttons(&mut self) {
         self.cancel.enabled = !self.status.cancelling;
         // A newer release came out: Try again gets that one.
         if let Some(DownloadError::ReleaseChanged(newer)) = self.failure() {
-            self.retry.label = format!("Update to {newer}");
+            self.retry.label = self.l10n.fmt("update-to-version", &[("version", newer.to_string().into())]);
         } else {
-            self.retry.label = "Try again".into();
+            self.retry.label = self.l10n.t("common-try-again").into_owned();
         }
     }
 
@@ -363,8 +427,8 @@ impl UpdateScreen {
 }
 
 /// "2.1" of "6.1 MB": the part done, in megabytes.
-fn megabytes_done(done: u64) -> String {
-    format!("{:.1}", done as f64 / 1e6)
+fn megabytes_done(done: u64, l10n: L10n) -> String {
+    format::decimal(done as f64 / 1e6, 1, l10n)
 }
 
 impl Screen for UpdateScreen {
@@ -387,11 +451,11 @@ impl Screen for UpdateScreen {
         }
         let failed = self.failure().is_some() || self.refused;
         let note = if failed {
-            format!("Nothing was changed: Verso {} is still installed.", self.status.current)
+            Cow::Owned(cx.l10n.fmt("update-note-unchanged", &[("version", self.status.current.to_string().into())]))
         } else if matches!(self.status.download, Some(DownloadState::Ready(_))) {
-            "Your books, settings and reading positions stay as they are.".into()
+            cx.l10n.t("update-note-kept")
         } else {
-            "Verso restarts by itself once the download is complete. Your books, settings and reading positions stay as they are.".into()
+            cx.l10n.t("update-note-restarts")
         };
         let note_y = if progress.is_some() { bar.bottom() + t.mm(6.0) } else { line_rect.bottom() + t.mm(5.0) };
         cx.paragraph(&note, t.small.gray(INK2), Rect::new(b.x, note_y, b.w, t.mm(16.0)), HAlign::Left);
@@ -406,7 +470,48 @@ impl Screen for UpdateScreen {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        cx.redraw();
+        let before = self.visual_state();
+        let action = self.gesture(g, cx);
+        if !matches!(g, Gesture::Move(_)) || !matches!(action, Action::None) || self.visual_state() != before {
+            cx.redraw();
+        }
+        action
+    }
+
+    fn on_background(&mut self, cx: &mut EventCx) {
+        if self.updates.revision() != self.status.revision || !self.started {
+            self.refresh();
+            cx.redraw();
+        }
+    }
+
+    /// Scripted screenshots wait for the download to end.
+    fn busy(&self) -> bool {
+        self.working()
+    }
+
+    fn exit_refused(&mut self) {
+        self.finish = None;
+        self.refused = true;
+    }
+
+    fn has_pending_work(&self) -> bool {
+        self.finish.is_some()
+    }
+
+    fn run_pending_work(&mut self, _cx: &mut EventCx) -> Action {
+        self.finish.take().unwrap_or(Action::None)
+    }
+}
+
+impl UpdateScreen {
+    /// What shows pressed: whichever of Close, Try again and Cancel the
+    /// state shows, and whether the install was refused.
+    fn visual_state(&self) -> (bool, bool, bool, bool) {
+        (self.close.is_pressed(), self.retry.is_pressed(), self.cancel.is_pressed(), self.refused)
+    }
+
+    fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         if self.refused {
             if self.close.on_gesture(&g) {
                 return Action::Pop;
@@ -439,31 +544,6 @@ impl Screen for UpdateScreen {
         }
         Action::None
     }
-
-    fn on_background(&mut self, cx: &mut EventCx) {
-        if self.updates.revision() != self.status.revision || !self.started {
-            self.refresh();
-            cx.redraw();
-        }
-    }
-
-    /// Scripted screenshots wait for the download to end.
-    fn busy(&self) -> bool {
-        self.working()
-    }
-
-    fn exit_refused(&mut self) {
-        self.finish = None;
-        self.refused = true;
-    }
-
-    fn has_pending_work(&self) -> bool {
-        self.finish.is_some()
-    }
-
-    fn run_pending_work(&mut self, _cx: &mut EventCx) -> Action {
-        self.finish.take().unwrap_or(Action::None)
-    }
 }
 
 /// "Go back to Verso 0.2.1?" in Settings → Updates & downloads.
@@ -478,25 +558,27 @@ pub struct GoBackSheet {
 }
 
 impl GoBackSheet {
-    pub fn new(t: &Theme, screen: Rect, current: &Version, previous: &Version) -> Self {
-        let sheet =
-            Sheet::open(format!("Go back to Verso {previous}?"), t.mm(62.0).min(screen.h - t.top_bar), screen, t);
+    pub fn new(t: &Theme, screen: Rect, current: &Version, previous: &Version, l10n: L10n) -> Self {
+        let title = l10n.fmt("go-back-title", &[("version", previous.to_string().into())]);
+        let sheet = Sheet::open(title, t.mm(62.0).min(screen.h - t.top_bar), screen, t);
         let c = sheet.content(t);
         let buttons_y = c.bottom() - t.margin - t.button_h;
         let w = (c.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
+        let mut cancel = Button::new(l10n.t("common-cancel"), ButtonKind::Secondary);
         cancel.place(Rect::new(c.x, buttons_y, w, t.button_h), t);
-        let mut go_back = Button::new("Go back", ButtonKind::Primary);
+        let mut go_back = Button::new(l10n.t("go-back-confirm"), ButtonKind::Primary);
         go_back.place(Rect::new(c.right() - w, buttons_y, w, t.button_h), t);
-        let message = format!(
-            "Verso restarts with version {previous} and won’t offer {current} again. Your books, settings and reading positions stay as they are."
+        let message = l10n.fmt(
+            "go-back-message",
+            &[("previous", previous.to_string().into()), ("current", current.to_string().into())],
         );
         Self { text: Rect { h: buttons_y - c.y - t.mm(3.0), ..c }, sheet, message, cancel, go_back, going: false }
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
         self.sheet.draw(cx);
-        let message = if self.going { "Going back…" } else { &self.message };
+        let going = cx.l10n.t("go-back-going");
+        let message: &str = if self.going { &going } else { &self.message };
         let height = cx.text.measure(message, cx.theme.body, Some(self.text.w as f32)).1.ceil() as i32;
         cx.paragraph(message, cx.theme.body, Rect { h: height.min(self.text.h), ..self.text }, HAlign::Left);
         self.cancel.draw(cx);
@@ -539,36 +621,41 @@ pub struct RollbackSheet {
 }
 
 impl RollbackSheet {
-    pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, rollback: &Rollback) -> Self {
-        let name =
-            |v: &Option<Version>| v.as_ref().map_or_else(|| "the new version".to_owned(), |v| format!("Verso {v}"));
+    pub fn new(t: &Theme, screen: Rect, updates: Arc<Updates>, rollback: &Rollback, l10n: L10n) -> Self {
+        let name = |v: &Option<Version>| {
+            v.as_ref().map_or_else(|| l10n.t("rollback-new-version").into_owned(), |v| format!("Verso {v}"))
+        };
         let from = name(&rollback.from);
-        let back_to = rollback.to.as_ref().map_or_else(|| "the previous version".to_owned(), ToString::to_string);
-        let again = rollback.from.as_ref().map(|v| format!(" It won’t offer {v} again.")).unwrap_or_default();
+        let back_to =
+            rollback.to.as_ref().map_or_else(|| l10n.t("rollback-previous-version").into_owned(), ToString::to_string);
         let (title, summary) = if rollback.module_change() {
             // A module install or removal kept the version: only it was undone.
-            let undone = match rollback.reason {
-                Reason::Requested => "The change to your downloads was undone, as you asked.".to_owned(),
-                _ => "Verso didn’t start after your downloads changed, so the change was undone.".to_owned(),
+            let key = match rollback.reason {
+                Reason::Requested => "rollback-module-requested",
+                _ => "rollback-module-failed",
             };
-            ("Download undone".to_owned(), format!("{undone} {from} is still installed."))
+            (l10n.t("rollback-download-undone").into_owned(), l10n.fmt(key, &[("version", from.into())]))
         } else {
-            let title = rollback
-                .to
-                .as_ref()
-                .map_or_else(|| "Back to the previous version".to_owned(), |to| format!("Back to Verso {to}"));
-            let summary = match rollback.reason {
-                Reason::Requested => format!("Verso went back to {back_to}, as you asked.{again}"),
-                _ => format!("{from} didn’t start, so Verso went back to {back_to}.{again}"),
+            let title = rollback.to.as_ref().map_or_else(
+                || l10n.t("rollback-title-previous").into_owned(),
+                |to| l10n.fmt("rollback-title-version", &[("version", to.to_string().into())]),
+            );
+            let mut summary = match rollback.reason {
+                Reason::Requested => l10n.fmt("rollback-summary-requested", &[("version", back_to.into())]),
+                _ => l10n.fmt("rollback-summary-failed", &[("from", from.into()), ("to", back_to.into())]),
             };
+            if let Some(v) = rollback.from.as_ref() {
+                summary.push(' ');
+                summary.push_str(&l10n.fmt("rollback-wont-offer-again", &[("version", v.to_string().into())]));
+            }
             (title, summary)
         };
-        let reason = update::rollback_reason(&rollback.reason);
+        let reason = format::rollback_reason(&rollback.reason, l10n);
         let details = if reason.is_some() { update::rollback_details(&rollback.log, 8) } else { Vec::new() };
         let height = if details.is_empty() { t.mm(62.0) } else { t.mm(95.0) };
         let sheet = sheet(title, height, screen, t);
         let c = sheet.content(t);
-        let mut ok = Button::new("OK", ButtonKind::Primary);
+        let mut ok = Button::new(l10n.t("common-ok"), ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let text = Rect { h: ok.rect().y - c.y - t.mm(3.0), ..c };
         Self { updates, sheet, summary, reason, details, text, ok }
@@ -590,7 +677,7 @@ impl RollbackSheet {
         }
         if !self.details.is_empty() && y + t.mm(12.0) < self.text.bottom() {
             y += t.mm(2.0);
-            cx.section_label("Details", Rect { y, h: t.mm(8.0), ..self.text });
+            cx.section_label(&cx.l10n.t("common-details"), Rect { y, h: t.mm(8.0), ..self.text });
             y += t.mm(8.0);
             block(cx, &self.details.join("\n"), t.caption.gray(INK2), &mut y);
         }
@@ -627,16 +714,18 @@ pub struct WhatsNewSheet {
 
 impl WhatsNewSheet {
     /// After an update; closing it remembers this version as seen.
-    pub fn after_update(t: &Theme, screen: Rect, updates: Arc<Updates>, news: &WhatsNew) -> Self {
-        let from = news.from.as_ref().map(|v| format!("From Verso {v}"));
-        Self::new(t, screen, format!("Updated to Verso {}", news.version), from, &news.text(), Some(updates))
+    pub fn after_update(t: &Theme, screen: Rect, updates: Arc<Updates>, news: &WhatsNew, l10n: L10n) -> Self {
+        let from = news.from.as_ref().map(|v| l10n.fmt("whats-new-from", &[("version", v.to_string().into())]));
+        let title = l10n.fmt("whats-new-updated-title", &[("version", news.version.to_string().into())]);
+        Self::new(t, screen, title, from, &news.text(), Some(updates), l10n)
     }
 
     /// The built-in notes of one version (Settings: this version), or a
     /// line saying there are none.
-    pub fn for_version(t: &Theme, screen: Rect, version: &Version) -> Self {
+    pub fn for_version(t: &Theme, screen: Rect, version: &Version, l10n: L10n) -> Self {
         let notes = whats_new::notes_for(version).unwrap_or_default();
-        Self::new(t, screen, format!("What’s new in Verso {version}"), None, notes, None)
+        let title = l10n.fmt("whats-new-title", &[("version", version.to_string().into())]);
+        Self::new(t, screen, title, None, notes, None, l10n)
     }
 
     fn new(
@@ -646,14 +735,15 @@ impl WhatsNewSheet {
         from: Option<String>,
         notes: &str,
         updates: Option<Arc<Updates>>,
+        l10n: L10n,
     ) -> Self {
         let mut this = Self {
             sheet: sheet(title, t.mm(100.0), screen, t),
             screen,
             from,
             from_rect: Rect::default(),
-            notes: release_notes::paged(notes, Rect::default(), t),
-            ok: Button::new("OK", ButtonKind::Primary),
+            notes: release_notes::paged(notes, Rect::default(), t, l10n),
+            ok: Button::new(l10n.t("common-ok"), ButtonKind::Primary),
             updates,
         };
         this.place(t);
@@ -724,6 +814,60 @@ fn sample_offer(notes: &str) -> Offer {
     }
 }
 
+/// A file offer of `sample_offer`'s release, for tests: parts as (id, module
+/// name), the part files still to copy as (id, file name), and refused files
+/// by name.
+#[cfg(test)]
+pub(crate) fn sample_file(
+    parts: &[(&str, &str)],
+    missing: &[(&str, &str)],
+    refused: &[(&str, verso_update::files::Reason)],
+) -> Arc<FileOffer> {
+    use verso_update::files::{Candidate, FileInfo, Found, MissingPart, Part, Refused};
+    use verso_update::{Archive, Component, FORMAT, Manifest};
+    let info =
+        |name: &str| FileInfo { folder: "top".into(), path: format!("/mnt/us/{name}").into(), size: 1, mtime: 1 };
+    let offer = sample_offer("Faster page turns.");
+    let component = |id: &str, name: &str, required| Component {
+        id: id.into(),
+        hash: String::new(),
+        required,
+        min_app: None,
+        install: String::new(),
+        name: name.into(),
+        description: String::new(),
+        archive: Archive { url: String::new(), size: 1, sha256: String::new() },
+        files: Vec::new(),
+    };
+    let components = std::iter::once(component("app", "", true))
+        .chain(parts.iter().map(|(id, name)| component(id, name, false)))
+        .collect();
+    let manifest = Manifest {
+        format: FORMAT,
+        version: offer.version.clone(),
+        released: offer.released.clone(),
+        notes: offer.notes.clone(),
+        details: String::new(),
+        components,
+    };
+    Arc::new(FileOffer {
+        found: Found {
+            update: Some(Candidate {
+                file: info("verso-10.12.3.zip"),
+                manifest,
+                manifest_bytes: Vec::new(),
+                signature: String::new(),
+                offer,
+            }),
+            parts: parts.iter().map(|(id, _)| Part { id: (*id).into(), file: info(&format!("{id}.tar.gz")) }).collect(),
+            module_parts: Vec::new(),
+            missing: missing.iter().map(|(id, name)| MissingPart { id: (*id).into(), name: (*name).into() }).collect(),
+            quiet: Vec::new(),
+            refused: refused.iter().map(|(name, reason)| Refused { file: info(name), reason: *reason }).collect(),
+        },
+    })
+}
+
 /// Release notes too long for one page of the offer sheet on any screen.
 /// A keeper with Automatic mode off, for an `Updates` in tests.
 #[cfg(test)]
@@ -740,13 +884,26 @@ fn long_notes() -> String {
 /// The offer (with one page of notes, and with several) and go-back
 /// sheets, for `screens/fit_tests.rs`.
 #[cfg(test)]
-pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
+pub(super) fn fit_samples(
+    t: &Theme,
+    screen: Rect,
+    text: &mut crate::gfx::TextRenderer,
+    l10n: L10n,
+) -> Vec<crate::ui::fit::Parts> {
     use crate::ui::fit::{Parts, text_h};
     let mut samples = Vec::new();
-    for (name, notes) in
-        [("OfferSheet", "Faster page turns.\n\n- Dictionary fixes.".into()), ("OfferSheet pages", long_notes())]
-    {
-        let mut o = OfferSheet::new(t, screen, sample_offer(&notes));
+    // From a file, with a part to install and two part files to copy.
+    let file = sample_file(
+        &[("fonts-serif", "Serif fonts")],
+        &[("fonts-sans", "fonts-sans-10.12.3.tar.gz"), ("ru-forms", "ru-forms-10.12.3.tar.gz")],
+        &[],
+    );
+    for (name, notes, file) in [
+        ("OfferSheet", "Faster page turns.\n\n- Dictionary fixes.".into(), None),
+        ("OfferSheet pages", long_notes(), None),
+        ("OfferSheet from file", "Faster page turns.\n\n- Dictionary fixes.".into(), Some(file)),
+    ] {
+        let mut o = OfferSheet::new(t, screen, sample_offer(&notes), file, l10n);
         o.lay_out(text, t);
         let mut buttons = vec![o.update.rect(), o.later.rect(), o.skip.rect()];
         if o.notes.pager.visible() {
@@ -754,11 +911,11 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
         }
         let needed = o.notes.one_page_height().unwrap_or(t.body.line_height().ceil() as i32);
         let mut sheet = Parts::new(name, o.sheet.rect(), buttons).body(o.notes.body(), needed);
-        let meta = o.meta_line(text, t);
+        let meta = o.meta_line(text, t, l10n);
         sheet = sheet.body(o.meta, text_h(text, &meta, t.small, o.meta.w));
-        if let Some(why) = o.blocked {
-            let r = o.blocked_rect(t);
-            sheet = sheet.body(r, text_h(text, why, t.small, r.w));
+        if !o.foot.is_empty() {
+            let r = o.foot_rect(t);
+            sheet = sheet.body(r, text_h(text, &o.foot, t.small, r.w));
         }
         samples.push(sheet);
     }
@@ -768,12 +925,12 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
         notes: vec![("10.12.3".parse().unwrap(), "Faster page turns.\n\n- Dictionary fixes.\n"); n],
     };
     let updates = Arc::new(Updates::new(
-        update::Paths { root: "/nonexistent".into() },
+        update::Paths::at("/nonexistent".into(), verso_update::Platform::Kindle),
         update::Source::configured(),
         test_keeper(),
     ));
     for (name, news) in [("WhatsNewSheet", several(1)), ("WhatsNewSheet pages", several(5))] {
-        let mut w = WhatsNewSheet::after_update(t, screen, updates.clone(), &news);
+        let mut w = WhatsNewSheet::after_update(t, screen, updates.clone(), &news, l10n);
         w.lay_out(text, t);
         let mut buttons = vec![w.ok.rect()];
         if w.notes.pager.visible() {
@@ -787,7 +944,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRe
                 .body(w.from_rect, text_h(text, &from, t.small, w.from_rect.w)),
         );
     }
-    let back = GoBackSheet::new(t, screen, &"10.12.3".parse().unwrap(), &"10.11.0".parse().unwrap());
+    let back = GoBackSheet::new(t, screen, &"10.12.3".parse().unwrap(), &"10.11.0".parse().unwrap(), l10n);
     samples.push(
         Parts::new("GoBackSheet", back.sheet.rect(), [back.cancel.rect(), back.go_back.rect()])
             .body(back.text, text_h(text, &back.message, t.body, back.text.w)),
@@ -801,23 +958,67 @@ mod tests {
 
     #[test]
     fn release_dates_read_as_words() {
-        assert_eq!(release_date("2026-12-01"), "1 December 2026");
-        assert_eq!(release_date("2027-01-31"), "31 January 2027");
-        assert_eq!(release_date("soon"), "soon");
-        assert_eq!(release_date("2026-13-01"), "2026-13-01");
+        let l10n = L10n::default();
+        assert_eq!(release_date("2026-12-01", l10n), "1 December 2026");
+        assert_eq!(release_date("2027-01-31", l10n), "31 January 2027");
+        assert_eq!(release_date("2026-05-05", crate::i18n::locale("ru")), "5 мая 2026");
+        assert_eq!(release_date("soon", l10n), "soon");
+        assert_eq!(release_date("2026-13-01", l10n), "2026-13-01");
+    }
+
+    /// A file offer says it is from a file (no download size), lists the
+    /// parts it also installs, and while a part file is missing says which
+    /// to copy and turns Update off; an online one has none of that.
+    #[test]
+    fn a_file_offer_lists_its_parts_and_waits_for_the_missing_ones() {
+        let (l10n, t) = (L10n::default(), Theme::for_dpi(300));
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let mut text = crate::gfx::TextRenderer::new();
+        let device = crate::platform::device_name();
+        let sheet = |file| OfferSheet::new(&t, screen, sample_offer("Notes."), file, l10n);
+
+        // Without a launcher that installs (as in tests), "Start Verso normally…" is the last line.
+        let first = |s: &OfferSheet| s.foot.lines().next().unwrap_or_default().to_owned();
+        let online = sheet(None);
+        assert_eq!(online.foot.lines().count(), usize::from(!update::can_install()));
+        assert!(online.meta_line(&mut text, &t, l10n).contains("12.3 MB download"));
+
+        let ready = sheet(Some(sample_file(&[("fonts-serif", "Serif fonts")], &[], &[])));
+        assert_eq!(first(&ready), "Also installs: Serif fonts");
+        let meta = ready.meta_line(&mut text, &t, l10n);
+        assert_eq!(meta, format!("From a file on your {device} · released 1 December 2026"));
+
+        let blocked = sheet(Some(sample_file(&[], &[("fonts-sans", "fonts-sans-10.12.3.tar.gz")], &[])));
+        assert_eq!(
+            first(&blocked),
+            "Copy fonts-sans-10.12.3.tar.gz beside the zip first, or remove that download in Downloads."
+        );
+    }
+
+    /// The sheet starts the job for the offer it showed, with no lookup on tap.
+    #[test]
+    fn the_sheet_starts_the_job_for_its_own_offer() {
+        let (l10n, t) = (L10n::default(), Theme::for_dpi(300));
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let file = sample_file(&[], &[], &[]);
+        let sheet = OfferSheet::new(&t, screen, sample_offer("Notes."), Some(file.clone()), l10n);
+        assert!(matches!(sheet.job(), Job::UpdateFromFiles(a) if Arc::ptr_eq(&a, &file)));
+        let online = OfferSheet::new(&t, screen, sample_offer("Notes."), None, l10n);
+        assert!(matches!(online.job(), Job::Update(v) if v == "10.12.3".parse().unwrap()));
     }
 
     #[test]
     fn long_notes_turn_in_pages_and_short_ones_fit() {
         use crate::gfx::{Canvas, IconRenderer, TextRenderer};
         use crate::ui::gesture::Direction;
+        let l10n = L10n::default();
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
         for (w, h, dpi) in [(1272, 1696, 300), (800, 600, 167)] {
             let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
             let mut canvas = Canvas::new(w as u32, h as u32);
             let mut draw =
-                |o: &mut OfferSheet| o.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
-            let mut short = OfferSheet::new(&t, screen, sample_offer("Faster page turns."));
+                |o: &mut OfferSheet| o.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+            let mut short = OfferSheet::new(&t, screen, sample_offer("Faster page turns."), None, l10n);
             let (before, sheet_h) = (short.notes.body(), short.sheet.rect().h);
             draw(&mut short);
             assert!(!short.notes.pager.visible(), "{w}x{h}");
@@ -827,7 +1028,7 @@ mod tests {
                 assert!(short.sheet.rect().h < sheet_h, "{w}x{h}: the bottom sheet shrinks to its notes");
                 assert!(short.notes.one_page_height().is_some_and(|n| n <= short.notes.body().h), "{w}x{h}");
             }
-            let mut long = OfferSheet::new(&t, screen, sample_offer(&long_notes()));
+            let mut long = OfferSheet::new(&t, screen, sample_offer(&long_notes()), None, l10n);
             draw(&mut long);
             assert!(long.notes.pager.visible() && long.notes.pager.pages > 1, "{w}x{h}");
             let (body, pager) = (long.notes.body(), long.notes.pager.rect());
@@ -846,8 +1047,11 @@ mod tests {
         use std::time::Instant;
 
         let root = tempfile::tempdir().unwrap();
-        let updates =
-            Arc::new(Updates::new(update::Paths { root: root.path().to_owned() }, Source::configured(), test_keeper()));
+        let updates = Arc::new(Updates::new(
+            update::Paths::at(root.path().to_owned(), verso_update::Platform::Kindle),
+            Source::configured(),
+            test_keeper(),
+        ));
         let t = Theme::for_dpi(300);
         let screen = Rect::new(0, 0, 1272, 1696);
         let version: Version = "0.3.0".parse().unwrap();
@@ -861,6 +1065,7 @@ mod tests {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         let mut s = UpdateScreen::new(&t, screen, updates, Waker::new(|| {}), Job::Update(version.clone()), &cx);
         let tap = |s: &mut UpdateScreen, r: Rect, cx: &mut EventCx| {

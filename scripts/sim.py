@@ -11,6 +11,23 @@ data folder, so captures never touch real state:
 Taps are worked out from the theme's millimetre sizes (`ui/theme.rs`), so a
 scene plays on every screen. When a layout changes, fix the position here
 once. Run `cargo build` first.
+
+Two environment variables, read at import (set them before running a
+capture script), keep runs apart and in one language:
+
+- SIM_OUT_ROOT: the output root out_dir writes under. A relative path
+  goes under screenshots/ (SIM_OUT_ROOT=before-1 writes to
+  screenshots/before-1/) unless it already starts with screenshots/,
+  which is taken from the repository root; an absolute path is used
+  as-is. Unset, the root is screenshots/. compare(a, b) (or
+  python3 scripts/sim.py a b) lists the PNGs that differ between two
+  roots, resolved the same way.
+- SIM_LANGUAGE: the interface language for every scene, e.g.
+  SIM_LANGUAGE=en-XA for the pseudo-language (developer mode is set
+  with it). run() writes it into each data folder's settings.json
+  before launching, so a script that rewrites that file between runs
+  still captures in the language; run(..., language=None) forces no
+  saved language for that scene.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -20,6 +37,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 from urllib.parse import parse_qs, urlsplit
 
@@ -117,12 +135,23 @@ class Screen:
 
     def detail_row(self, row, index):
         """A highlight's details: `row` 0 is the style row (fill, underline,
-        strikethrough), 1 the colour row on colour screens."""
+        strikethrough, in the row's left half), 1 the colour row on colour
+        screens."""
         pager = self.h - self.mm(11)
         gap, target = self.mm(3), self.mm(9)
         styles = pager - 3 * (target + gap)
         y = styles - row * (target + gap) + target / 2
-        return self._columns(index, 5 if row else 3, y)
+        if row:
+            return self._columns(index, 5, y)
+        half = (self.w - 2 * self.mm(5) - gap) / 2
+        return self.tap(self.mm(5) + half * (2 * index + 1) / 6, y)
+
+    def detail_adjust(self):
+        """A highlight's details: the Adjust button, right of the styles."""
+        pager = self.h - self.mm(11)
+        gap, target = self.mm(3), self.mm(9)
+        y = pager - 3 * (target + gap) + target / 2
+        return self.tap(self.w - self.mm(5) - (self.w - 2 * self.mm(5) - gap) / 4, y)
 
     def _columns(self, index, count, y):
         m = self.mm(5)
@@ -309,13 +338,100 @@ def menu_point(size, dpi, anchor, count, index):
 
 # Folders, state and running.
 
+# language=_UNSET on the helpers below means "the capture language"
+# (SIM_LANGUAGE); an explicit code overrides it, and None forces no
+# saved language.
+_UNSET = object()
+LANGUAGE = (os.environ.get('SIM_LANGUAGE') or '').strip() or None
+
+
+def _capture_root(value):
+    """An output root: a relative path under screenshots/ (unless it
+    already starts with screenshots/, taken from the repository root),
+    or an absolute path; no value is screenshots/ itself."""
+    if value is None or not str(value).strip():
+        return ROOT / 'screenshots'
+    root = Path(str(value).strip()).expanduser()
+    if root.is_absolute():
+        return root
+    if root.parts[:1] == ('screenshots',):
+        return ROOT / root
+    return ROOT / 'screenshots' / root
+
+
+OUT_ROOT = _capture_root(os.environ.get('SIM_OUT_ROOT'))
+
+
+def with_language(settings=None, language=_UNSET):
+    """A copy of the settings dict with the capture language applied:
+    'language' in settings.json, plus developer mode for the
+    pseudo-language 'en-XA', which needs it (the app matches that code
+    exactly, so any casing of it is canonicalised to 'en-XA'). With no
+    capture language and no explicit argument, a language the settings
+    themselves carry is kept; an explicit language=None drops it."""
+    result = dict(settings or {})
+    code = LANGUAGE if language is _UNSET else language
+    if code is None and language is _UNSET:
+        code = result.get('language')
+    code = str(code).strip() if code else None
+    if code and code.lower() == 'en-xa':
+        code = 'en-XA'
+    if code:
+        result['language'] = code
+        if code == 'en-XA':
+            result['developer'] = True
+    elif language is not _UNSET:
+        result.pop('language', None)
+    return result
+
+
+def apply_language(data, language=_UNSET):
+    """Write the capture language into data/settings.json (a fresh file
+    if none is there) and return data. Leaves the file alone when no
+    language applies, so a scene keeps the settings it was given."""
+    if language is _UNSET and LANGUAGE is None:
+        return data
+    path = Path(data) / 'settings.json'
+    settings = read_json(path) if path.is_file() else {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, with_language(settings, language))
+    return data
+
+
 def out_dir(name, clean=False):
-    """screenshots/<name>/ (gitignored), emptied first if `clean`."""
-    out = ROOT / 'screenshots' / name
+    """The output root's <name>/ (gitignored by default), emptied first
+    if 'clean'."""
+    out = OUT_ROOT / name
     if clean:
         shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True, exist_ok=True)
     return out
+
+
+def compare(left, right):
+    """The capture PNGs that differ between output roots left and right
+    (resolved like SIM_OUT_ROOT), as sorted paths relative to the roots.
+    A PNG missing on one side counts as differing; the list is empty
+    when the roots hold identical captures. PNGs inside a capture's
+    state (state, state-*, *-state, cache) are skipped: generated covers
+    and caches there are keyed by the root's absolute path, so they
+    differ between any two roots even when every capture is identical."""
+    def pngs(root):
+        root = _capture_root(root)
+        if not root.is_dir():
+            return {}
+        found = {}
+        for p in root.rglob('*.[pP][nN][gG]'):
+            parts = p.relative_to(root).parts
+            if any(part in ('state', 'cache') or part.startswith('state-') or part.endswith('-state')
+                   for part in parts[:-1]):
+                continue
+            found[p.relative_to(root).as_posix()] = p
+        return found
+
+    a, b = pngs(left), pngs(right)
+    return [name for name in sorted(set(a) | set(b))
+            if name not in a or name not in b or a[name].read_bytes() != b[name].read_bytes()]
 
 
 def books(folder, *fixtures):
@@ -396,23 +512,32 @@ def _padding(chars):
 def state(path, library=None, settings=None, files=None):
     """A fresh data folder. `library` (a folder or a list) goes into
     settings.json's library_folders; `files` maps file names to JSON.
-    First-time setup counts as done unless `settings` says otherwise."""
+    First-time setup counts as done unless `settings` says otherwise.
+    The capture language (SIM_LANGUAGE) is applied on top of it;
+    `run()` applies it again at launch."""
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
     folders = [str(f) for f in (library if isinstance(library, (list, tuple)) else [library]) if f]
     write_json(path / 'settings.json', {'setup_done': True,
                                         **({'library_folders': folders} if library is not None else {}),
-                                        **(settings or {})})
+                                        **with_language(settings)})
     for name, value in (files or {}).items():
         write_json(path / name, value)
     return path
 
 
 def run(png, steps=(), data=None, library=None, *, size=None, device=None, screen=None, env=None,
-        timeout=120, quiet=True, codes=(0,)):
+        timeout=120, quiet=True, codes=(0,), language=_UNSET):
     """One headless simulator run: `steps` then a screenshot to `png`.
     `size` is ((w, h), dpi); `device` a DEVICES preset; `library` sets
-    VERSO_BOOKS (a folder or a list). Returns `data`."""
+    VERSO_BOOKS (a folder or a list). `language` defaults to the capture
+    language (SIM_LANGUAGE) and is written into `data`'s settings.json
+    before launching, `language=None` forcing no saved language; it
+    needs a data folder. Returns `data`."""
+    if language is not _UNSET or LANGUAGE is not None:
+        if not data:
+            raise ValueError('sim.run: a language needs a data folder to write it into (pass data=...)')
+        apply_language(data, language)
     full = {k: v for k, v in os.environ.items() if not k.startswith('VERSO_')}
     full.update(VERSO_SIM_BATTERY='82', RUST_LOG='error')
     if data:
@@ -497,6 +622,150 @@ def _serve(answer):
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f'http://127.0.0.1:{server.server_port}'
+
+
+def opds_catalogs():
+    """Serve the OPDS fixtures (`crates/verso/tests/fixtures/opds/`) on
+    localhost, and return a catalogue saved in a capture's `catalogs.json`
+    whose address is the first catalog's root. The fixtures are written for
+    their own servers' addresses (Calibre's `192.168.1.20:8080`, Gutenberg's
+    `www.gutenberg.org`), so each is served with its links rewritten onto
+    this server: a named fixture is its own root (`/calibre.opds.xml` for
+    calibre, likewise the others), and a link naming another fixture's root
+    points at that fixture, so paging and sections walk between them. Search
+    templates resolve the same way, and a query is answered with the
+    Gutenberg search fixture. Returns the dict for `state(..., files=...)`'s
+    `catalogs.json`."""
+    import re
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    FIXTURES_OPDS = FIXTURES / 'opds'
+    # The fixture servers' own addresses, as their links spell them.
+    ORIGINS = [
+        'http://192.168.1.20:8080',
+        'http://192.168.1.30:8083',
+        'https://www.gutenberg.org',
+        'https://standardebooks.org',
+    ]
+    # A fixture's own root path, as other fixtures link to it.
+    ROOTS = {
+        'calibre.opds.xml': '/opds',
+        'calibre-web.opds.xml': '/opds',
+        'cops.opds.xml': '/feed.php',
+        'kavita.opds.xml': '/api/opds/example-key',
+        'gutenberg-book.opds.xml': '/ebooks/84.opds',
+        'gutenberg-search.opds.xml': '/ebooks/search.opds/',
+        'standard-ebooks.opds.xml': '/feeds/opds',
+    }
+
+    def rewritten(name, base):
+        text = (FIXTURES_OPDS / name).read_bytes().decode('utf-8', 'replace')
+        for origin in ORIGINS:
+            text = text.replace(origin, base)
+        for fixture, root in ROOTS.items():
+            if fixture != name:
+                text = text.replace(root, '/' + fixture)
+        # A remaining bare root (this fixture's own, or an unknown one):
+        # its own root serves itself.
+        text = text.replace('"/opds"', '"/' + name + '"').replace("'/opds'", "'/" + name + "'")
+        text = text.replace('href="/opds"', 'href="/' + name + '"').replace('href="/opds/', 'href="/' + name + '/')
+        return text.encode()
+
+    def capture_feed(base):
+        """A one-book feed for the book-sheet capture: a real cover link
+        and EPUB/PDF acquisitions on this server."""
+        return (
+            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            '<title>Capture catalogue</title><id>urn:capture</id>'
+            '<updated>2026-01-01T00:00:00Z</updated>'
+            '<entry><title>The Capture Book</title><id>capture-book-1</id>'
+            '<author><name>Capture Author</name></author>'
+            '<summary type="text">A short original summary for the capture.</summary>'
+            f'<link rel="http://opds-spec.org/acquisition" type="application/epub+zip" length="1048576" href="{base}/book.epub"/>'
+            f'<link rel="http://opds-spec.org/acquisition" type="application/pdf" length="2097152" href="{base}/book.pdf"/>'
+            f'<link rel="http://opds-spec.org/image/thumbnail" type="image/png" href="{base}/cover.png"/>'
+            f'<link rel="http://opds-spec.org/image" type="image/png" href="{base}/cover.png"/>'
+            '</entry></feed>'
+        ).encode()
+
+    def cover_png():
+        """A small original 288x432 PNG cover (a dark banded pattern)."""
+        import zlib
+        w, h = 288, 432
+        raw = bytearray()
+        for y in range(h):
+            raw.append(0)
+            for x in range(w):
+                if y < h // 3:
+                    raw += bytes((230, 40, 40))
+                elif y < 2 * h // 3:
+                    raw += bytes((40, 230, 40))
+                else:
+                    raw += bytes((40, 40, 230))
+        def chunk(tag, data):
+            c = struct.pack('>I', len(data)) + tag + data
+            return c + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+        return (b'\x89PNG\r\n\x1a\n'
+                + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                + chunk(b'IDAT', zlib.compress(bytes(raw)))
+                + chunk(b'IEND', b''))
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            base = f'http://127.0.0.1:{self.server.server_port}'
+            path = urlsplit(self.path).path
+            if path == '/capture-sheet.xml':
+                body = capture_feed(base)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/atom+xml;profile=opds-catalog')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path == '/cover.png':
+                body = cover_png()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path in ('/book.epub', '/book.pdf'):
+                # Half the book, then a stall, so a capture taken after
+                # --settle shows the download in progress.
+                total = 1048576 if path.endswith('epub') else 2097152
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/epub+zip' if path.endswith('epub') else 'application/pdf')
+                self.send_header('Content-Length', str(total))
+                self.end_headers()
+                try:
+                    self.wfile.write(b'\x00' * (total // 2))
+                    self.wfile.flush()
+                    import time
+                    time.sleep(120)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+            name = path.strip('/').split('/')[0]
+            if name not in ROOTS:
+                name = 'gutenberg-search.opds.xml' if 'search' in path else 'calibre.opds.xml'
+            body = rewritten(name, base)
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/atom+xml;profile=opds-catalog')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    root = f'http://127.0.0.1:{server.server_port}/calibre.opds.xml'
+    return {'version': 1, 'catalogs': [{
+        'id': 'sim-calibre', 'name': 'Sim catalogue', 'url': root,
+        'username': '', 'password': '', 'preset': 'calibre',
+    }]}
 
 
 def kosync(record, delay=0.0):
@@ -630,3 +899,222 @@ def serve_dictionaries(folder, catalog, stall=None, part=0.4):
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f'http://127.0.0.1:{server.server_port}/catalog.json'
+
+
+# ---- The Wi-Fi transfer page in a browser ----
+
+class WebApp:
+    """The Wi-Fi transfer page, served by a headless simulator held open
+    (`--hold`) on the Wi-Fi transfer screen, for browser captures:
+
+        data = sim.state(out / 'state/web', books)
+        sim.screenshots(data, ['Screenshot 2026-12-09 14.32.10.png'])
+        with sim.WebApp(data, books) as app, sim.Chrome() as page:
+            ann = app.books()[0]['annotation_id']
+            sim.highlights(data, ann, [{'quotation': 'A line worth keeping'}])
+            page.goto(app.url, 390)
+            page.shot(out / 'books-390.png')
+
+    `transfer` is VERSO_SIM_TRANSFER (`code=none`: no sign-in). The
+    annotation identity comes from the library the simulator scanned."""
+
+    def __init__(self, data, library, port=18080, transfer='code=none'):
+        self.data, self.library, self.port, self.transfer = Path(data), library, port, transfer
+        self.url = f'http://127.0.0.1:{port}/'
+        self.proc = None
+
+    def __enter__(self):
+        import time
+        import urllib.request
+        if LANGUAGE is not None:
+            apply_language(self.data)
+        env = {k: v for k, v in os.environ.items() if not k.startswith('VERSO_')}
+        env.update(VERSO_SIM_BATTERY='82', RUST_LOG='error', VERSO_DATA=str(self.data),
+                   VERSO_SIM_TRANSFER=self.transfer, VERSO_TRANSFER_PORT=str(self.port))
+        if self.library:
+            lib = self.library
+            env['VERSO_BOOKS'] = os.pathsep.join(map(str, lib if isinstance(lib, (list, tuple)) else [lib]))
+        self.proc = subprocess.Popen([str(VERSO), '--screenshot', str(self.data / 'kindle.png'), '--screen',
+                                      'transfer', '--hold'], env=env, cwd=ROOT, stderr=subprocess.DEVNULL)
+        deadline = time.monotonic() + 60
+        while True:
+            assert self.proc.poll() is None, f'simulator exited with {self.proc.returncode}'
+            try:
+                urllib.request.urlopen(self.url, timeout=1).read()
+                break
+            except OSError:
+                assert time.monotonic() < deadline, 'the transfer page never answered'
+                time.sleep(0.2)
+        # The first listing waits for the library scan.
+        while not self.books() and self.library and time.monotonic() < deadline:
+            time.sleep(0.2)
+        return self
+
+    def __exit__(self, *exc):
+        self.proc.terminate()
+        self.proc.wait(timeout=20)
+
+    def api(self, path):
+        import urllib.request
+        request = urllib.request.Request(self.url + path.lstrip('/'), headers={'X-Verso-Request': '1'})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read())
+
+    def books(self):
+        """The library's books from library.json (with `annotation_id`)."""
+        path = self.data / 'library.json'
+        return read_json(path)['books'] if path.exists() else []
+
+
+def screenshots(data, names, source=FIXTURES / 'markdown-cover.png'):
+    """Puts a copy of `source` in the Screenshots folder under each name."""
+    folder = Path(data) / 'screenshots'
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        shutil.copyfile(source, folder / name)
+
+
+def highlights(data, book, records):
+    """Writes annotation records and their manifest for the book whose
+    annotation identity is `book`, replacing any before. Each record is a
+    dict of the fields that differ from a plain yellow highlight:
+    `quotation`, `note`, `chapter`, `created`, `style`, `color`, `kind`."""
+    folder = Path(data) / 'annotations'
+    folder.mkdir(parents=True, exist_ok=True)
+    ids = []
+    for i, fields in enumerate(records):
+        rid = f'{book}-{i}'
+        record = {'version': 1, 'id': rid, 'book': book, 'fingerprint': '',
+                  'range': {'start': f'/body/p[{i + 1}]', 'end': f'/body/p[{i + 1}].10'},
+                  'quotation': '', 'created': '2026-12-01 09:00:00', 'chapter': '', 'note': None,
+                  'provenance': None, **fields}
+        write_json(folder / f'{rid}.json', record)
+        ids.append(rid)
+    write_json(folder / f'book-{book}.json', {'version': 1, 'records': ids, 'sources': []})
+
+
+CHROME = next((c for c in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser')
+               if shutil.which(c)), None)
+
+
+class Chrome:
+    """Headless Chrome driven over the DevTools protocol on a pipe
+    (`--remote-debugging-pipe`: no WebSocket library needed), one tab.
+    `goto(url, width)` loads a page at a CSS width (a phone below 600 px),
+    `js(expr)` evaluates (awaiting promises), `click(selector)`,
+    `wait(expr)` polls until truthy, and `shot(png)` saves the viewport
+    (`full=True`: the whole page)."""
+
+    def __init__(self):
+        import tempfile
+        assert CHROME, 'no Chrome or Chromium on PATH'
+        self.profile = tempfile.TemporaryDirectory(prefix='verso-chrome-')
+        to_chrome, self._out = os.pipe()
+        self._in, from_chrome = os.pipe()
+        # Chrome reads commands on fd 3 and writes replies on fd 4.
+        self.proc = subprocess.Popen(
+            ['sh', '-c', f'exec "$@" 3<&{to_chrome} 4>&{from_chrome}', 'chrome', CHROME, '--headless=new',
+             '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars',
+             '--disable-gpu', f'--user-data-dir={self.profile.name}', 'about:blank'],
+            pass_fds=(to_chrome, from_chrome), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(to_chrome)
+        os.close(from_chrome)
+        self._buf, self._next, self.session = b'', 0, None
+        self.width, self.height = 1100, 800
+
+    def __enter__(self):
+        target = self.send('Target.createTarget', url='about:blank')['targetId']
+        self.session = self.send('Target.attachToTarget', targetId=target, flatten=True)['sessionId']
+        self.send('Page.enable')
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self.send('Browser.close', session=False)
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        os.close(self._in)
+        os.close(self._out)
+        self.profile.cleanup()
+
+    def _read(self):
+        while b'\0' not in self._buf:
+            chunk = os.read(self._in, 1 << 16)
+            assert chunk, 'Chrome closed the pipe'
+            self._buf += chunk
+        message, self._buf = self._buf.split(b'\0', 1)
+        return json.loads(message)
+
+    def send(self, method, session=True, **params):
+        self._next += 1
+        message = {'id': self._next, 'method': method, 'params': params}
+        if session and self.session:
+            message['sessionId'] = self.session
+        os.write(self._out, json.dumps(message).encode() + b'\0')
+        while True:
+            reply = self._read()
+            if reply.get('id') == self._next:
+                assert 'error' not in reply, f'{method}: {reply["error"]}'
+                return reply.get('result', {})
+
+    def size(self, width, height=None):
+        """The viewport in CSS pixels; a phone (2x, touch) below 600 px."""
+        phone = width < 600
+        self.width, self.height = width, height or (844 if phone else 800)
+        self.send('Emulation.setDeviceMetricsOverride', width=self.width, height=self.height,
+                  deviceScaleFactor=2 if phone else 1, mobile=phone)
+        self.send('Emulation.setTouchEmulationEnabled', enabled=phone)
+        # A phone reports a coarse pointer, so (pointer: coarse) CSS applies.
+        self.send('Emulation.setEmulatedMedia',
+                  features=[{'name': 'pointer', 'value': 'coarse'}] if phone else [])
+
+    def goto(self, url, width=None):
+        if width:
+            self.size(width)
+        self.send('Page.navigate', url=url)
+        self.wait('document.readyState === "complete"')
+
+    def js(self, expression):
+        result = self.send('Runtime.evaluate', expression=expression, awaitPromise=True, returnByValue=True)
+        assert 'exceptionDetails' not in result, f'{expression}: {result["exceptionDetails"]}'
+        return result['result'].get('value')
+
+    def wait(self, expression, timeout=10):
+        import time
+        deadline = time.monotonic() + timeout
+        while not self.js(f'!!({expression})'):
+            assert time.monotonic() < deadline, f'timed out waiting for {expression}'
+            time.sleep(0.1)
+        time.sleep(0.15)  # A frame for layout and images.
+
+    def click(self, selector):
+        self.wait(f'document.querySelector({json.dumps(selector)})')
+        self.js(f'document.querySelector({json.dumps(selector)}).click()')
+
+    def shot(self, png, full=False):
+        params = {'format': 'png'}
+        if full:
+            height = self.js('document.documentElement.scrollHeight')
+            params.update(captureBeyondViewport=True,
+                          clip={'x': 0, 'y': 0, 'width': self.width, 'height': height, 'scale': 1})
+        import base64
+        Path(png).parent.mkdir(parents=True, exist_ok=True)
+        Path(png).write_bytes(base64.b64decode(self.send('Page.captureScreenshot', **params)['data']))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 3:
+        print('usage: python3 scripts/sim.py <root-a> <root-b>  # list PNGs that differ', file=sys.stderr)
+        sys.exit(2)
+    for value in sys.argv[1:]:
+        if not _capture_root(value).is_dir():
+            print(f'sim.py: no such capture root: {value} (resolved {_capture_root(value)})', file=sys.stderr)
+            sys.exit(2)
+    differing = compare(sys.argv[1], sys.argv[2])
+    for name in differing:
+        print(name)
+    sys.exit(1 if differing else 0)

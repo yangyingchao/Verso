@@ -1,4 +1,4 @@
-//! The Sync tab API: read and update progress sync's server address,
+//! The Settings tab's Sync API: read and update progress sync's server address,
 //! username and password over Wi-Fi, so readers can paste them from a phone
 //! or computer instead of typing them on e-ink. As on the Kindle, only the
 //! password's MD5 is saved (kosync's key), and responses never carry it:
@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::Activity;
 use super::http::{Body, Response};
-use super::upload::{ActivitySink, err, read_json};
+use super::upload::{ActivitySink, err, read_json, restart_first};
+use super::{Activity, SettingChange};
 use crate::store::{Settings, Store};
-use crate::sync::{parse_address, password_key};
+use crate::sync::{AddressError, parse_address, password_key};
 
 const MAX_BODY: usize = 2048;
 /// The longest address, username and password, as the Kindle's fields take.
@@ -40,7 +40,10 @@ impl ProgressSync {
         if self.store.live_data_edited() {
             return Response::json(
                 409,
-                &json!({ "error": "Restart Verso to apply your edits first: tap Done on the Kindle.", "restart": true }),
+                &json!({
+                    "error": restart_first(&self.store),
+                    "restart": true,
+                }),
             );
         }
         #[derive(serde::Deserialize)]
@@ -53,24 +56,30 @@ impl ProgressSync {
             Ok(update) => update,
             Err(response) => return response,
         };
+        let l10n = self.store.l10n();
         let address = match update.address.as_deref().map(parse_address) {
-            Some(Ok(address)) if address.len() > MAX_ADDRESS => return err(400, "The address is too long."),
+            Some(Ok(address)) if address.len() > MAX_ADDRESS => return err(400, &l10n.t("sync-web-address-too-long")),
             Some(Ok(address)) => Some(address),
-            Some(Err(why)) => return err(400, &format!("{why}.")),
+            Some(Err(why)) => return err(400, &l10n.t(address_error(why))),
             None => None,
         };
         let username = update.username.map(|u| u.trim().to_owned());
         if let Some(username) = &username
             && (username.len() > MAX_LOGIN || username.chars().any(char::is_control))
         {
-            return err(400, "Invalid username.");
+            return err(400, &l10n.t("sync-web-invalid-username"));
         }
         let key = match update.password.as_deref() {
-            Some("") => return err(400, "Enter a password."),
-            Some(p) if p.len() > MAX_LOGIN => return err(400, "The password is too long."),
+            Some("") => return err(400, &l10n.t("sync-web-password-empty")),
+            Some(p) if p.len() > MAX_LOGIN => return err(400, &l10n.t("sync-web-password-too-long")),
             Some(p) => Some(password_key(p)),
             None => None,
         };
+        // A different server must not receive the saved key with the login.
+        let saved = self.store.settings().progress_sync;
+        if key.is_none() && !saved.key.is_empty() && address.as_deref().is_some_and(|a| a != saved.address) {
+            return err(400, &l10n.t("sync-web-address-needs-password"));
+        }
         let changed = address.is_some() || username.is_some() || key.is_some();
         let mut updated = None;
         if let Err(e) = self.store.update_settings(|settings| {
@@ -87,13 +96,13 @@ impl ProgressSync {
             updated = Some(settings.clone());
         }) {
             log::error!("web app: saving progress sync settings: {e:#}");
-            return err(500, "Couldn't save the sync settings.");
+            return err(500, &l10n.t("web-sync-save-failed"));
         }
         let settings = updated.unwrap();
         // Never the address or the login: reports would have to redact them.
         log::info!("web app: updated the progress sync login");
         if changed {
-            self.activity.push(Activity::Setting { label: "Sync login saved".to_owned() });
+            self.activity.push(Activity::Setting(SettingChange::SyncLogin));
         }
         Response::json(200, &self.state(&settings))
     }
@@ -108,6 +117,15 @@ impl ProgressSync {
             "has_password": !sync.key.is_empty(),
             "restart": self.store.live_data_edited(),
         })
+    }
+}
+
+/// The message the web app shows for a refused address. Not a `web-`
+/// message: those go into the page, which must name no `http://`.
+fn address_error(why: AddressError) -> &'static str {
+    match why {
+        AddressError::Spaces => "sync-web-address-spaces",
+        AddressError::Scheme => "sync-web-address-scheme",
     }
 }
 
@@ -154,6 +172,21 @@ mod tests {
             assert!(!text.contains("hunter2") && !text.contains(&sync.key), "{text}");
         }
         assert!(!env.activity.0.lock().unwrap().is_empty());
+
+        // A new server must not inherit the saved key: an address change
+        // without the password is refused and saves nothing; supplying
+        // the password accepts it.
+        let (code, body) = env.put("/api/sync", json!({"address": "http://other.example.lan:3000"}));
+        assert_eq!(code, 400, "{body}");
+        assert_eq!(body, json!({"error": "Enter the password again for the new server."}));
+        assert_eq!(env.store.settings().progress_sync.address, "http://sync.example.lan:3000");
+        // The page always sends the address, so resending the saved one
+        // without the password still saves.
+        assert_eq!(env.put("/api/sync", json!({"address": "http://sync.example.lan:3000"})).0, 200);
+        let (code, body) =
+            env.put("/api/sync", json!({"address": "http://other.example.lan:3000", "password": "hunter2"}));
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(env.store.settings().progress_sync.address, "http://other.example.lan:3000");
 
         // Live-data edits lock writes with 409.
         env.store.note_live_data_edit();

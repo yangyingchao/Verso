@@ -78,9 +78,9 @@ fn search_snapshots_capture_touches_update_matches_and_never_broaden_missing_sco
         cx.now = books.deadline().expect("typing arms search debounce");
         books.on_tick(cx);
         assert!(books.books.is_empty());
-        let mut index = books.index.clone();
+        let mut index = (*books.index).clone();
         index.books[0].metadata.title = "NEEDLE".into();
-        books.pending = Some(Snapshot { index: index.clone(), ..Default::default() });
+        books.pending = Some(Snapshot { index: Arc::new(index.clone()), ..Default::default() });
         books.apply_pending(cx);
         assert_eq!(books.books.len(), 1, "an open keyboard does not block updates");
         books.edit_search(&TextInput::Clear, cx);
@@ -91,7 +91,7 @@ fn search_snapshots_capture_touches_update_matches_and_never_broaden_missing_sco
         let p = books.grid.cells()[0].1.center();
         books.on_gesture(Gesture::Down(p), cx);
         index.books.retain(|b| b.id == "0");
-        books.pending = Some(Snapshot { index, ..Default::default() });
+        books.pending = Some(Snapshot { index: Arc::new(index), ..Default::default() });
         books.apply_pending(cx);
         assert_eq!(books.books.len(), 20);
         books.on_gesture(Gesture::Cancel(p), cx);
@@ -262,7 +262,7 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
     }
     let everything: Vec<String> = (0..17).map(|i| i.to_string()).collect();
     type Place = fn(&mut Books, &mut EventCx);
-    let cases: [(&str, Place, &str, bool, Vec<String>); 6] = [
+    let cases: [(&str, Place, &str, bool, Vec<String>); 7] = [
         ("Home", |b, cx| b.open_home(cx), "This folder", false, everything.clone()),
         ("a subfolder", |b, cx| b.navigate(Some("/books/Leckie".into()), cx), "This folder", true, vec!["16".into()]),
         (
@@ -274,6 +274,16 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
             "This author",
             true,
             vec!["16".into()],
+        ),
+        (
+            "standalones",
+            |b, cx| {
+                b.set_browse(Browse::Series, cx);
+                open(b, "Standalones", cx);
+            },
+            "This group",
+            true,
+            (0..14).chain([16]).map(|i| i.to_string()).collect(),
         ),
         (
             "a genre's series",
@@ -298,7 +308,7 @@ fn search_starts_where_it_was_opened_and_names_the_place() -> anyhow::Result<()>
             let search = books.search.as_ref().unwrap();
             assert_eq!((search.current.label.as_str(), search.current.enabled), (label, enabled), "{place}");
             assert_eq!(search.scope == Scope::All, !enabled, "{place}: starts in here when there is one");
-            let mut shown: Vec<_> = books.books.iter().map(|b| b.id.clone()).collect();
+            let mut shown: Vec<_> = books.shown_books().map(|b| b.id.clone()).collect();
             shown.sort_by_key(|id| id.parse::<usize>().unwrap());
             assert_eq!(shown, ids, "{place}");
             books.toggle_search(cx);

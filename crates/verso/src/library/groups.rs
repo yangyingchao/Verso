@@ -19,7 +19,8 @@
 //!   last. A `file-as` that may be another author's (calibre's joint or copied
 //!   sort names) is used only for the name it spells.
 //! - **Series** meet on the folded series name and show its most common
-//!   spelling; their books are in series order.
+//!   spelling; their books are in series order. Books without a series name
+//!   go in **Standalones**, last, in the reader’s chosen sort order.
 //! - **Genres** come from `genres::subject`, folded once per distinct
 //!   subject; a genre with one book is left out.
 //!
@@ -32,13 +33,10 @@ use super::collections::Collections;
 use super::genres;
 use super::search::fold;
 use super::sort::{Natural, Position, parse_number};
-use super::{Book, LibraryIndex};
+use super::{Book, LibraryIndex, squash};
 
 /// calibre's placeholder for a missing author or sort name.
 const CALIBRE_UNKNOWN: &str = "unknown";
-
-/// What an author without a name is listed as.
-pub const UNKNOWN_AUTHOR: &str = "Unknown author";
 
 /// What Library browses: its folders, or the groups of one view. Saved in
 /// `library-navigation.json`.
@@ -57,7 +55,10 @@ pub enum Browse {
 impl Browse {
     pub const ALL: [Browse; 6] =
         [Browse::Folders, Browse::Books, Browse::Authors, Browse::Series, Browse::Genres, Browse::Status];
-    pub fn label(self) -> &'static str {
+    /// Its part of a place (`collections::group_place`), which
+    /// `library-navigation.json` saves: never change one. Screens show
+    /// `format::browse_label`.
+    pub fn place_key(self) -> &'static str {
         match self {
             Browse::Folders => "Folders",
             Browse::Books => "All books",
@@ -67,31 +68,24 @@ impl Browse {
             Browse::Status => "Status",
         }
     }
-    /// `count` groups (books in All books) of this view: `3 authors`, `1 series`.
-    pub fn counted(self, count: usize) -> String {
-        let (one, many) = match self {
-            Browse::Folders => ("folder", "folders"),
-            Browse::Books => ("book", "books"),
-            Browse::Authors => ("author", "authors"),
-            Browse::Series => ("series", "series"),
-            Browse::Genres => ("genre", "genres"),
-            Browse::Status => ("group", "groups"),
-        };
-        format!("{count} {}", if count == 1 { one } else { many })
-    }
 }
 
 /// One virtual folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Group {
-    /// What books meet on; empty for Unknown author.
+    /// What books meet on; empty for Unknown author and Standalones.
     pub key: String,
-    /// The name shown.
+    /// The name shown, from the books; empty where the screen words it
+    /// (`format::group_display_name`): Unknown author, Standalones and Status.
     pub name: String,
+    /// The text the group sorts by, for the Go to page slider's letters:
+    /// an author's surname first, a series or genre's name, empty for
+    /// Unknown author, Standalones and Status.
+    pub sort: String,
     /// Where the group goes among its view's groups.
     pub order: Natural,
     /// Positions in the index of the books not in a sub-folder: in index
-    /// order for authors and genres, in series order for series.
+    /// order for authors, genres and Standalones, in series order for series.
     pub books: Vec<usize>,
     /// Series sub-folders, by name; only in authors and genres.
     pub series: Vec<Group>,
@@ -137,7 +131,9 @@ impl ReadingStatus {
             ReadingStatus::Unread
         }
     }
-    fn key(self) -> &'static str {
+    /// Its Status group's key, which `library-navigation.json` saves
+    /// (`Navigation::group`): never change one.
+    pub fn key(self) -> &'static str {
         match self {
             ReadingStatus::Reading => "reading",
             ReadingStatus::Unread => "unread",
@@ -145,13 +141,9 @@ impl ReadingStatus {
             ReadingStatus::DidNotFinish => "did-not-finish",
         }
     }
-    fn name(self) -> &'static str {
-        match self {
-            ReadingStatus::Reading => "Reading",
-            ReadingStatus::Unread => "Unread",
-            ReadingStatus::Finished => "Finished",
-            ReadingStatus::DidNotFinish => "Did not finish",
-        }
+    /// The status whose group has `key`.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
     }
 }
 
@@ -243,7 +235,8 @@ impl Groups {
             .filter(|(_, books)| !books.is_empty())
             .map(|(status, books)| Group {
                 key: status.key().to_owned(),
-                name: status.name().to_owned(),
+                name: String::new(),
+                sort: String::new(),
                 order: Natural::default(),
                 books,
                 series: Vec::new(),
@@ -257,15 +250,17 @@ impl Groups {
         // Series first: authors and genres reuse their names and order.
         let mut series: HashMap<usize, Series> = HashMap::new();
         let mut by_series = Buckets::default();
+        let mut standalones = Vec::new();
         // Folding is most of the work, and names repeat: fold each once.
         let mut folded: HashMap<&str, String> = HashMap::new();
         for &i in &members {
             let m = &books[i].metadata;
             let name = m.series.trim();
-            if name.is_empty() {
+            let key = folded.entry(name).or_insert_with(|| squash(&fold(name))).clone();
+            if key.is_empty() {
+                standalones.push(i);
                 continue;
             }
-            let key = folded.entry(name).or_insert_with(|| squash(&fold(name))).clone();
             let number = parse_number(&m.series_index);
             let place = (number.is_none(), number.unwrap_or_default(), Natural::new(&m.title));
             let bucket = by_series.get(&key);
@@ -294,7 +289,14 @@ impl Groups {
                 .map(|(key, mut books)| {
                     in_order(&mut books);
                     let name = series_names[key].clone();
-                    Group { key: key.to_owned(), order: Natural::new(&name), name, books, series: Vec::new() }
+                    Group {
+                        key: key.to_owned(),
+                        order: Natural::new(&name),
+                        sort: name.clone(),
+                        name,
+                        books,
+                        series: Vec::new(),
+                    }
                 })
                 .collect();
             sort_groups(&mut folders);
@@ -310,10 +312,20 @@ impl Groups {
             .map(|(key, mut bucket)| {
                 in_order(&mut bucket.books);
                 let name = series_names[key.as_str()].clone();
-                Group { order: Natural::new(&name), name, key, books: bucket.books, series: Vec::new() }
+                Group {
+                    order: Natural::new(&name),
+                    sort: name.clone(),
+                    name,
+                    key,
+                    books: bucket.books,
+                    series: Vec::new(),
+                }
             })
             .collect();
         sort_groups(&mut series_groups);
+        if !standalones.is_empty() {
+            series_groups.push(Group { books: standalones, ..Group::default() });
+        }
 
         let mut by_author = Buckets::default();
         let mut author_keys: HashMap<&str, String> = HashMap::new();
@@ -345,17 +357,18 @@ impl Groups {
             .list
             .into_iter()
             .map(|(key, bucket)| {
-                let (name, order) = if key.is_empty() {
-                    (UNKNOWN_AUTHOR.to_owned(), Natural::default())
+                let (name, sort, order) = if key.is_empty() {
+                    (String::new(), String::new(), Natural::default())
                 } else if let Some(sort) = bucket.sorts.best() {
-                    (sort.to_owned(), Natural::new(sort))
+                    (sort.to_owned(), sort.to_owned(), Natural::new(sort))
                 } else {
                     let name = bucket.names.best().unwrap_or_default().to_owned();
-                    let order = Natural::new(&surname_first(&name));
-                    (name, order)
+                    let sort = surname_first(&name);
+                    let order = Natural::new(&sort);
+                    (name, sort, order)
                 };
                 let (books, series) = sub_folders(bucket.books);
-                Group { key, name, order, books, series }
+                Group { key, name, sort, order, books, series }
             })
             .collect();
         sort_groups(&mut authors);
@@ -386,7 +399,7 @@ impl Groups {
             .map(|(key, bucket)| {
                 let name = bucket.names.best().unwrap_or_default().to_owned();
                 let (books, series) = sub_folders(bucket.books);
-                Group { key, order: Natural::new(&name), name, books, series }
+                Group { key, order: Natural::new(&name), sort: name.clone(), name, books, series }
             })
             .collect();
         sort_groups(&mut genre_groups);
@@ -456,10 +469,6 @@ fn surname_first(name: &str) -> String {
         Some((first, last)) => format!("{last} {first}"),
         None => name.to_owned(),
     }
-}
-
-fn squash(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Explicit opt-in diagnostic (`VERSO_GROUPS_BENCH=1`): builds the groups of a
@@ -605,7 +614,7 @@ mod tests {
             (&[], "", "", &[]),
             (&[("Terry Pratchett", "")], "", "", &[]),
         ]);
-        assert_eq!(names(&groups.authors), ["Gaiman, Neil", "Le Guin, Ursula K.", "Terry Pratchett", UNKNOWN_AUTHOR]);
+        assert_eq!(names(&groups.authors), ["Gaiman, Neil", "Le Guin, Ursula K.", "Terry Pratchett", ""]);
         let books: Vec<Vec<usize>> = groups.authors.iter().map(|g| g.books.clone()).collect();
         assert_eq!(books, [vec![3], vec![0, 1, 2], vec![3, 5], vec![4]]);
     }
@@ -627,7 +636,7 @@ mod tests {
             "Gwynne, John",
             "King, Owen",
             "King, Stephen",
-            UNKNOWN_AUTHOR,
+            "",
         ];
         assert_eq!(names(&groups.authors), expected);
     }
@@ -655,7 +664,8 @@ mod tests {
         assert_eq!(hobb.series[0].books, [2, 0, 4], "numbered first, in series order");
         assert_eq!(hobb.books, [1, 3], "a lone series book stays loose");
         assert_eq!(hobb.all_books().count(), 5);
-        assert_eq!(names(&groups.series), ["Farseer", "Liveship"]);
+        assert_eq!(names(&groups.series), ["Farseer", "Liveship", ""]);
+        assert_eq!(groups.series[2].books, [3]);
         let fantasy = &groups.genres[0];
         assert_eq!((names(&fantasy.series), fantasy.books.as_slice()), (vec!["Farseer"], &[1][..]));
     }
@@ -688,13 +698,14 @@ mod tests {
             dnf,
         ];
         let groups = Groups::status(&[0, 1, 2, 3, 4, 5, 6], |i| ReadingStatus::of(&states[i]));
-        let shown: Vec<(&str, &[usize])> = groups.iter().map(|g| (g.name.as_str(), g.books.as_slice())).collect();
+        let shown: Vec<(&str, &[usize])> = groups.iter().map(|g| (g.key.as_str(), g.books.as_slice())).collect();
         let expected: [(&str, &[usize]); 4] =
-            [("Reading", &[1, 3, 5]), ("Unread", &[0]), ("Finished", &[2, 4]), ("Did not finish", &[6])];
+            [("reading", &[1, 3, 5]), ("unread", &[0]), ("finished", &[2, 4]), ("did-not-finish", &[6])];
         assert_eq!(
             shown, expected,
             "re-reading is Reading; marked finished unopened is Finished; DNF has its own group"
         );
-        assert_eq!(names(&Groups::status(&[0], |_| ReadingStatus::Unread)), ["Unread"], "empty groups left out");
+        let keys: Vec<String> = Groups::status(&[0], |_| ReadingStatus::Unread).into_iter().map(|g| g.key).collect();
+        assert_eq!(keys, ["unread"], "empty groups left out");
     }
 }

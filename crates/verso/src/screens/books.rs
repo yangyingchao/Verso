@@ -14,6 +14,7 @@ use crate::document::{
 };
 use crate::geom::{Point, Rect};
 use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
+use crate::i18n::L10n;
 use crate::library::{
     self, Book, Cover, LibraryIndex, PathChange,
     collections::{self, Collections, Navigation},
@@ -24,7 +25,10 @@ use crate::library::{
     search::{self, Scope, SearchCache},
     sleep,
     sort::{self, Ranks, Sort},
-    worker::{LISTED_STATES, Snapshot, WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker},
+    worker::{
+        DeleteOperation, DeleteRequest, DeleteResult, LISTED_STATES, MarkFinishedRequest, MarkFinishedResult, Snapshot,
+        WarmRequest, WarmResult, WarmTile, Worker as LibraryWorker,
+    },
 };
 use crate::page_layout::PageLayout;
 use crate::platform::{RefreshMode, TextInput};
@@ -45,8 +49,7 @@ use crate::ui::widgets::{
     BusyDots, Button, ButtonKind, Grid, GridEvent, IconButton, Keyboard, KeyboardLayout, MenuEvent, Pager, PagerEvent,
     PopupMenu, Segmented, Sheet, Slider, SliderEvent, TextField,
 };
-use crate::update::Job;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -71,10 +74,11 @@ mod sheets;
 mod text;
 mod thumbnails;
 use browse::GroupTile;
+pub(crate) use cover_draw::cover_title_style;
 use cover_draw::{
     FINISHED_TITLE, LIBRARY_HEADER_GAP_MM, LIBRARY_HEADER_H_MM, LIBRARY_HEADER_TOP_MM, cover_outline, draw_cover,
-    draw_finished_badge, draw_number_badge, draw_pinned_badge, folder_title_style, grid_cover_rect, grid_folder_rect,
-    top_title_style,
+    draw_finished_badge, draw_number_badge, draw_pinned_badge, folder_title_style, format_tag, grid_cover_rect,
+    grid_folder_rect, top_title_style,
 };
 use home::{CrashSheet, HomeMessage, HomeView, home_recent_cover_rect};
 use moving::{Carry, ClashSheet, PasteEnd};
@@ -84,11 +88,11 @@ use rows::library_grid;
 use selection::Selection;
 #[cfg(test)]
 pub(super) use sheets::fit_samples;
-pub(crate) use sheets::{ConfirmDelete, Details};
-use sheets::{
-    ConfirmRequest, JumpEvent, NameEvent, NameOperation, NameSheet, PageJump, refresh_sheet_page, synopsis_html,
+pub(crate) use sheets::{ConfirmDelete, Details, synopsis_html};
+use sheets::{ConfirmRequest, JumpEvent, NameEvent, NameOperation, NameSheet, PageJump, refresh_sheet_page};
+use text::{
+    CountNoun, counted, folder_delete_message, folder_subtitle, missing_message, path_tail, smart_counts, status,
 };
-use text::{counted, folder_delete_message, folder_subtitle, missing_message, path_tail, smart_counts, status};
 use thumbnails::{CoverSpec, Fit, Thumbnails};
 
 /// Untouched this long with the library settled, books likely to be opened
@@ -130,7 +134,7 @@ impl SearchSession {
 #[derive(PartialEq)]
 struct NormalVisual {
     /// The top bar's and Library header's icon buttons, pressed.
-    header: [bool; 9],
+    header: [bool; 10],
     browse: bool,
     home: [bool; 6],
     scanning: bool,
@@ -145,8 +149,49 @@ struct NormalVisual {
 enum Target {
     Book(String),
     Folder(PathBuf),
-    /// A group of Browse by (its key), or a series sub-folder in it.
-    Group(String, Option<String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BookAction {
+    Open,
+    Details,
+    Synopsis,
+    MarkFinished,
+    MarkUnfinished,
+    MarkDidNotFinish,
+    PinToHome,
+    UnpinFromHome,
+    RemoveFromHome,
+    Select,
+    Move,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FolderAction {
+    Open,
+    Details,
+    Search,
+    MarkAll(bool),
+    Select,
+    Move,
+    NewFolder,
+    Rename,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroupAction {
+    Open,
+    MarkAll(bool),
+    Search,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MenuTarget {
+    Book(String, Vec<BookAction>),
+    Folder(PathBuf, Vec<FolderAction>),
+    Group(String, Option<String>, Vec<GroupAction>),
 }
 
 /// A menu or sheet over Home, Library or Search; one at a time, and it
@@ -155,9 +200,11 @@ enum Target {
 #[allow(clippy::large_enum_variant)]
 enum Overlay {
     /// A book's, folder's or group's menu.
-    Menu(Target, PopupMenu),
+    Menu(MenuTarget, PopupMenu),
     Sort(PopupMenu),
     Browse(PopupMenu),
+    /// Which catalogue to open, when several exist.
+    Catalogs(Vec<crate::store::Catalog>, PopupMenu),
     Jump(PageJump),
     Details(Details),
     /// A book's synopsis, opened from its menu.
@@ -169,21 +216,66 @@ enum Overlay {
     Crash(CrashSheet),
 }
 
+/// The books currently shown in the grid: Home holds its summary's copies,
+/// while Library and Search index `Books::index.books` without cloning.
+///
+/// Any write to `Books::index` clears `Indexed` via [`ShownBooks::clear_indexed`]
+/// so stale positions are never read before `refresh()` rebuilds them.
+enum ShownBooks {
+    Home(Vec<Book>),
+    Indexed(Vec<usize>),
+}
+
+impl Default for ShownBooks {
+    fn default() -> Self {
+        Self::Home(Vec::new())
+    }
+}
+
+impl ShownBooks {
+    fn len(&self) -> usize {
+        match self {
+            Self::Home(books) => books.len(),
+            Self::Indexed(indices) => indices.len(),
+        }
+    }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn clear_indexed(&mut self) {
+        if let Self::Indexed(indices) = self {
+            indices.clear();
+        }
+    }
+    fn get<'a>(&'a self, index: &'a [Book], i: usize) -> Option<&'a Book> {
+        match self {
+            Self::Home(books) => books.get(i),
+            Self::Indexed(indices) => indices.get(i).and_then(|&idx| index.get(idx)),
+        }
+    }
+    fn iter<'a>(&'a self, index: &'a [Book]) -> impl DoubleEndedIterator<Item = &'a Book> + 'a {
+        (0..self.len()).filter_map(move |i| self.get(index, i))
+    }
+}
+
 pub struct Books {
     screen: Rect,
     worker: Rc<Worker>,
     library: LibraryWorker,
     store: Store,
+    l10n: L10n,
     roots: Vec<PathBuf>,
     /// `Store::settings_saves` when `roots` was last checked.
     settings_seen: u64,
-    index: LibraryIndex,
+    /// The index Books shows, shared so a screen opened over Books
+    /// (Settings) can read the same snapshot without cloning it.
+    index: Arc<LibraryIndex>,
     browsing_ready: bool,
     home_active: bool,
     home: Summary,
     pending_home: Option<Summary>,
     pending_home_revision: u64,
-    books: Vec<Book>,
+    books: ShownBooks,
     /// Shared with the library worker, which builds it (see `use_collections`).
     collections: Arc<Collections>,
     /// Preview picks for folder tiles shown so far.
@@ -194,6 +286,8 @@ pub struct Books {
     sort: Sort,
     /// Series numbers on covers (Settings → Library).
     series_badges: bool,
+    /// Format tags on non-EPUB books (Settings → Library → Covers).
+    format_tags: bool,
     /// How progress bars look (Settings → Library → Progress bars).
     progress: progress::Look,
     /// Show Recent books / Start reading on Home (Settings → Library → Home).
@@ -205,6 +299,13 @@ pub struct Books {
     /// Every book's key in `sort`; cleared with preview picks.
     sort_keys: sort::Keys,
     folders: Vec<PathBuf>,
+    /// Names two top-level `folders` share; those tiles and rows show their
+    /// parent. Set with `folders`. Folders inside a folder share its parent,
+    /// already shown in the path row, so this is empty there.
+    shared_names: HashSet<String>,
+    /// The page or what it shows changed since the neighbouring pages'
+    /// covers were last handed to the prefetcher (set by `prioritize`).
+    neighbours_due: bool,
     /// The worker's groups for `index` (see `use_collections`); built
     /// here when needed if it couldn't send them.
     groups: Option<Arc<Groups>>,
@@ -220,10 +321,13 @@ pub struct Books {
     navigation: Navigation,
     /// Navigation changed since it was last sent to the writer; see `persist_navigation`.
     navigation_unsaved: bool,
+    /// A page of the List view or a folder shown without a flash since the
+    /// app last asked (`Screen::take_page_change`).
+    page_changed: bool,
     /// Sort or view changed since they were last sent to the writer; see `persist_navigation`.
     choices_unsaved: bool,
     navigation_writer: NavigationWriter,
-    navigation_error: Option<String>,
+    navigation_error: Option<(std::time::Instant, String)>,
     home_action: IconButton,
     back: IconButton,
     new_folder: IconButton,
@@ -252,6 +356,13 @@ pub struct Books {
     settings_action: IconButton,
     /// Opens Wi-Fi transfer ("Add books over Wi-Fi").
     transfer_action: IconButton,
+    /// Opens a catalogue (or the chooser, with several); shown only while
+    /// a catalogue exists, just left of Wi-Fi transfer.
+    catalogs_action: IconButton,
+    /// Whether any catalogue exists, as last laid out (see `has_catalogs`).
+    has_catalogs: bool,
+    /// `Store::catalog_saves` when `has_catalogs` was last checked.
+    catalogs_seen: u64,
     search: Option<SearchSession>,
     grid: Grid,
     pager: Pager,
@@ -307,8 +418,8 @@ pub struct Books {
     updates: Arc<crate::update::Updates>,
     /// `Updates::revision` when the notice and dot were last taken.
     update_revision: u64,
-    /// The update Home's notice offers.
-    notice: Option<Offer>,
+    /// The update Home's notice offers, and the file it comes from, if any.
+    notice: Option<(Offer, Option<Arc<crate::update::FileOffer>>)>,
     /// An update is available, even if skipped or postponed.
     update_dot: bool,
     /// Unseen crash report from the previous run, shown in Home's notice spot.
@@ -323,6 +434,16 @@ pub struct Books {
     warm_due: bool,
     /// Bumped for each warm-up request and on actions that invalidate it.
     warm_seq: u64,
+    /// Sequence for finished-state batches, and the requests awaiting replies.
+    /// Replies arrive in this order; stale or duplicate ones are ignored.
+    mark_seq: u64,
+    pending_marks: VecDeque<u64>,
+    /// A book's reading stats reset running on its thread, and the book.
+    stats_reset: Option<std::sync::mpsc::Receiver<anyhow::Result<()>>>,
+    stats_reset_book: String,
+    /// Sequence for recursive counts and deletes, and the requests awaiting replies.
+    delete_seq: u64,
+    pending_deletes: VecDeque<u64>,
     /// Book ids whose reading state changed or was deleted since the last warm
     /// request, so off-thread reads never overwrite newer writes.
     warm_touched: HashSet<String>,
@@ -342,6 +463,7 @@ impl Books {
     /// background thread; `None` starts the real worker where `with_store`
     /// always has.
     fn with_library(t: &Theme, screen: Rect, worker: Rc<Worker>, store: Store, library: Option<LibraryWorker>) -> Self {
+        let l10n = store.l10n();
         let roots = store.library_folders();
         let settings_seen = store.settings_saves();
         let bulk_saves_seen = store.bulk_saves();
@@ -368,7 +490,18 @@ impl Books {
         let navigation_writer = NavigationWriter::new(store.clone(), worker.waker());
         let cy = t.top_bar / 2;
         let narrow = screen.w < t.mm(100.0);
-        let (group_step, exit_step) = if narrow { (t.mm(10.0), t.mm(10.0)) } else { (t.mm(12.2), t.mm(10.5)) };
+        // Read before the tray is placed: on a narrow screen the Catalogs
+        // icon also tightens Exit's gap (see the catalogs block below).
+        let has_catalogs = store.has_catalogs();
+        let catalogs_seen = store.catalog_saves();
+        let narrow_catalogs = narrow && has_catalogs;
+        let (group_step, exit_step) = if narrow_catalogs {
+            (t.mm(10.0), t.target)
+        } else if narrow {
+            (t.mm(10.0), t.mm(10.0))
+        } else {
+            (t.mm(12.2), t.mm(10.5))
+        };
         let mut exit = IconButton::new(Icon::Exit);
         let exit_cx = screen.right() - t.margin - t.icon / 2;
         exit.place_at(Point::new(exit_cx, cy), t);
@@ -384,10 +517,48 @@ impl Books {
         let mut search_action = IconButton::new(Icon::Search);
         let search_cx = refresh_cx - t.target;
         search_action.place_at(Point::new(search_cx, cy), t);
+        // The Catalogs icon sits just left of Wi-Fi transfer, under the same
+        // `group_step` gap the rescan button keeps from it, so the tray
+        // flows one button wider when a catalogue exists. On a narrow
+        // screen the title is already as wide as it gets, so there the
+        // gaps the icon adds are taken from the wider inter-group gaps and
+        // the battery slot instead (see `layout_catalogs_action`).
+        let mut catalogs_action = IconButton::new(Icon::Library);
+        catalogs_action.enabled = has_catalogs;
+        if has_catalogs && !narrow {
+            let catalogs_cx = transfer_cx - group_step;
+            catalogs_action.place_at(Point::new(catalogs_cx, cy), t);
+            // The rest of the tray flows left by the same step, keeping
+            // `t.target` between neighbours.
+            rescan_action.place_at(Point::new(catalogs_cx - t.target, cy), t);
+            search_action.place_at(Point::new(catalogs_cx - 2 * t.target, cy), t);
+        } else if has_catalogs {
+            // Narrow: rescan and Catalogs keep touch-target gaps to their
+            // neighbours and to Wi-Fi transfer, whose place is kept, and
+            // search follows at a touch target. The battery slot below
+            // takes what the title would otherwise lose.
+            let catalogs_cx = transfer_cx - t.target;
+            catalogs_action.place_at(Point::new(catalogs_cx, cy), t);
+            rescan_action.place_at(Point::new(catalogs_cx - t.target, cy), t);
+            search_action.place_at(Point::new(catalogs_cx - 2 * t.target, cy), t);
+        }
         let mut home_action = IconButton::new(Icon::Home);
         home_action.place_at(Point::new(t.margin + t.icon / 2, cy), t);
         let search_left = search_action.rect().x;
-        let battery_rect = if narrow {
+        // On a narrow screen with the Catalogs icon, the battery slot
+        // gives up the room the icon took from the title, down to its
+        // icon, so the titles keep the width they have without it.
+        let battery_rect = if narrow_catalogs {
+            // The title keeps its width by starting the battery slot
+            // 1.5 mm later; the slot itself (capped by what's left, and
+            // down to its icon) gives that room up, and Exit's tighter
+            // gap above buys some of it back.
+            let title_end = t.margin + t.mm(18.0);
+            let avail = (search_left - title_end - t.mm(0.5)).max(0);
+            let slot_w = t.mm(14.5).min(avail).max(t.icon).min(avail);
+            let x = title_end + (avail - slot_w) / 2;
+            Rect::new(x, 0, slot_w, t.top_bar)
+        } else if narrow {
             let title_end = t.margin + t.mm(16.5);
             let avail = (search_left - title_end - t.mm(1.5)).max(0);
             let slot_w = t.mm(14.5).min(avail);
@@ -418,32 +589,37 @@ impl Books {
             worker,
             library,
             store,
+            l10n,
             roots,
             settings_seen,
-            index: LibraryIndex::default(),
+            index: Arc::new(LibraryIndex::default()),
             browsing_ready: false,
             home_active: true,
             home,
             pending_home: None,
             pending_home_revision: 0,
-            books: Vec::new(),
+            books: ShownBooks::default(),
             collections: Arc::default(),
             previews: Previews::default(),
             folder_preview: settings.folder_preview,
             sort: settings.library_sort,
             series_badges: settings.series_badges,
+            format_tags: settings.format_tags,
             progress: progress::Look::of(&settings),
             home_recent_books: settings.home_recent_books,
             home_reading_stats: settings.home_reading_stats,
             view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),
+            shared_names: HashSet::new(),
+            neighbours_due: false,
             groups: None,
             status_groups: None,
             states_seq: None,
             tiles: Vec::new(),
             navigation,
             navigation_unsaved: false,
+            page_changed: false,
             choices_unsaved: false,
             navigation_writer,
             navigation_error: None,
@@ -467,11 +643,14 @@ impl Books {
             rescan_action,
             settings_action,
             transfer_action,
+            catalogs_action,
+            has_catalogs,
+            catalogs_seen,
             search: None,
             grid: Grid::new(0, 4, 3),
             pager,
             header: Rect::default(),
-            home_view: HomeView::new(),
+            home_view: HomeView::new(l10n),
             overlay: None,
             selection: None,
             carry: None,
@@ -498,7 +677,7 @@ impl Books {
             reader_path: None,
             generation: 0,
             engine_error: None,
-            notice: update_status.notice().cloned(),
+            notice: update_status.notice_with_file().map(|(offer, file)| (offer.clone(), file)),
             update_dot: update_status.update().is_some(),
             update_revision: update_status.revision,
             updates,
@@ -507,6 +686,12 @@ impl Books {
             last_input: std::time::Instant::now(),
             warm_due: true,
             warm_seq: 0,
+            mark_seq: 0,
+            pending_marks: VecDeque::new(),
+            stats_reset: None,
+            stats_reset_book: String::new(),
+            delete_seq: 0,
+            pending_deletes: VecDeque::new(),
             warm_touched: HashSet::new(),
             opened_touched: false,
         };
@@ -525,6 +710,7 @@ impl Books {
         log::debug!(
             "startup stage: books init nav_us={nav_us} worker_us={worker_us} updates_us={updates_us} crash_us={crash_us} refresh_us={refresh_us} prefetch_us={prefetch_us}"
         );
+        s.library.prepare_last_sleep_cover();
         s
     }
     fn is_home(&self) -> bool {

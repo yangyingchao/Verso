@@ -84,6 +84,53 @@ fn book_actions_hide_inapplicable_removal_and_keep_delete_routing() -> anyhow::R
 }
 
 #[test]
+fn details_reset_asks_then_clears_the_books_stats_off_the_ui_thread() -> anyhow::Result<()> {
+    use crate::stats::store::{ReadingSession, Year};
+    let (store, _root) = collection_fixture("reset-stats")?;
+    let stats = crate::stats::BookStats { read_secs: 600, sessions: 1, ..Default::default() };
+    store.save_book("0", &BookState { finished: true, stats: Some(stats), ..Default::default() })?;
+    let year = crate::stats::store::dir(&store.root()).join("2026.json");
+    std::fs::create_dir_all(year.parent().unwrap())?;
+    let session = |id: u64, book: &str| ReadingSession {
+        id,
+        book_id: book.into(),
+        date: "2026-12-01".into(),
+        secs: 600,
+        ..Default::default()
+    };
+    let sessions = vec![session(1, "0"), session(2, "1")];
+    crate::store::atomic(&year, &Year { sessions, ..Default::default() })?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    books.navigation.folder = Some("/books/Fiction/Nested".into());
+    books.refresh(&t);
+    with_cx(&t, screen, |cx| {
+        books.book_menu_chosen("0".into(), BookAction::Details, cx);
+        let reset = books.details().unwrap().reset.as_ref().unwrap().1.rect().center();
+        tap(&mut books, reset, cx);
+        let cancel = books.confirm().expect("asks first").cancel.rect().center();
+        tap(&mut books, cancel, cx);
+        assert!(books.confirm().is_none() && books.stats_reset.is_none(), "Cancel keeps everything");
+        books.book_menu_chosen("0".into(), BookAction::Details, cx);
+        tap(&mut books, reset, cx);
+        let accept = books.confirm().unwrap().delete.rect().center();
+        tap(&mut books, accept, cx);
+        assert!(books.overlay.is_none() && books.stats_reset.is_some(), "resets on a thread of its own");
+    });
+    let toasts = wait_while(&mut books, &t, screen, |b| b.stats_reset.is_some());
+    assert_eq!(toasts, ["Reading stats reset"]);
+    assert_eq!((store.book("0").stats, store.book("0").finished), (None, true));
+    assert_eq!(books.states["0"].stats, None, "the screen's cached state is read again");
+    let left: Year = serde_json::from_slice(&std::fs::read(&year)?)?;
+    assert_eq!(left.sessions.iter().map(|s| s.book_id.as_str()).collect::<Vec<_>>(), ["1"]);
+    // Without time recorded, Details has no Reset.
+    with_cx(&t, screen, |cx| books.book_menu_chosen("0".into(), BookAction::Details, cx));
+    assert!(books.details().unwrap().reset.is_none());
+    Ok(())
+}
+
+#[test]
 fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("delete")?;
     // The book lives in a library folder with its real stamp and a ready
@@ -120,7 +167,7 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
         )
     };
     with_cx(&t, screen, |cx| {
-        assert!(books.books.iter().any(|b| b.id == "0"));
+        assert!(books.shown_books().any(|b| b.id == "0"));
         // Cancel keeps everything.
         books.open_menu("0".into(), Point::new(600, 600), &t);
         let p = item(&books);
@@ -138,12 +185,12 @@ fn delete_asks_first_then_removes_file_state_index_and_cover() -> anyhow::Result
         assert!(books.confirm().is_none());
         assert!(!file.exists());
         assert_eq!(store.book("0").progress, 0);
-        assert!(!books.books.iter().any(|b| b.id == "0"));
+        assert!(!books.shown_books().any(|b| b.id == "0"));
         assert!(!books.index.books.iter().any(|b| b.id == "0"));
         // An index published before the worker dropped the book doesn't bring it back.
-        books.pending = Some(Snapshot { index: index.clone(), ..Default::default() });
+        books.pending = Some(Snapshot { index: Arc::new(index.clone()), ..Default::default() });
         books.apply_pending(cx);
-        assert!(!books.books.iter().any(|b| b.id == "0"));
+        assert!(!books.shown_books().any(|b| b.id == "0"));
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while store.library().books.iter().any(|b| b.path == file)
@@ -169,7 +216,8 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
     store.save_library(&LibraryIndex { empty_folders: vec![library.clone()], ..Default::default() })?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
+    wait_while(&mut books, &t, screen, |b| b.scanning || b.working);
     with_cx(&t, screen, |cx| {
         books.navigate(Some(library.clone()), cx);
         books.open_folder_menu(library.clone(), Point::new(200, 600), &t);
@@ -208,7 +256,7 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         assert!(books.name_sheet().is_none());
         let old = library.join("Old");
         assert!(books.folders.contains(&old));
-        let before = books.index.clone();
+        let before = (*books.index).clone();
         books.navigate(Some(old.clone()), cx);
         books.start_name(NameOperation::Rename(old.clone()), &t);
         books.on_text_input(&TextInput::Clear, cx);
@@ -217,13 +265,13 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         let new = library.join("New");
         assert!(new.exists() && !old.exists());
         assert_eq!(books.navigation.folder, Some(new.clone()));
-        books.pending = Some(Snapshot { index: before, ..Default::default() });
+        books.pending = Some(Snapshot { index: Arc::new(before), ..Default::default() });
         books.apply_pending(cx);
         assert!(books.index.empty_folders.contains(&new));
         assert!(!books.index.empty_folders.contains(&old));
         let revision = books.changes.last().unwrap().0;
-        let acknowledged = books.index.clone();
-        books.pending = Some(Snapshot { index: acknowledged, revision, ..Default::default() });
+        let acknowledged = (*books.index).clone();
+        books.pending = Some(Snapshot { index: Arc::new(acknowledged), revision, ..Default::default() });
         books.apply_pending(cx);
         assert_eq!(books.navigation.folder, Some(new.clone()));
         // Submitting the unchanged name closes the sheet and queues nothing.
@@ -240,14 +288,28 @@ fn folder_name_errors_root_menu_and_stale_publications() -> anyhow::Result<()> {
         books.apply_pending(cx);
         assert!(books.index.empty_folders.contains(&old));
         books.ask_delete_folder(new.clone(), cx);
+        assert!(books.confirm().unwrap().working && new.exists());
+        books.run_pending_work(cx);
+        assert!(!books.has_pending_work() && new.exists(), "counting does not delete or redispatch");
+        wait_deleting(&mut books, cx);
+        assert!(!books.confirm().unwrap().working && new.exists());
         let cancel = books.confirm().unwrap().cancel.rect().center();
         tap(&mut books, cancel, cx);
         assert!(new.exists());
         books.ask_delete_folder(new.clone(), cx);
+        books.run_pending_work(cx);
+        wait_deleting(&mut books, cx);
         let delete = books.confirm().unwrap().delete.rect().center();
         tap(&mut books, delete, cx);
         assert!(books.has_pending_work() && new.exists(), "a folder tree deletes after its progress frame");
         books.run_pending_work(cx);
+        // The worker may already be deleting, so the folder can be gone here.
+        assert!(!books.has_pending_work());
+        assert!(books.confirm().is_some_and(|c| c.working), "progress sheet stays open while deleting");
+        books.run_pending_work(cx);
+        assert_eq!(books.pending_deletes.len(), 1, "a confirmed delete dispatches only once");
+        wait_deleting(&mut books, cx);
+        assert!(books.confirm().is_none());
         assert!(!new.exists());
         assert_eq!(books.navigation.folder, Some(library.clone()));
         assert!(books.folders.contains(&old));
@@ -341,11 +403,12 @@ fn home_delete_before_browsing_defers_the_index_and_replays_on_load() -> anyhow:
 
 #[test]
 fn delete_messages_and_folder_subtitles_name_what_is_inside() {
+    let l10n = L10n::default();
     let folder = |books, folders, other_files| {
-        folder_delete_message("Tolkien", &files::Contents { books, folders, other_files })
+        folder_delete_message("Tolkien", &files::Contents { books, folders, other_files }, l10n)
     };
     let selection = |books, folders, other_files, has_folders| {
-        selection::selection_delete_message(&files::Contents { books, folders, other_files }, has_folders)
+        selection::selection_delete_message(&files::Contents { books, folders, other_files }, has_folders, l10n)
     };
     for (message, expected) in [
         (folder(0, 0, 0), "The empty folder “Tolkien” will be removed from this device."),
@@ -376,15 +439,17 @@ fn delete_messages_and_folder_subtitles_name_what_is_inside() {
         assert_eq!(message, expected);
     }
     let mut folder = collections::Folder::default();
-    assert_eq!(folder_subtitle(&folder), "Empty");
+    assert_eq!(folder_subtitle(&folder, l10n), "No books", "a library folder may hold other files");
+    folder.parent = Some("/books".into());
+    assert_eq!(folder_subtitle(&folder, l10n), "Empty");
     folder.children.insert("/books/Tolkien/nested".into());
-    assert_eq!(folder_subtitle(&folder), "1 folder");
+    assert_eq!(folder_subtitle(&folder, l10n), "1 folder");
     folder.count = 2;
-    assert_eq!(folder_subtitle(&folder), "2 books");
+    assert_eq!(folder_subtitle(&folder, l10n), "2 books");
 }
 
 #[test]
-fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
+fn details_paginate_long_unicode_paths_and_page_without_a_flash() {
     let theme = Theme::for_dpi(167);
     let mut text = crate::gfx::TextRenderer::new();
     let content = format!("Title\n\nAuthor\n\nFile: {}", "Папка 世界 / ".repeat(300));
@@ -395,10 +460,9 @@ fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
     for page in &pages {
         assert!(text.measure(page, theme.body, Some(area.w as f32)).1 <= area.h as f32);
     }
-    // Paging the sheet flashes it in light mode; dark text on black doesn't
-    // need the white flash.
+    // Paging the sheet cleans it with `Ui` in both modes, never a flash.
     let screen = Rect::new(0, 0, 600, 800);
-    for (dark, mode) in [(false, RefreshMode::Full), (true, RefreshMode::Ui)] {
+    for dark in [false, true] {
         let mut details = Details::from_text(&theme, screen, "Details", content.clone());
         details.pager.set(0, pages.len());
         let mut forced = Vec::new();
@@ -412,6 +476,7 @@ fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
             &mut EventCx {
                 theme: &theme,
                 screen,
+                l10n: L10n::default(),
                 now: std::time::Instant::now(),
                 battery: None,
                 dark,
@@ -423,7 +488,11 @@ fn details_paginate_long_unicode_paths_and_flash_page_changes_only_in_light() {
         );
         assert!(!closed);
         assert_eq!(details.pager.page, 1);
-        assert_eq!(forced, [crate::platform::Update { rect: details.sheet.rect(), mode }], "dark: {dark}");
+        assert_eq!(
+            forced,
+            [crate::platform::Update { rect: details.sheet.rect(), mode: RefreshMode::Ui }],
+            "dark: {dark}"
+        );
     }
 }
 
@@ -539,9 +608,10 @@ fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()>
 
     with_cx(&t, screen, |cx| {
         books.open_group(Some("reading".into()), None, cx);
-        assert_eq!(books.books.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["0"]);
-        // Marked finished, the book moves and its emptied group goes.
-        books.mark_books("Reading", &["0".into()], true, cx);
+        assert_eq!(books.shown_books().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["0"]);
+        // Marked finished off-thread, the book moves and its emptied group goes.
+        books.mark_books("Reading", &["0".into()], true);
+        wait_marking(&mut books, cx);
     });
     assert!(books.is_top_level());
     assert_eq!(shown(&books), [("Unread".into(), 34), ("Finished".into(), 2)]);
@@ -549,7 +619,7 @@ fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()>
     with_cx(&t, screen, |cx| books.open_home(cx));
     assert!(books.is_home() && books.tiles.is_empty() && books.tile(0).is_none());
     assert!(!books.books.is_empty());
-    assert_eq!(books.grid_book(0).map(|b| b.id.as_str()), Some(books.books[0].id.as_str()));
+    assert_eq!(books.grid_book(0).map(|b| b.id.as_str()), Some(books.shown_book(0).unwrap().id.as_str()));
     drop(books);
     std::fs::remove_dir_all(root)?;
     Ok(())
@@ -558,13 +628,14 @@ fn status_waits_for_states_then_follows_marking_finished() -> anyhow::Result<()>
 #[test]
 fn book_details_show_reading_stats_once_recorded() {
     use crate::reader::speed::ReadingSpeed;
+    let l10n = L10n::default();
     let established = ReadingSpeed { chars_per_sec: 20.0, samples: 40 };
-    assert_eq!(reading_stats(&BookState::default()), None, "nothing read");
+    assert_eq!(reading_stats(&BookState::default(), l10n), None, "nothing read");
     let young = BookState { reading_speed: Some(ReadingSpeed { samples: 1, ..established }), ..Default::default() };
-    assert_eq!(reading_stats(&young), None, "a speed not yet established");
+    assert_eq!(reading_stats(&young, l10n), None, "a speed not yet established");
     // Speed only: the pace falls back to it.
     let speed = BookState { reading_speed: Some(established), ..Default::default() };
-    assert_eq!(reading_stats(&speed).as_deref(), Some("Reading stats\nReading pace: 240 words/min"));
+    assert_eq!(reading_stats(&speed, l10n).as_deref(), Some("Reading stats\nReading pace: 240 words/min"));
     // Recorded time: the pace comes from timed turns, not the estimate.
     let stats = crate::stats::BookStats {
         read_secs: 6 * 3600 + 12 * 60,
@@ -576,11 +647,11 @@ fn book_details_show_reading_stats_once_recorded() {
         ..Default::default()
     };
     let read = BookState { stats: Some(stats.clone()), ..speed.clone() };
-    let first = crate::clock::LocalDateTime::at(1_795_000_000).unwrap().date();
-    let text = reading_stats(&read).unwrap();
+    let first = crate::screens::format::date(crate::clock::LocalDateTime::at(1_795_000_000).unwrap(), l10n);
+    let text = reading_stats(&read, l10n).unwrap();
     // The day it was recorded on, after travel to another zone.
     let recorded = crate::stats::BookStats { first_read_day: "2026-11-17".into(), ..stats };
-    let travelled = reading_stats(&BookState { stats: Some(recorded), ..speed }).unwrap();
+    let travelled = reading_stats(&BookState { stats: Some(recorded), ..speed }, l10n).unwrap();
     assert!(travelled.ends_with("First read: 17 Nov 2026"), "{travelled}");
     assert_eq!(
         text,
@@ -590,28 +661,108 @@ fn book_details_show_reading_stats_once_recorded() {
     );
     let book = crate::library::selection_tests::book(0);
     let t = Theme::for_dpi(300);
-    let details = Details::new(&t, Rect::new(0, 0, 1272, 1696), &book, &read);
+    let details = Details::new(&t, Rect::new(0, 0, 1272, 1696), &book, &read, l10n);
     assert!(details.content.ends_with(&format!("\n\n{text}")), "{}", details.content);
 }
 
 #[test]
 fn status_text_names_new_progress_finished_and_rereading() {
+    let l10n = L10n::default();
     let reading = BookState { position: crate::document::Position("p".into()), progress: 3456, ..Default::default() };
-    assert_eq!(status(&BookState::default()), "New");
-    assert_eq!(status(&reading), "34%");
+    assert_eq!(status(&BookState::default(), l10n), "New");
+    assert_eq!(status(&reading, l10n), "34%");
     let finished = BookState { finished: true, ..reading };
-    assert_eq!(status(&finished), "Finished", "no date for books marked before dates were kept");
+    assert_eq!(status(&finished, l10n), "Finished", "no date for books marked before dates were kept");
     let rereading = BookState { rereading: true, ..finished.clone() };
-    assert_eq!(status(&rereading), "Finished · re-reading 34%");
-    let at = crate::clock::LocalDateTime::at(1_795_000_000).unwrap().date();
+    assert_eq!(status(&rereading, l10n), "Finished · re-reading 34%");
+    let at = crate::screens::format::date(crate::clock::LocalDateTime::at(1_795_000_000).unwrap(), l10n);
     assert_eq!(
-        status(&BookState { status_at: 1_795_000_000, ..rereading }),
+        status(&BookState { status_at: 1_795_000_000, ..rereading }, l10n),
         format!("Finished · {at} · re-reading 34%")
     );
     let dnf = BookState { did_not_finish: true, finished: false, rereading: false, ..finished };
-    assert_eq!(status(&dnf), "Did not finish · 34%");
-    assert_eq!(status(&BookState { status_at: 1_795_000_000, ..dnf }), format!("Did not finish · {at} · 34%"));
-    assert_eq!(status(&BookState { did_not_finish: true, ..Default::default() }), "Did not finish");
+    assert_eq!(status(&dnf, l10n), "Did not finish · 34%");
+    assert_eq!(status(&BookState { status_at: 1_795_000_000, ..dnf }, l10n), format!("Did not finish · {at} · 34%"));
+    assert_eq!(status(&BookState { did_not_finish: true, ..Default::default() }, l10n), "Did not finish");
+}
+
+#[test]
+fn large_folder_menus_leave_state_reads_to_the_worker() -> anyhow::Result<()> {
+    let (store, root) = warm_fixture("menu-states", 40)?;
+    let index = store.library();
+    let ids_in = |folder: &std::path::Path| {
+        index.books.iter().filter(|b| b.path.starts_with(folder)).map(|b| b.id.clone()).collect::<Vec<_>>()
+    };
+    let folder = PathBuf::from("/books/F0");
+    let small_folder = PathBuf::from("/books/F1");
+    let large = ids_in(&folder);
+    let small = ids_in(&small_folder);
+    assert!(large.len() > LISTED_STATES && small.len() <= LISTED_STATES);
+    for id in &large {
+        store.save_book(id, &BookState { finished: true, ..Default::default() })?;
+    }
+    store.save_book("4", &BookState { finished: true, ..Default::default() })?;
+    // A saved record outside both folders reveals a whole-library listing.
+    store.save_book("8", &BookState { finished: true, ..Default::default() })?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
+    wait_while(&mut books, &t, screen, |b| b.scanning);
+    let label = |books: &Books| books.menu().unwrap().items[3].1.clone();
+    assert!(books.states.is_empty());
+
+    let warm_seq = books.warm_seq;
+    books.open_folder_menu(small_folder, Point::new(200, 600), &t);
+    assert_eq!(label(&books), "Mark all finished");
+    assert_eq!(books.warm_seq, warm_seq);
+    assert!(books.states_seq.is_none() && !books.states_loaded);
+    assert_eq!(books.states.len(), small.len());
+    assert!(small.iter().all(|id| books.states.contains_key(id)));
+    assert!(!books.states.contains_key("8"));
+
+    books.overlay = None;
+    books.open_folder_menu(folder.clone(), Point::new(200, 600), &t);
+    assert_eq!(label(&books), "Mark all finished", "provisional until the worker's states land");
+    assert!(books.warm_seq > warm_seq);
+    assert_eq!(books.states_seq, Some(books.warm_seq));
+    assert!(!books.states_loaded);
+    assert_eq!(books.states.len(), small.len(), "a large folder's records are not read on the UI thread");
+    assert!(!books.relabel_mark_all());
+
+    // The live worker handles the state-only request even though the current
+    // folder (/books) has no direct books, completing the library cache.
+    let warm = wait_warm(&mut books);
+    assert!(warm.states_complete);
+    books.apply_warm(warm, &t);
+    assert!(books.states_loaded && books.states.contains_key("8"));
+    assert!(books.relabel_mark_all(), "the open menu is corrected when the states land");
+    assert_eq!(label(&books), "Mark all unfinished");
+    assert!(!books.relabel_mark_all());
+    books.open_folder_menu(folder, Point::new(200, 600), &t);
+    assert_eq!(label(&books), "Mark all unfinished");
+
+    // An incomplete state reply must clear `states_seq` so later requests aren't wedged.
+    books.states_loaded = false;
+    books.states_seq = Some(books.warm_seq);
+    books.apply_warm(
+        WarmResult {
+            seq: books.warm_seq,
+            page: 0,
+            total_items: 0,
+            tiles: Vec::new(),
+            states: Some(HashMap::new()),
+            states_complete: false,
+            opened_ranks: None,
+            reads: 0,
+            listed: false,
+            elapsed: std::time::Duration::ZERO,
+        },
+        &t,
+    );
+    assert!(books.states_seq.is_none());
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
 }
 
 #[test]
@@ -619,7 +770,8 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("mark-finished")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    let mut books = browsing_books_live(&t, screen, Rc::new(Worker::stub()), store.clone());
+    wait_while(&mut books, &t, screen, |b| b.scanning);
     let nested = std::path::PathBuf::from("/books/Fiction/Nested");
     let ids = books.folder_book_ids(&nested);
     assert_eq!(ids.len(), 20);
@@ -629,7 +781,7 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.mark_book(&ids[0], true, cx);
         assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
         assert!(store.book(&ids[0]).status_at > 0, "Mark finished dates the book");
-        assert!(status(&store.book(&ids[0])).starts_with("Finished · "), "Details shows the date");
+        assert!(status(&store.book(&ids[0]), L10n::default()).starts_with("Finished · "), "Details shows the date");
         assert!(crate::stats::store::read_books(&store.root()).books[&ids[0]].finished, "and the statistics");
         books.open_menu(ids[0].clone(), Point::new(200, 600), &t);
         assert_eq!(books.menu().unwrap().items[2].1, "Mark unfinished");
@@ -640,10 +792,24 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.overlay = None;
         // Marking the folder finishes every book in it and its subfolders, and nothing else.
         books.ask_mark_folder("/books/Fiction".into(), true, cx);
-        assert!(books.confirm().is_some());
-        let Some(Overlay::Confirm(confirm)) = books.overlay.take() else { panic!("the confirmation is open") };
-        let request = confirm.target;
-        books.delete_target(request, cx);
+        let confirm = books.confirm().expect("the confirmation is open");
+        let accept = confirm.delete.rect().center();
+        let cancel = confirm.cancel.rect().center();
+        tap(&mut books, accept, cx);
+        assert!(books.has_pending_work() && books.confirm().unwrap().working);
+        cx.toast.take();
+        let reads = crate::store::book_edit_reads();
+        books.run_pending_work(cx);
+        assert!(!books.has_pending_work());
+        assert!(!books.pending_marks.is_empty(), "the confirmed batch is pending its worker reply");
+        assert!(books.confirm().is_some_and(|c| c.working), "progress sheet stays open while marking");
+        tap(&mut books, cancel, cx);
+        assert!(books.confirm().is_some(), "the sheet ignores touches while marking");
+        assert!(cx.toast.is_none(), "dispatch does not report completion early");
+        assert_eq!(crate::store::book_edit_reads(), reads, "dispatch performs no record reads on the UI thread");
+        wait_marking(&mut books, cx);
+        assert!(books.confirm().is_none(), "the progress sheet closes once the reply lands");
+        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked 19 books in “Fiction” finished"));
         assert!(books.folder_book_ids("/books/Fiction".as_ref()).iter().all(|id| store.book(id).finished));
         assert!(!store.book("20").finished, "a book outside the folder is untouched");
         assert!(ids.iter().all(|id| store.book(id).status_at > 0), "Mark all finished dates every book");
@@ -665,8 +831,24 @@ fn finishing_and_unfinishing_books_and_folders() -> anyhow::Result<()> {
         books.open_folder_menu(nested.clone(), Point::new(200, 600), &t);
         assert_eq!(label(&books), "Mark all finished");
         books.overlay = None;
-        books.mark_books("Nested", &ids, false, cx);
+        books.mark_books("Nested", &ids, false);
+        wait_marking(&mut books, cx);
+        assert_eq!(cx.toast.as_ref().map(|t| t.text.as_str()), Some("Marked 19 books in “Nested” unfinished"));
         assert!(ids.iter().all(|id| !store.book(id).finished));
+
+        // A record that can't be read stops the batch, but the earlier durable
+        // change is still absorbed and the existing partial-error toast shown.
+        let blocked = store.root().join("books").join(format!("{}.json", ids[1]));
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        books.mark_books("Nested", &ids, true);
+        wait_marking(&mut books, cx);
+        let toast = cx.toast.as_ref().map(|t| t.text.as_str()).unwrap();
+        assert!(toast.starts_with("Couldn't save book status: "), "{toast}");
+        assert!(toast.ends_with(". 1 book marked."), "{toast}");
+        assert!(store.book(&ids[0]).finished && books.is_finished(&ids[0]));
+        assert!(ids[2..].iter().all(|id| !store.book(id).finished));
+        assert!(!books.is_finished(&ids[1]), "the failed record keeps its last UI state");
     });
     drop(books);
     std::fs::remove_dir_all(root)?;

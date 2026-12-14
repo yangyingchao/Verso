@@ -4,9 +4,9 @@
 //! remotes) and an `eventfd` `Waker` shared with background workers, the remote
 //! threads (`verso-remotes`, `verso-remote-port`), the `lipc-wait-event`
 //! listeners for `powerd` (thread `verso-power`) and `hal`'s USB events
-//! (`verso-hal`, see `power`), and the one-shot
-//! startup frontlight thread (`verso-frontlight`) and Top Drawer sleep thread
-//! (`verso-sleep`). The motion sensor's
+//! (`verso-hal`, see `power`), the lazy frontlight writer (`verso-light`, see
+//! `kindle_light`), the one-shot startup frontlight reader (`verso-frontlight`)
+//! and Top Drawer sleep thread (`verso-sleep`). The motion sensor's
 //! `verso-motion` thread (`motion.rs`) runs only while auto-rotate is on
 //! and the Kindle is awake, and sends turns through the same waker. Opening the touchscreen
 //! takes ~80 ms in the kernel, so `verso-input-init` does it while the first
@@ -15,8 +15,6 @@
 //! directly (<1 ms) with a cached `battStateInfo` `lipc` fallback. Verso
 //! sleeps on its own sleep screen and keeps the display and touchscreen.
 
-mod display;
-mod input;
 mod motion;
 
 use std::collections::VecDeque;
@@ -26,49 +24,30 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use super::eink::display::{Display, Setup};
+pub use super::eink::display::{restore_fb_grayscale, restore_fb_rotate};
+use super::eink::event_loop::{
+    POLL_FAILED, drain_wake, fd_waker, install_signal_handlers, new_wake_fd, poll_fds, take_quit, wait_ms,
+};
+use super::eink::input::{self, KeySource, Remote, TouchInput};
+use super::kindle_light::FrontlightWriter;
 use super::kindle_profiles::{self, Lights};
 use super::power::{Hal, Link};
 use super::remote::{self, Gate};
 use super::touch::Mapping;
 use super::{
-    Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, Orientation, PageButtons, Platform, Unsupported,
-    Update, Waker,
+    Battery, DeviceInfo, DeviceModel, Event, FrameCheck, Frontlight, KeyFrom, Orientation, PageButtons, Platform,
+    StartupLight, Unsupported, Update, Waker,
 };
 use crate::gfx::Canvas;
-use display::Display;
-pub use display::{restore_fb_grayscale, restore_fb_rotate};
-use input::{KeySource, Remote, TouchInput};
-
-/// Set by SIGINT/SIGTERM/SIGHUP, so we can shut down cleanly.
-static QUIT: AtomicBool = AtomicBool::new(false);
-
-/// A copy of the wake eventfd that the signal handler writes to, so a signal
-/// landing between the `QUIT` check and `poll` still ends the wait. -1 until
-/// the eventfd exists; the copy is never closed, so a late signal can't write
-/// into a reused descriptor.
-static SIGNAL_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-
-extern "C" fn on_signal(_: libc::c_int) {
-    QUIT.store(true, Ordering::Relaxed);
-    let fd = SIGNAL_WAKE_FD.load(Ordering::Relaxed);
-    if fd >= 0 {
-        // SAFETY: write(2) is async-signal-safe; errno is put back for the
-        // interrupted code.
-        unsafe {
-            let errno = libc::__errno_location();
-            let saved = *errno;
-            let one = 1u64;
-            libc::write(fd, (&one as *const u64).cast(), 8);
-            *errno = saved;
-        }
-    }
-}
 
 pub struct Kindle {
     info: DeviceInfo,
     model: DeviceModel,
     /// The model's lights and their range.
     lights: Lights,
+    /// Coalescing `verso-light` writer, started on the first `set_frontlight`.
+    light_writer: Option<FrontlightWriter>,
     /// The profile's facts for the session header.
     profile_line: String,
     display: Display,
@@ -78,9 +57,22 @@ pub struct Kindle {
     /// Auto-rotate is on, and the thread following the sensor while awake.
     auto_rotate: bool,
     motion_watcher: Option<motion::Watcher>,
+    /// Auto brightness is on (`set_auto_brightness`); the `verso-ambient`
+    /// reader runs while the probe found a sensor and the Kindle is awake.
+    auto_brightness: bool,
+    /// A sensor, from the startup reading (`take_frontlight`); `None` until then.
+    light_sensor: Option<bool>,
+    /// The `verso-ambient` reader's stop flag, its thread (unparked on stop)
+    /// and its readings. The thread isn't joined on stop: a `lipc` read in
+    /// flight finishes on its own.
+    ambient_stop: Option<(std::sync::Arc<AtomicBool>, std::thread::Thread)>,
+    ambient_rx: Option<std::sync::mpsc::Receiver<super::ambient::Sample>>,
     opening: Option<std::thread::JoinHandle<Result<Inputs>>>,
     queue: VecDeque<Event>,
     wake_fd: std::sync::Arc<std::os::fd::OwnedFd>,
+    /// `poll`'s list, kept to reuse its allocation: the touchscreen, `wake_fd`,
+    /// then the key devices.
+    pfds: Vec<libc::pollfd>,
     power: Listener,
     power_rx: std::sync::mpsc::Receiver<Event>,
     /// Into `power_rx`: what `request_sleep`'s thread found.
@@ -89,8 +81,8 @@ pub struct Kindle {
     /// firmware, used only where `Cable::use_hal`.
     _hal: Option<Listener>,
     hal_rx: std::sync::mpsc::Receiver<Option<Hal>>,
-    frontlight_rx: Option<std::sync::mpsc::Receiver<Option<Frontlight>>>,
-    battery_due: Instant,
+    frontlight_rx: Option<std::sync::mpsc::Receiver<StartupLight>>,
+    battery_poll: super::power::BatteryPoll,
     sleeping: bool,
     status: Option<(Instant, Option<super::power::Status>)>,
     /// Battery and cable from sysfs; powerd (`lipc`) when missing.
@@ -112,21 +104,24 @@ struct Inputs {
 }
 
 impl Inputs {
-    /// Takes in what the remote threads sent. Presses while `asleep` are
-    /// dropped.
-    fn take_remotes(&mut self, queue: &mut VecDeque<Event>, asleep: bool) {
+    /// Takes in what the remote threads sent, and says whether there was
+    /// anything. Presses while `asleep` are dropped.
+    fn take_remotes(&mut self, queue: &mut VecDeque<Event>, asleep: bool) -> bool {
+        let mut took = false;
         while let Ok(remote) = self.remotes.try_recv() {
+            took = true;
             match remote {
                 Remote::Found(source) => self.keys.push(source),
                 Remote::Page(action) => {
                     log::debug!("remote port: {action:?}");
                     if !asleep && self.gate.accept((input::PORT_ID, 0), Instant::now()) {
-                        queue.push_back(Event::Key { action, button: false });
+                        queue.push_back(Event::Key { action, from: KeyFrom::Remote });
                         self.remote_used();
                     }
                 }
             }
         }
+        took
     }
 
     /// Reads the key devices whose poll flags are set. Losing one isn't worth
@@ -143,7 +138,7 @@ impl Inputs {
         for i in (0..pfds.len()).rev().filter(|&i| pfds[i].revents != 0) {
             let source = &mut self.keys[i];
             let before = queue.len();
-            let read = if pfds[i].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            let read = if pfds[i].revents & POLL_FAILED != 0 {
                 Err(anyhow!("poll flags {:#x}", pfds[i].revents))
             } else {
                 source.read(orientation, &mut self.gate, queue)
@@ -215,7 +210,8 @@ impl Kindle {
         install_signal_handlers();
         let t0 = Instant::now();
         log::info!("startup: opening display (FBInk)");
-        let display = Display::open()?;
+        let display =
+            Display::open(|st| Ok(Setup::kindle(kindle_profiles::lookup(st.device_id).and_then(|p| p.upright))))?;
         let display_us = t0.elapsed().as_micros();
         let id = display.session.device_id;
         log::info!(
@@ -238,35 +234,29 @@ impl Kindle {
             orientation: Orientation::Portrait,
             cold_spots: profile.map_or(&[], |p| p.cold_spots),
         };
-        use std::os::fd::FromRawFd;
-        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        let wake_fd = std::sync::Arc::new(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
-        // SAFETY: duplicates a live descriptor; the copy is kept on purpose (see `SIGNAL_WAKE_FD`).
-        let signal_fd = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
-        if signal_fd >= 0 {
-            SIGNAL_WAKE_FD.store(signal_fd, Ordering::Relaxed);
-        }
+        let wake_fd = new_wake_fd()?;
         let waker = fd_waker(wake_fd.clone());
         let motion = motion::Found::scan();
         let motion_probe = motion.clone();
+        let frame_tap = input::find_named(remote::FRAME_TAP);
+        let frame_tap_path = frame_tap.clone();
         let opening = std::thread::Builder::new().name("verso-input-init".into()).spawn(move || {
             let started = Instant::now();
             let (touch, buttons) = input::open(mapping, buttons)?;
             log::debug!("startup stage: kindle input open input_us={}", started.elapsed().as_micros());
-            let held = std::iter::once(touch.path()).chain(buttons.as_ref().map(KeySource::path));
+            let tap = frame_tap_path.as_deref().and_then(input::open_frame_tap);
+            let held = std::iter::once(touch.path()).chain(buttons.iter().chain(&tap).map(KeySource::path));
             let held = held.map(str::to_owned).collect();
             let (tx, remotes) = std::sync::mpsc::channel();
             start_remotes(held, tx, waker);
-            let keys = buttons.into_iter().collect();
+            let keys = buttons.into_iter().chain(tap).collect();
             let motion_axes = motion_probe.axes();
             Ok(Inputs { touch, keys, remotes, gate: Gate::default(), postponed: None, motion_axes })
         })?;
         let model = DeviceModel {
             eclipse_waveforms: display.session.has_eclipse_wfm,
             accelerometer: motion.can_auto_rotate(),
+            frame_tap: frame_tap.is_some(),
             ..kindle_profiles::model(profile, id, &display.name)
         };
         let lights = Lights::for_profile(profile);
@@ -348,22 +338,28 @@ impl Kindle {
             info,
             model,
             lights,
+            light_writer: None,
             profile_line,
             display,
             inputs: None,
             motion,
             auto_rotate: false,
             motion_watcher: None,
+            auto_brightness: false,
+            light_sensor: None,
+            ambient_stop: None,
+            ambient_rx: None,
             opening: Some(opening),
             queue: VecDeque::new(),
             wake_fd,
+            pfds: Vec::new(),
             power,
             power_rx,
             sleep_tx,
             _hal: hal,
             hal_rx,
             frontlight_rx,
-            battery_due: Instant::now() + Duration::from_secs(60),
+            battery_poll: super::power::BatteryPoll::new(Instant::now()),
             sleeping: false,
             status: None,
             power_files,
@@ -373,9 +369,9 @@ impl Kindle {
 
     fn system_status(&mut self) -> Option<super::power::Status> {
         // The fallback when sysfs is missing. Battery and USB queries share
-        // one snapshot: power events, USB and wake replace it at once, the
-        // once-a-minute poll only every 5 minutes, since each read starts a
-        // process (~29 ms) on the UI thread.
+        // one snapshot: power events, USB, wake and the battery poll replace
+        // it, otherwise it lasts 5 minutes, since each read starts a process
+        // (~29 ms) on the UI thread.
         if let Some((at, status)) = self.status
             && at.elapsed() < Duration::from_secs(5 * 60)
         {
@@ -389,9 +385,11 @@ impl Kindle {
     fn system_event(&mut self, event: Event) -> Event {
         if matches!(event, Event::PowerChanged | Event::Usb(_) | Event::Wake) {
             self.status = None;
+            self.battery_poll.reset(Instant::now());
         }
         if event == Event::Wake {
             self.cable.forget();
+            crate::platform::wifi::forget_enable();
         }
         if let Event::Usb(connected) = event {
             self.cable.recheck(Instant::now());
@@ -426,6 +424,42 @@ impl Kindle {
         }
     }
 
+    /// Follows the ambient light sensor while auto brightness is on, the
+    /// probe found one and the Kindle is awake. Stopping sets the flag
+    /// only: a read in flight finishes on its own (its result goes to a
+    /// dropped receiver).
+    fn sync_ambient(&mut self) {
+        let wanted = super::ambient::should_run(self.auto_brightness, self.light_sensor, !self.sleeping);
+        if !wanted {
+            if let Some((stop, thread)) = self.ambient_stop.take() {
+                let _ = self.ambient_rx.take();
+                stop.store(true, Ordering::Relaxed);
+                thread.unpark();
+            }
+        } else if self.ambient_stop.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let stop = std::sync::Arc::new(AtomicBool::new(false));
+            let (thread_stop, waker) = (stop.clone(), self.waker());
+            let spawned = std::thread::Builder::new().name("verso-ambient".into()).spawn(move || {
+                super::ambient::run(
+                    tx,
+                    waker,
+                    thread_stop,
+                    super::ambient::POLL,
+                    super::ambient::read_lux,
+                    super::ambient::read_light,
+                );
+            });
+            match spawned {
+                Ok(handle) => {
+                    self.ambient_stop = Some((stop, handle.thread().clone()));
+                    self.ambient_rx = Some(rx);
+                }
+                Err(e) => log::warn!("couldn't start following the light sensor: {e}"),
+            }
+        }
+    }
+
     /// Follows the sensor while auto-rotate is on and the Kindle is awake.
     /// Each start sends the orientation it reads at once.
     fn sync_motion(&mut self) {
@@ -444,23 +478,56 @@ impl Kindle {
         self.inputs.as_mut().expect("finish_startup opens the inputs first")
     }
 
-    fn take_frontlight(&mut self) -> Option<Option<Frontlight>> {
-        let rx = self.frontlight_rx.as_ref()?;
-        match rx.try_recv() {
-            Ok(light) => {
-                self.frontlight_rx = None;
-                Some(light)
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.frontlight_rx = None;
-                Some(None)
-            }
+    /// What the threads that wake `poll` through `wake_fd` sent, except the
+    /// workers, which send nothing: `Some(None)` when something was read
+    /// but there is nothing to deliver (a hal event that changes nothing, a
+    /// remote connecting).
+    fn take_sent(&mut self) -> Option<Option<Event>> {
+        if let Some(light) = self.take_frontlight() {
+            return Some(Some(Event::Frontlight(light)));
         }
+        if let Ok(e) = self.power_rx.try_recv() {
+            return Some(Some(self.system_event(e)));
+        }
+        if let Some(sample) = self.ambient_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            return Some(Some(match sample {
+                super::ambient::Sample::Lux(lux) => Event::Ambient(lux),
+                super::ambient::Sample::Light(level) => Event::LightLevel(level),
+            }));
+        }
+        if let Some(turn) = self.motion_watcher.as_ref().and_then(|w| w.turns.try_recv().ok()) {
+            return Some(Some(Event::Turned(turn)));
+        }
+        if let Ok(e) = self.hal_rx.try_recv() {
+            return Some(self.hal_event(e));
+        }
+        let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
+        inputs.take_remotes(&mut self.queue, self.sleeping).then(|| self.queue.pop_front())
+    }
+
+    /// The startup reading, once: as `Event::Frontlight` or, when ready
+    /// before the first frame, through `initial_frontlight`. Either way the
+    /// probe result may start the ambient reader (auto brightness was
+    /// already on when Verso opened).
+    fn take_frontlight(&mut self) -> Option<StartupLight> {
+        let rx = self.frontlight_rx.as_ref()?;
+        let reading = match rx.try_recv() {
+            Ok(reading) => reading,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => StartupLight::default(),
+        };
+        self.frontlight_rx = None;
+        self.light_sensor = Some(reading.sensor);
+        self.sync_ambient();
+        Some(reading)
     }
 }
 
 impl Platform for Kindle {
+    fn charge_now(&self) -> Option<u64> {
+        self.power_files.as_ref()?.charge_now()
+    }
+
     fn battery(&mut self) -> Option<Battery> {
         if let Some(files) = &self.power_files {
             let started = Instant::now();
@@ -515,7 +582,9 @@ impl Platform for Kindle {
         inputs.touch.set_orientation(self.display.orientation);
         log::info!("session touch: {}", inputs.touch.summary());
         // Only the Kindle's own so far; remotes log themselves.
-        log::info!("session page buttons: {}", inputs.keys.first().map_or("none".into(), KeySource::summary));
+        let label = |label: &str| inputs.keys.iter().find(|k| k.label().starts_with(label)).map(KeySource::summary);
+        log::info!("session page buttons: {}", label("page buttons").unwrap_or_else(|| "none".into()));
+        log::info!("session double-tap: {}", label("double-tap").unwrap_or_else(|| "none".into()));
         if let Some(axes) = &inputs.motion_axes {
             log::info!("session motion sensor: {axes}");
         }
@@ -528,7 +597,13 @@ impl Platform for Kindle {
         self.finish_startup()?;
         self.sleeping = true;
         self.sync_motion();
+        self.sync_ambient();
         self.queue.clear();
+        if let Some(writer) = &self.light_writer {
+            // A level still pending (a drag, or an auto reading) must not
+            // reach powerd after the screensaver turned the light off.
+            writer.reset();
+        }
         Ok(())
     }
 
@@ -541,7 +616,11 @@ impl Platform for Kindle {
         self.queue.clear();
         self.sleeping = false;
         self.sync_motion();
-        self.battery_due = Instant::now() + Duration::from_secs(60);
+        self.sync_ambient();
+        self.battery_poll.reset(Instant::now());
+        if let Some(writer) = &self.light_writer {
+            writer.reset();
+        }
         Ok(())
     }
     fn waker(&self) -> Waker {
@@ -576,15 +655,21 @@ impl Platform for Kindle {
     fn frontlight(&mut self) -> Option<Frontlight> {
         self.lights.reading(property("flIntensity"), property("currentAmberLevel"))
     }
-    fn initial_frontlight(&mut self) -> Option<Option<Frontlight>> {
+    fn initial_frontlight(&mut self) -> Option<StartupLight> {
         self.take_frontlight()
     }
+    fn set_auto_brightness(&mut self, on: bool) {
+        self.auto_brightness = on;
+        self.sync_ambient();
+    }
     fn set_frontlight(&mut self, value: Frontlight) -> Result<()> {
-        let value = self.lights.clamp(value);
-        set_property("flIntensity", value.brightness)?;
-        if let Some(warmth) = value.warmth {
-            set_property("currentAmberLevel", warmth)?;
-        }
+        let writer = match &self.light_writer {
+            Some(writer) => writer,
+            None => self.light_writer.insert(
+                FrontlightWriter::start(self.lights, set_property).context("couldn't start frontlight writer")?,
+            ),
+        };
+        writer.set(value);
         Ok(())
     }
 
@@ -667,32 +752,21 @@ impl Platform for Kindle {
         loop {
             // A failed persistence barrier can refuse this exit. Consume the
             // request once so input remains usable and the user can retry.
-            if QUIT.swap(false, Ordering::Relaxed) {
+            if take_quit() {
                 return Ok(Some(Event::Quit));
             }
-            if let Some(light) = self.take_frontlight() {
-                return Ok(Some(Event::Frontlight(light)));
+            match self.take_sent() {
+                Some(Some(e)) => return Ok(Some(e)),
+                Some(None) => continue,
+                None => {}
             }
-            if let Ok(e) = self.power_rx.try_recv() {
-                return Ok(Some(self.system_event(e)));
-            }
-            if let Some(turn) = self.motion_watcher.as_ref().and_then(|w| w.turns.try_recv().ok()) {
-                return Ok(Some(Event::Turned(turn)));
-            }
-            if let Ok(e) = self.hal_rx.try_recv() {
-                match self.hal_event(e) {
-                    Some(e) => return Ok(Some(e)),
-                    None => continue,
-                }
-            }
-            let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
-            inputs.take_remotes(&mut self.queue, self.sleeping);
             if let Some(e) = self.queue.pop_front() {
                 return Ok(Some(e));
             }
-            if !self.sleeping && Instant::now() >= self.battery_due {
-                self.battery_due = Instant::now() + Duration::from_secs(60);
-                // Unlike real power events, the poll keeps the powerd snapshot.
+            if !self.sleeping && self.battery_poll.take_due(Instant::now()) {
+                // The powerd snapshot is as old as the period: kept, the poll
+                // would read it again and ask powerd only every other time.
+                self.status = None;
                 return Ok(Some(Event::PowerChanged));
             }
             if !self.sleeping && self.cable.take_due(Instant::now()) {
@@ -705,55 +779,40 @@ impl Platform for Kindle {
             let poll_deadline = if self.sleeping {
                 deadline
             } else {
-                [deadline, Some(self.battery_due), self.cable.next_due()].into_iter().flatten().min()
+                [deadline, Some(self.battery_poll.due()), self.cable.next_due()].into_iter().flatten().min()
             };
-            let wait_ms = match poll_deadline {
-                None => -1,
-                // Round up so we don't spin just short of the deadline.
-                Some(d) => {
-                    d.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
-                }
-            };
+            let wait = wait_ms(poll_deadline);
             use std::os::fd::AsRawFd;
             let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
-            let mut pfds: Vec<_> = [inputs.touch.fd(), self.wake_fd.as_raw_fd()]
-                .into_iter()
-                .chain(inputs.keys.iter().map(KeySource::fd))
-                .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
-                .collect();
-            // SAFETY: initialized pollfds backed by live file descriptors.
-            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, wait_ms) };
-            if rc < 0 {
-                let err = io::Error::last_os_error();
-                if err.kind() == io::ErrorKind::Interrupted {
-                    continue; // a signal; QUIT is checked at the top
-                }
-                return Err(err.into());
-            }
+            let fds =
+                [inputs.touch.fd(), self.wake_fd.as_raw_fd()].into_iter().chain(inputs.keys.iter().map(KeySource::fd));
+            let Some(rc) = poll_fds(&mut self.pfds, fds, wait)? else {
+                continue; // a signal; QUIT is checked at the top
+            };
             if rc > 0 {
-                if pfds[1].revents & libc::POLLIN != 0 {
-                    let mut value = 0u64;
-                    unsafe {
-                        libc::read(self.wake_fd.as_raw_fd(), (&mut value as *mut u64).cast(), 8);
-                    }
-                    if let Some(light) = self.take_frontlight() {
-                        if value > 1 {
-                            self.queue.push_back(Event::Background);
-                        }
-                        return Ok(Some(Event::Frontlight(light)));
-                    }
-                    let event = self.power_rx.try_recv().unwrap_or(Event::Background);
-                    if value > 1 && !matches!(event, Event::Background) {
+                if self.pfds[1].revents & libc::POLLIN != 0 {
+                    let value = drain_wake(self.wake_fd.as_raw_fd());
+                    // What the waking thread sent, so a hal, motion or
+                    // remote wakeup is one event, not `Background` first.
+                    let sent = self.take_sent();
+                    let (event, background) = super::after_wake(value, sent);
+                    if background {
                         self.queue.push_back(Event::Background);
                     }
-                    return Ok(Some(self.system_event(event)));
+                    match event {
+                        Some(e) => return Ok(Some(e)),
+                        None => continue,
+                    }
                 }
-                let pfd = &pfds[0];
-                if pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                let pfd = &self.pfds[0];
+                if pfd.revents & POLL_FAILED != 0 {
                     bail!("the touchscreen stopped working (poll flags {:#x})", pfd.revents);
                 }
-                inputs.touch.read(&mut self.queue)?;
-                inputs.read_keys(&pfds[2..], self.display.orientation, &mut self.queue, self.sleeping);
+                let inputs = self.inputs.as_mut().expect("finish_startup opened the inputs");
+                if pfd.revents & libc::POLLIN != 0 {
+                    inputs.touch.read(&mut self.queue)?;
+                }
+                inputs.read_keys(&self.pfds[2..], self.display.orientation, &mut self.queue, self.sleeping);
                 if self.sleeping {
                     // Read only to drain the devices: touches and presses
                     // while asleep would arm gesture timers for nothing.
@@ -788,33 +847,12 @@ impl Platform for Kindle {
     }
 }
 
-fn install_signal_handlers() {
-    // SAFETY: the handler only stores to an atomic and writes the wake eventfd,
-    // both async-signal-safe. No SA_RESTART, so a blocking poll() returns EINTR
-    // and we notice the flag; the eventfd covers a signal just before poll.
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = on_signal as *const () as usize;
-        libc::sigemptyset(&mut sa.sa_mask);
-        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::sigaction(sig, &sa, std::ptr::null_mut());
-        }
-    }
-}
-
-fn fd_waker(fd: std::sync::Arc<std::os::fd::OwnedFd>) -> Waker {
-    use std::os::fd::AsRawFd;
-    Waker::new(move || {
-        let one = 1u64;
-        unsafe {
-            libc::write(fd.as_raw_fd(), (&one as *const u64).cast(), 8);
-        }
-    })
-}
 /// Reads the light off the UI thread (two lipc calls). For a model missing
 /// from the profile table this is also the probe: no `flIntensity` hides
-/// the light controls, no `currentAmberLevel` the warmth slider.
-fn spawn_frontlight_read(waker: Waker, lights: Lights) -> Option<std::sync::mpsc::Receiver<Option<Frontlight>>> {
+/// the light controls, no `currentAmberLevel` the warmth slider. With a
+/// light, it probes the ambient light sensor (`alsLux`) too: powerd
+/// answering with an integer is what auto brightness needs anyway.
+fn spawn_frontlight_read(waker: Waker, lights: Lights) -> Option<std::sync::mpsc::Receiver<StartupLight>> {
     let (tx, rx) = std::sync::mpsc::channel();
     match std::thread::Builder::new().name("verso-frontlight".into()).spawn(move || {
         let started = Instant::now();
@@ -825,10 +863,16 @@ fn spawn_frontlight_read(waker: Waker, lights: Lights) -> Option<std::sync::mpsc
             if fl.is_some() { "yes" } else { "no" },
             if amber.is_some() { "yes" } else { "no" },
         );
-        let value = lights.reading(fl, amber);
-        log::debug!("frontlight read off-thread in {} us: {value:?}", started.elapsed().as_micros());
-        let _ = tx.send(value);
+        let light = lights.reading(fl, amber);
+        let sensor = light.is_some() && super::ambient::read_lux().is_some();
+        log::info!("session light sensor: {}", if sensor { "yes" } else { "no" });
+        log::debug!("frontlight read off-thread in {} us: {light:?}", started.elapsed().as_micros());
+        let _ = tx.send(StartupLight { light, sensor });
         waker.wake();
+        // Only logged, so read after the reading went out.
+        if sensor {
+            log::info!("session flAuto: {}", property("flAuto").map_or_else(|| "unknown".into(), |v| v.to_string()));
+        }
     }) {
         Ok(_) => Some(rx),
         Err(e) => {

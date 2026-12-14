@@ -1,12 +1,15 @@
 //! Settings pages as data. A page is sections of rows, built from the stored
-//! settings and the page's own state on every draw, so a change made
-//! elsewhere (the Top Drawer, a failed save) shows without syncing code.
+//! settings and the page's own state after every save and every call into
+//! the page, so a change made elsewhere (the Top Drawer, a failed save)
+//! shows without syncing code.
 //! `SettingsPage` (screen.rs) lays the rows out, keeps their widgets by
 //! `RowId` and hands touches back to the page as row events.
+use std::borrow::Cow;
 use std::time::Instant;
 
 use crate::geom::Rect;
 use crate::gfx::{TextRenderer, Tint};
+use crate::i18n::L10n;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
@@ -14,7 +17,7 @@ use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::ButtonKind;
 
-use super::PageId;
+use super::{PageId, SettingsScreen};
 
 /// A row's stable name on its page: its widget is kept by it, and its
 /// touches come back with it.
@@ -24,7 +27,7 @@ pub(super) type RowId = &'static str;
 /// the two columns.
 pub(super) struct Section {
     /// A section label above the rows.
-    pub(super) label: Option<&'static str>,
+    pub(super) label: Option<Cow<'static, str>>,
     pub(super) rows: Vec<Row>,
 }
 
@@ -33,8 +36,8 @@ impl Section {
         Self { label: None, rows }
     }
 
-    pub(super) fn labelled(label: &'static str, rows: Vec<Row>) -> Self {
-        Self { label: Some(label), rows }
+    pub(super) fn labelled(label: impl Into<Cow<'static, str>>, rows: Vec<Row>) -> Self {
+        Self { label: Some(label.into()), rows }
     }
 }
 
@@ -51,9 +54,9 @@ pub(super) struct Row {
     pub(super) enabled: bool,
     /// Its name in search results where the label alone says too little
     /// ("Sleep screen shows" for Show).
-    pub(super) search: Option<&'static str>,
+    pub(super) search: Option<Cow<'static, str>>,
     /// Words search finds the row by that its name doesn't use.
-    pub(super) keywords: &'static [&'static str],
+    pub(super) keywords: Vec<String>,
     /// The settings page a link opens: search lists that page in its place
     /// and indexes its rows too.
     pub(super) opens: Option<PageId>,
@@ -62,7 +65,7 @@ pub(super) struct Row {
 /// One of a choice's options: its name, which search results show, and
 /// what its segment shows.
 pub(super) struct Opt {
-    pub(super) name: &'static str,
+    pub(super) name: Cow<'static, str>,
     pub(super) face: Face,
 }
 
@@ -102,21 +105,26 @@ impl Row {
             variants: Vec::new(),
             enabled: true,
             search: None,
-            keywords: &[],
+            keywords: Vec::new(),
             opens: None,
         }
     }
 
-    pub(super) fn choice(id: RowId, label: &str, options: Vec<&'static str>, selected: Option<usize>) -> Self {
-        let options = options.into_iter().map(|name| Opt { name, face: Face::Text }).collect();
+    pub(super) fn choice(
+        id: RowId,
+        label: impl Into<String>,
+        options: impl IntoIterator<Item = impl Into<Cow<'static, str>>>,
+        selected: Option<usize>,
+    ) -> Self {
+        let options = options.into_iter().map(|name| Opt { name: name.into(), face: Face::Text }).collect();
         Self::new(id, label, Kind::Choice { options, selected, proportional: false })
     }
 
-    pub(super) fn switch(id: RowId, label: &str, on: bool) -> Self {
+    pub(super) fn switch(id: RowId, label: impl Into<String>, on: bool) -> Self {
         Self::new(id, label, Kind::Switch { on })
     }
 
-    pub(super) fn button(id: RowId, label: &str, kind: ButtonKind) -> Self {
+    pub(super) fn button(id: RowId, label: impl Into<String>, kind: ButtonKind) -> Self {
         Self::new(id, label, Kind::Button { kind })
     }
 
@@ -129,7 +137,7 @@ impl Row {
         Self::new(id, "", Kind::Note).note(note)
     }
 
-    pub(super) fn custom(id: RowId, label: &str) -> Self {
+    pub(super) fn custom(id: RowId, label: impl Into<String>) -> Self {
         Self::new(id, label, Kind::Custom)
     }
 
@@ -149,13 +157,13 @@ impl Row {
     }
 
     /// Its name in search results, for a label that says too little alone.
-    pub(super) fn search(mut self, name: &'static str) -> Self {
-        self.search = Some(name);
+    pub(super) fn search(mut self, name: impl Into<Cow<'static, str>>) -> Self {
+        self.search = Some(name.into());
         self
     }
 
-    pub(super) fn keywords(mut self, words: &'static [&'static str]) -> Self {
-        self.keywords = words;
+    pub(super) fn keywords(mut self, words: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.keywords = words.into_iter().map(Into::into).collect();
         self
     }
 
@@ -168,9 +176,9 @@ impl Row {
     /// The name search finds it by; None for a row without one (a note, a
     /// picture).
     pub(super) fn search_name(&self) -> Option<&str> {
-        match (self.search, &self.kind) {
+        match (&self.search, &self.kind) {
             (_, Kind::Note) => None,
-            (Some(name), _) => Some(name),
+            (Some(name), _) => Some(name.as_ref()),
             (None, _) => Some(self.label.as_str()).filter(|l| !l.is_empty()),
         }
     }
@@ -178,13 +186,13 @@ impl Row {
     /// Its value as search results show it: the chosen option, On or Off,
     /// or a link's value. None while disabled, when it may not apply (Order
     /// for a book cover) or isn't known yet (Wi-Fi).
-    pub(super) fn current(&self) -> Option<String> {
+    pub(super) fn current(&self, l10n: L10n) -> Option<String> {
         if !self.enabled {
             return None;
         }
         match &self.kind {
-            Kind::Choice { options, selected, .. } => selected.map(|i| options[i].name.to_owned()),
-            Kind::Switch { on } => Some(if *on { "On" } else { "Off" }.to_owned()),
+            Kind::Choice { options, selected, .. } => selected.map(|i| options[i].name.clone().into_owned()),
+            Kind::Switch { on } => Some(l10n.t(if *on { "switch-on" } else { "switch-off" }).into_owned()),
             Kind::Link { value, .. } => value.clone(),
             _ => None,
         }
@@ -239,12 +247,32 @@ pub(super) enum RowEvent {
 
 /// A settings page: what it shows and what its rows do. A page owns its
 /// state and builds its rows without side effects, from the `Store` and
-/// that state only. The hooks with defaults are for the few pages that
+/// that state only. Rows are built again after a settings save or a call
+/// into the page, so state that changes another way (a worker's) must
+/// reach the page through `on_background`. The hooks with defaults are for the few pages that
 /// need them.
 pub(super) trait Page {
     fn id(&self) -> PageId;
 
+    /// The screen's log name; defaults to `self.id().log_name()`.
+    fn screen_name(&self) -> &'static str {
+        self.id().log_name()
+    }
+
+    /// The settings screen remembered across a screen turn; defaults to
+    /// `SettingsScreen::Page(self.id())`.
+    fn relayout_screen(&self) -> SettingsScreen {
+        SettingsScreen::Page(self.id())
+    }
+
     fn sections(&self) -> Vec<Section>;
+
+    /// `sections` as shown in `content` (for a paging page, its window's
+    /// slice); the default is `sections`. Search uses `sections`, so it
+    /// indexes every row however long the page.
+    fn shown(&self, _t: &Theme, _content: Rect, _screen: Rect) -> Vec<Section> {
+        self.sections()
+    }
 
     /// A row was changed or tapped. Save through `settings::save`; the next
     /// draw shows what was stored.
@@ -260,6 +288,12 @@ pub(super) trait Page {
     /// A touch on the page goes to each custom row where it was last drawn.
     fn custom_gesture(&mut self, _id: RowId, _rect: Rect, _g: &Gesture, _cx: &mut EventCx) -> Action {
         Action::None
+    }
+
+    /// What the custom rows draw pressed, as any value that changes with
+    /// it: a touch that changes nothing on the page doesn't redraw it.
+    fn custom_pressed(&self) -> u32 {
+        0
     }
 
     /// A dialog over the page, drawn last and touched first, while open.
@@ -298,6 +332,20 @@ pub(super) trait Page {
 
     /// The device is going to sleep.
     fn on_sleep(&mut self) {}
+    /// Flush any deferred save before leaving the page: `Some(cx)` on pop
+    /// (toast on failure), `None` on quit (return the error).
+    fn flush(&mut self, _cx: Option<&mut EventCx>) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// Called after this page's pixels reach the screen. A page that times
+    /// something starts its window here, so its own draw and diff fall
+    /// outside the measurement.
+    fn after_present(&mut self) {}
+    /// The device woke up.
+    fn on_wake(&mut self, _now: Instant) {}
+    /// An overlay (the Top Drawer, a prompt, a notice) is over this page,
+    /// so it is no longer what the reader sees.
+    fn set_covered(&mut self, _covered: bool) {}
 
     /// Slow work to do once the frame saying so is on screen.
     fn has_pending_work(&self) -> bool {
@@ -322,4 +370,21 @@ pub(super) trait Page {
 
     /// The app refused to exit: drop any exit the page asked for.
     fn exit_refused(&mut self) {}
+
+    /// A long page's visible window: the pager `SettingsPage` draws under
+    /// the rows. `None` (the default) is the whole page, unpaged. The page
+    /// reports the same count on every call so the pager can be placed
+    /// before the rows are built.
+    fn window(&self, _t: &Theme, _content: Rect) -> Option<Window> {
+        None
+    }
+}
+
+/// A paged page's window, as `SettingsPage` draws it: how many of each
+/// section's rows show per page, how many pages there are in all, and
+/// the page shown. Sections are never split between pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Window {
+    pub(super) page: usize,
+    pub(super) pages: usize,
 }

@@ -2,23 +2,28 @@
 //! `store::atomic_bytes`:
 //!
 //! - `YYYY.json`: the sessions of one local calendar year, the source of
-//!   truth. Written only by `verso-position` (`Recorder`).
+//!   truth. Written by `verso-position` (`Recorder`), and by
+//!   `reset_sessions` when the reader resets statistics.
 //! - `books.json`: each book's name and finished dates, so the history of a
 //!   deleted book keeps both. Written by `verso-position`, `Store::set_finished`,
 //!   the KOReader import and the library worker (`sync_books`: names, and
 //!   once the books finished before statistics existed), under one lock.
-//! - `summary.json`: today's and this week's time, for Home. Derived; written
-//!   only by `verso-position`, once its queue is idle, so sleep doesn't wait
-//!   for it. It is current once the book's writer has stopped.
+//! - `summary.json`: today's and this week's time and pages, for Home.
+//!   Derived; written by `verso-position`, once its queue is idle, so
+//!   sleep doesn't wait for it. It is current once the book's writer has
+//!   stopped. The page fields are `Option`: a summary from an older build
+//!   (or no page goal) reads as unknown, and Home falls back to time.
 //!
 //! `Recorder` takes cumulative `Sitting` snapshots. It remembers where each
 //! sitting went (its own session, or the one it continued) and what it last
 //! added to `BookState.stats`, so sending a sitting again never counts it
-//! twice and a failed write is simply retried.
+//! twice and a failed write is simply retried. A sitting whose session is
+//! gone (statistics reset while its book is open) starts a session again
+//! with only what it read after.
 use super::{BookStats, Day, SESSION_MERGE_GAP, Sitting, Title, Totals, Zone};
 use crate::lock::MutexExt;
 use crate::store::BookState;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -93,16 +98,19 @@ pub struct Books {
     pub books: BTreeMap<String, BookRecord>,
 }
 
-/// Home's reading time, as of `date`.
+/// Home's reading, as of `date`. The page counts are `None` in a file from
+/// before they were kept, so Home falls back to time until the next write.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatsSummary {
     pub version: u32,
     pub date: String,
     pub today_secs: u64,
+    pub today_pages: Option<u64>,
     /// The Monday of `date`'s week.
     pub week_start: String,
     pub week_secs: u64,
+    pub week_pages: Option<u64>,
 }
 
 /// Serializes read-modify-write of the statistics files across threads.
@@ -144,6 +152,86 @@ pub fn read_books(root: &Path) -> Books {
 }
 pub fn read_summary(root: &Path) -> Option<StatsSummary> {
     read(&dir(root).join("summary.json"))
+}
+
+/// The years that have a file, from one listing; none without a folder.
+fn years_on_disk(root: &Path) -> Result<Vec<i32>> {
+    let entries = match std::fs::read_dir(dir(root)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(anyhow::Error::from(e).context("listing the statistics")),
+    };
+    let mut years = Vec::new();
+    for entry in entries {
+        let name = entry.context("listing the statistics")?.file_name();
+        let year = name.to_str().and_then(|n| n.strip_suffix(".json")).filter(|y| y.len() == 4);
+        if let Some(year) = year.and_then(|y| y.parse().ok()) {
+            years.push(year);
+        }
+    }
+    years.sort_unstable();
+    Ok(years)
+}
+
+/// Forgets the reading sessions of `book`, or of every book: removes them
+/// from every year file, then brings `summary.json` up to date for `today`
+/// (left alone while the clock isn't set). The finished dates in
+/// `books.json` stay: finishing a book isn't a statistic to reset. The
+/// totals cached in the books' states are `Store::reset_stats`'s.
+pub fn reset_sessions(root: &Path, book: Option<&str>, today: Option<Day>) -> Result<()> {
+    let _lock = lock();
+    for year in years_on_disk(root)? {
+        let path = year_path(root, year);
+        let Some(mut file) = read_to_edit::<Year>(&path)? else { continue };
+        let before = file.sessions.len();
+        file.sessions.retain(|s| book.is_some_and(|id| s.book_id != id));
+        if file.sessions.len() != before {
+            file.version = VERSION;
+            crate::store::atomic(&path, &file)?;
+        }
+    }
+    match today {
+        Some(today) => write_summary(root, today),
+        None => Ok(()),
+    }
+}
+
+/// Sums `today` and its week from the years on disk into `summary.json`,
+/// under `lock()`, so a writer can't change a year between reading it and
+/// writing the summary.
+fn write_summary(root: &Path, today: Day) -> Result<()> {
+    let monday = today.monday();
+    let mut summary = StatsSummary {
+        version: VERSION,
+        date: today.to_string(),
+        today_pages: Some(0),
+        week_start: monday.to_string(),
+        week_pages: Some(0),
+        ..Default::default()
+    };
+    let mut years = vec![monday.year(), today.year()];
+    years.dedup();
+    for year in years {
+        // Not `read_year`: a year that can't be read would sum as empty,
+        // and the summary would be written wrong and no longer due.
+        let file: Year = read_to_edit(&year_path(root, year))?.unwrap_or_default();
+        for session in &file.sessions {
+            let Some(day) = Day::parse(&session.date) else { continue };
+            if (monday..=today).contains(&day) {
+                summary.week_secs += session.secs;
+                *summary.week_pages.as_mut().unwrap() += session.pages;
+                if day == today {
+                    summary.today_secs += session.secs;
+                    *summary.today_pages.as_mut().unwrap() += session.pages;
+                }
+            }
+        }
+    }
+    let path = dir(root).join("summary.json");
+    if read_to_edit::<StatsSummary>(&path)?.as_ref() != Some(&summary) {
+        crate::store::atomic(&path, &summary)?;
+    }
+    Ok(())
 }
 
 /// Edits `books.json`, writing it only when something changed.
@@ -211,11 +299,25 @@ fn undone(dates: &[String], day: &str) -> Option<usize> {
     dates.iter().rposition(|d| d == day).or_else(|| dates.iter().rposition(near))
 }
 
-fn name(record: &mut BookRecord, title: &Title) {
-    if !title.title.is_empty() {
-        record.title.clone_from(&title.title);
-        record.authors.clone_from(&title.authors);
+fn name(record: &mut BookRecord, title: &Title) -> bool {
+    if title.title.is_empty() || (record.title == title.title && record.authors == title.authors) {
+        return false;
     }
+    record.title.clone_from(&title.title);
+    record.authors.clone_from(&title.authors);
+    true
+}
+
+fn name_book(record: &mut BookRecord, book: &crate::library::Book) -> bool {
+    if !book.metadata.title.is_empty() {
+        if record.title == book.metadata.title && record.authors == book.metadata.authors {
+            return false;
+        }
+        record.title.clone_from(&book.metadata.title);
+        record.authors.clone_from(&book.metadata.authors);
+        return true;
+    }
+    name(record, &Title::of(book))
 }
 
 /// Library worker, after each pass: names the recorded books as the library
@@ -228,29 +330,45 @@ pub fn sync_books(
     index: &crate::library::LibraryIndex,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
-    let root = store.root();
-    let mut finished = Vec::new();
-    if !read_books(&root).seeded {
+    let path = dir(&store.root()).join("books.json");
+    let mut guard = lock();
+    let mut books: Books = read_to_edit(&path)?.unwrap_or_default();
+    let mut changed = false;
+    if !books.seeded {
+        // Keep book_state_ids / per-book I/O outside the stats lock.
+        drop(guard);
         let Some(ids) = store.book_state_ids() else { return Ok(()) };
+        let mut finished = Vec::new();
         for id in ids {
             if cancelled() {
                 return Ok(());
             }
-            let state = store.book(&id);
+            let state = match store.book_checked(&id) {
+                Ok(state) => state,
+                // Seeded once only: a passing failure waits for a later pass
+                // rather than leave the book's finish out for good.
+                Err(e) if e.downcast_ref::<std::io::Error>().is_some() => return Err(e.context("seeding statistics")),
+                // Unparseable for good: there is no finish to seed.
+                Err(e) => {
+                    log::warn!("seeding statistics without book {id}: {e:#}");
+                    continue;
+                }
+            };
             if state.finished {
                 finished.push((id, Day::finished_at(state.status_at, crate::clock::utc_offset)));
             }
         }
-    }
-    let titles: HashMap<&str, &crate::library::Book> = index.books.iter().map(|b| (b.id.as_str(), b)).collect();
-    update_books(&root, |books| {
+        guard = lock();
+        books = read_to_edit(&path)?.unwrap_or_default();
         if !books.seeded {
             for (id, day) in finished {
                 // A finished record came from a change since: it knows
                 // better. An unfinished one may only name the book (read
                 // before this pass), so the state decides, read again here
                 // under the lock in case the book was unfinished since.
-                if books.books.get(&id).is_some_and(|r| r.finished || !store.book(&id).finished) {
+                if let Some(r) = books.books.get(&id)
+                    && (r.finished || !store.book_checked(&id).context("seeding statistics")?.finished)
+                {
                     continue;
                 }
                 let record = books.books.entry(id).or_default();
@@ -262,13 +380,26 @@ pub fn sync_books(
                 }
             }
             books.seeded = true;
+            changed = true;
         }
+    }
+    if books.version != VERSION {
+        books.version = VERSION;
+        changed = true;
+    }
+    if !books.books.is_empty() && !index.books.is_empty() {
+        let titles: HashMap<&str, &crate::library::Book> = index.books.iter().map(|b| (b.id.as_str(), b)).collect();
         for (id, record) in &mut books.books {
             if let Some(book) = titles.get(id.as_str()) {
-                name(record, &Title::of(book));
+                changed |= name_book(record, book);
             }
         }
-    })
+    }
+    if changed {
+        crate::store::atomic(&path, &books)?;
+    }
+    drop(guard);
+    Ok(())
 }
 
 /// Where a sitting was written and what it last added to the book's totals.
@@ -280,6 +411,11 @@ struct Applied {
     merged: bool,
     /// What that session held before.
     base: Totals,
+    /// The sitting's totals last written to its session.
+    written: Totals,
+    /// What the sitting had read when its session was removed (a reset):
+    /// never counted again.
+    offset: Totals,
     /// What `BookState.stats` holds of it; None until first saved there.
     state: Option<Totals>,
 }
@@ -360,7 +496,12 @@ impl Recorder {
                         applied =
                             Applied { place: Some((year, last.id)), merged: true, base: last.totals(), ..applied };
                     } else {
-                        // New, or its session was removed by hand: start again.
+                        // New, or its session was removed (a reset): start
+                        // again with what it reads from now on, and count
+                        // the session and its day in the cleared totals.
+                        if applied.place.is_some_and(|(placed, _)| placed == year) {
+                            applied = Applied { offset: applied.written, state: None, merged: false, ..applied };
+                        }
                         let id = file.sessions.iter().map(|s| s.id + 1).max().unwrap_or(1);
                         file.sessions.push(ReadingSession {
                             id,
@@ -377,7 +518,8 @@ impl Recorder {
                 }
             };
             let session = &mut file.sessions[index];
-            let total = applied.base.plus(sitting.totals);
+            let total = applied.base.plus(sitting.totals.minus(applied.offset));
+            applied.written = sitting.totals;
             session.secs = total.secs;
             session.pages = total.pages;
             session.chars = total.chars;
@@ -405,7 +547,7 @@ impl Recorder {
     pub fn apply(&self, sittings: &[Sitting], stats: &mut BookStats) {
         for sitting in sittings {
             let applied = self.applied.get(&sitting.key).copied().unwrap_or_default();
-            let grew = sitting.totals.minus(applied.state.unwrap_or_default());
+            let grew = sitting.totals.minus(applied.state.unwrap_or(applied.offset));
             // A sitting saved there before already counted its session and day.
             let first = applied.state.is_none();
             if first && !applied.merged {
@@ -430,41 +572,17 @@ impl Recorder {
             return Ok(());
         }
         if let Some(title) = self.title.as_ref().filter(|_| !self.named) {
-            update_books(&self.root, |books| name(books.books.entry(self.book_id.clone()).or_default(), title))?;
+            update_books(&self.root, |books| {
+                name(books.books.entry(self.book_id.clone()).or_default(), title);
+            })?;
             self.named = true;
         }
-        let now = (self.now)();
-        let Some(today) = Day::at(now, self.zone) else {
+        let Some(today) = Day::at((self.now)(), self.zone) else {
             self.derived_due = false;
             return Ok(());
         };
-        let monday = today.monday();
-        let mut summary = StatsSummary {
-            version: VERSION,
-            date: today.to_string(),
-            week_start: monday.to_string(),
-            ..Default::default()
-        };
-        let mut years = vec![monday.year(), today.year()];
-        years.dedup();
-        // Under the lock, so a writer can't change a year between reading it
-        // and writing the summary.
         let _lock = lock();
-        for year in years {
-            for session in &read_year(&self.root, year).sessions {
-                let Some(day) = Day::parse(&session.date) else { continue };
-                if (monday..=today).contains(&day) {
-                    summary.week_secs += session.secs;
-                    if day == today {
-                        summary.today_secs += session.secs;
-                    }
-                }
-            }
-        }
-        let path = dir(&self.root).join("summary.json");
-        if read_to_edit::<StatsSummary>(&path)?.as_ref() != Some(&summary) {
-            crate::store::atomic(&path, &summary)?;
-        }
+        write_summary(&self.root, today)?;
         self.derived_due = false;
         Ok(())
     }
@@ -548,6 +666,33 @@ mod tests {
         first.write_derived().unwrap();
         let summary = read_summary(root).unwrap();
         assert_eq!((summary.today_secs, summary.week_secs), (160, 160));
+        // Pages are summed with the time (secs / 30 in the test sittings).
+        assert_eq!((summary.today_pages, summary.week_pages), (Some(5), Some(5)));
+        // A summary from before pages were kept reads as pages unknown.
+        let old_path = super::dir(root).join("summary.json");
+        let old = r#"{"version":1,"date":"2026-11-25","today_secs":160,"week_start":"2026-11-23","week_secs":160}"#;
+        std::fs::write(&old_path, old).unwrap();
+        let old = read_summary(root).unwrap();
+        assert_eq!((old.today_pages, old.week_pages), (None, None));
+    }
+
+    #[test]
+    fn summary_waits_for_a_year_that_fails_to_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut r = recorder(root);
+        r.write_sessions(&[sitting(0, "2026-11-25", 100, 160, 60)]).unwrap();
+        let year = year_path(root, 2026);
+        let aside = root.join("aside.json");
+        std::fs::rename(&year, &aside).unwrap();
+        std::fs::create_dir(&year).unwrap();
+        assert!(r.write_derived().is_err());
+        assert!(read_summary(root).is_none());
+        std::fs::remove_dir(&year).unwrap();
+        std::fs::rename(&aside, &year).unwrap();
+        r.write_derived().unwrap();
+        let summary = read_summary(root).unwrap();
+        assert_eq!((summary.today_secs, summary.week_secs), (60, 60));
     }
 
     #[test]
@@ -599,6 +744,7 @@ mod tests {
         let summary = read_summary(root).unwrap();
         assert_eq!((summary.date.as_str(), summary.week_start.as_str()), ("2026-11-25", "2026-11-23"));
         assert_eq!((summary.today_secs, summary.week_secs), (40, 1039));
+        assert_eq!((summary.today_pages, summary.week_pages), (Some(1), Some(34)));
         // A sitting across New Year goes to both years' files. When the
         // second can't be written, the retry doesn't count the first twice.
         let new_year = [sitting(2, "2026-12-31", 86_300, 86_400, 100), sitting(3, "2027-01-01", 0, 50, 50)];
@@ -614,6 +760,44 @@ mod tests {
         let mut r = recorder(root);
         record(&mut r, &mut stats, &[sitting(0, "2027-01-01", 20, 45, 25)]);
         assert_eq!(sessions(root, 2027).iter().map(|s| (s.0, s.4)).collect::<Vec<_>>(), [(1, 50), (2, 25)]);
+    }
+
+    #[test]
+    fn a_reset_forgets_sessions_and_totals_and_an_open_sitting_counts_only_what_follows() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (mut stats, mut r) = (BookStats::default(), recorder(root));
+        record(&mut r, &mut stats, &[sitting(0, "2026-11-25", 100, 160, 60)]);
+        let mut other = recorder(root);
+        other.book_id = "other".into();
+        other.write_sessions(&[sitting(0, "2026-11-25", 3000, 3100, 100)]).unwrap();
+        let finish = Finish { id: "book".into(), finished: true, day: Day::parse("2026-11-25") };
+        record_finished(root, &[(finish, None)]).unwrap();
+        let today = Day::parse("2026-11-25");
+        reset_sessions(root, Some("book"), today).unwrap();
+        assert_eq!(sessions(root, 2026).iter().map(|s| s.4).collect::<Vec<_>>(), [100]);
+        assert_eq!(read_summary(root).unwrap().today_secs, 100);
+        assert_eq!(read_books(root).books["book"].finished_dates, ["2026-11-25"], "finishes stay");
+        // The book stayed open: its sitting goes on into cleared totals,
+        // counting a session and a day again, but not the minute before.
+        let mut stats = BookStats::default();
+        record(&mut r, &mut stats, &[sitting(0, "2026-11-25", 100, 220, 120)]);
+        assert_eq!(sessions(root, 2026).iter().map(|s| s.4).collect::<Vec<_>>(), [100, 60]);
+        assert_eq!((stats.read_secs, stats.sessions, stats.days_read), (60, 1, 1));
+        reset_sessions(root, None, today).unwrap();
+        assert!(sessions(root, 2026).is_empty());
+        assert_eq!(read_summary(root).unwrap().today_secs, 0);
+        // The store clears the totals in the books' states, and only those.
+        let store = crate::store::Store::at(root.to_path_buf());
+        let state = BookState { finished: true, stats: Some(stats), ..Default::default() };
+        for id in ["book", "other"] {
+            store.save_book(id, &state).unwrap();
+        }
+        store.reset_stats(Some("book")).unwrap();
+        assert_eq!((store.book("book").stats, store.book("book").finished), (None, true));
+        assert!(store.book("other").stats.is_some());
+        store.reset_stats(None).unwrap();
+        assert_eq!(store.book("other").stats, None);
     }
 
     #[test]
@@ -641,6 +825,14 @@ mod tests {
         // Shutdown during the pass: nothing yet.
         sync_books(&store, &index, &|| true).unwrap();
         assert!(!read_books(root).seeded);
+        // A record that can't be read waits for a later pass; one that never
+        // parses is left out.
+        let unreadable = root.join("books/6.json");
+        std::fs::create_dir(&unreadable).unwrap();
+        std::fs::write(root.join("books/7.json"), b"{").unwrap();
+        assert!(sync_books(&store, &index, &|| false).is_err());
+        assert!(!read_books(root).seeded);
+        std::fs::remove_dir(&unreadable).unwrap();
         sync_books(&store, &index, &|| false).unwrap();
         let books = read_books(root);
         let summary: Vec<_> = books

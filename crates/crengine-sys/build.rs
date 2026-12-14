@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const LINK_ORDER: &[&str] = &[
+    "verso_cre_shim",
     "verso_crengine",
     "verso_lunasvg",
     "verso_plutovg",
@@ -23,6 +24,7 @@ const LINK_ORDER: &[&str] = &[
     "verso_z",
     "verso_unibreak",
     "verso_utf8proc",
+    "verso_fribidi",
 ];
 
 fn main() {
@@ -47,10 +49,17 @@ fn main() {
     let shared = env::join_paths(shared.iter().chain([&config.join("jpeg")])).unwrap();
     println!("cargo:include={}", shared.to_str().unwrap());
 
-    let cache_entry = native_cache_entry(&manifest, &tp, arm);
-    if let Some(ref entry) = cache_entry
-        && restore_cached_libs(entry, &out, LINK_ORDER)
-    {
+    // Cache the shim, crengine, and third-party C/C++ libraries separately so
+    // shim edits don't rebuild crengine or harfbuzz/freetype/lunasvg/etc.
+    let shim_cache =
+        native_cache_entry("shim-v1", &manifest, &tp, arm, LIBS, &["build.rs", "config", "shim", "lunasvg"]);
+    let crengine_cache =
+        native_cache_entry("crengine-v3", &manifest, &tp, arm, LIBS, &["build.rs", "config", "lunasvg"]);
+    let deps_cache = native_cache_entry("deps-v2", &manifest, &tp, arm, &LIBS[1..], &["build.rs", "config", "lunasvg"]);
+    let shim_hit = shim_cache.as_ref().is_some_and(|e| restore_cached_libs(e, &out, &LINK_ORDER[..1]));
+    let crengine_hit = crengine_cache.as_ref().is_some_and(|e| restore_cached_libs(e, &out, &LINK_ORDER[1..2]));
+    let deps_hit = deps_cache.as_ref().is_some_and(|e| restore_cached_libs(e, &out, &LINK_ORDER[2..]));
+    if shim_hit && crengine_hit && deps_hit {
         emit_link_directives(&out, arm);
         return;
     }
@@ -61,22 +70,40 @@ fn main() {
     fs::copy(tp.join("libpng/scripts/pnglibconf.h.prebuilt"), gen_inc.join("pnglibconf.h")).unwrap();
 
     let ctx = Ctx { tp: tp.clone(), config: config.clone(), lunasvg: manifest.join("lunasvg"), gen_inc, arm };
+    let cre = (!shim_hit || !crengine_hit).then(|| ctx.patched_crengine());
 
     // Order matters for linking: a library must come before the ones it uses.
-    let mut link_order = Vec::new();
-    ctx.shim_and_crengine(&mut link_order);
-    ctx.lunasvg(&mut link_order);
-    ctx.harfbuzz(&mut link_order);
-    ctx.freetype(&mut link_order);
-    ctx.libpng(&mut link_order);
-    ctx.libjpeg(&mut link_order);
-    ctx.zlib(&mut link_order);
-    ctx.libunibreak(&mut link_order);
-    ctx.utf8proc(&mut link_order);
-    assert_eq!(link_order, LINK_ORDER);
-
-    if let Some(ref entry) = cache_entry {
-        save_cached_libs(entry, &out, LINK_ORDER);
+    if !shim_hit {
+        let mut link_order = Vec::new();
+        ctx.shim(cre.as_deref().unwrap(), &mut link_order);
+        assert_eq!(link_order, &LINK_ORDER[..1]);
+        if let Some(ref entry) = shim_cache {
+            save_cached_libs(entry, &out, &LINK_ORDER[..1]);
+        }
+    }
+    if !crengine_hit {
+        let mut link_order = Vec::new();
+        ctx.crengine(cre.as_deref().unwrap(), &mut link_order);
+        assert_eq!(link_order, &LINK_ORDER[1..2]);
+        if let Some(ref entry) = crengine_cache {
+            save_cached_libs(entry, &out, &LINK_ORDER[1..2]);
+        }
+    }
+    if !deps_hit {
+        let mut link_order = Vec::new();
+        ctx.lunasvg(&mut link_order);
+        ctx.harfbuzz(&mut link_order);
+        ctx.freetype(&mut link_order);
+        ctx.libpng(&mut link_order);
+        ctx.libjpeg(&mut link_order);
+        ctx.zlib(&mut link_order);
+        ctx.libunibreak(&mut link_order);
+        ctx.utf8proc(&mut link_order);
+        ctx.fribidi(&mut link_order);
+        assert_eq!(link_order, &LINK_ORDER[2..]);
+        if let Some(ref entry) = deps_cache {
+            save_cached_libs(entry, &out, &LINK_ORDER[2..]);
+        }
     }
 
     emit_link_directives(&out, arm);
@@ -94,14 +121,21 @@ fn emit_link_directives(out: &Path, arm: bool) {
 
 /// Content-addressed cache directory under `VERSO_NATIVE_CACHE` so CI can reuse
 /// the compiled static archives when submodules and build inputs are unchanged.
-fn native_cache_entry(manifest: &Path, tp: &Path, arm: bool) -> Option<PathBuf> {
+fn native_cache_entry(
+    kind: &str,
+    manifest: &Path,
+    tp: &Path,
+    arm: bool,
+    libs: &[&str],
+    trees: &[&str],
+) -> Option<PathBuf> {
     let root = env::var_os("VERSO_NATIVE_CACHE").filter(|v| !v.is_empty())?;
     let target = env::var("TARGET").ok()?;
     let opt = env::var("OPT_LEVEL").ok()?;
     let debug = env::var("DEBUG").ok()?;
 
     let mut h = Fnv128::new();
-    h.field(b"crengine-sys-v2");
+    h.field(kind.as_bytes());
     h.field(target.as_bytes());
     h.field(opt.as_bytes());
     h.field(debug.as_bytes());
@@ -127,7 +161,7 @@ fn native_cache_entry(manifest: &Path, tp: &Path, arm: bool) -> Option<PathBuf> 
     if arm && let Ok(out) = Command::new("zig").arg("version").output() {
         h.field(&out.stdout);
     }
-    for lib in LIBS {
+    for lib in libs {
         let out = Command::new("git").args(["-C", tp.join(lib).to_str()?, "rev-parse", "HEAD"]).output().ok()?;
         if !out.status.success() {
             return None;
@@ -135,10 +169,15 @@ fn native_cache_entry(manifest: &Path, tp: &Path, arm: bool) -> Option<PathBuf> 
         h.field(lib.as_bytes());
         h.field(&out.stdout);
     }
-    for rel in ["build.rs", "config", "shim", "lunasvg"] {
+    for rel in trees {
         hash_tree(&mut h, manifest, &manifest.join(rel))?;
     }
-    Some(PathBuf::from(root).join("crengine-sys").join(format!("{target}-O{opt}-d{debug}-{}", h.finish_hex())))
+    Some(
+        PathBuf::from(root)
+            .join("crengine-sys")
+            .join(kind)
+            .join(format!("{target}-O{opt}-d{debug}-{}", h.finish_hex())),
+    )
 }
 
 fn restore_cached_libs(entry: &Path, out: &Path, libs: &[&str]) -> bool {
@@ -177,8 +216,39 @@ fn save_cached_libs(entry: &Path, out: &Path, libs: &[&str]) {
         }
     }
     let tmp = entry.join(format!(".complete.tmp.{pid}"));
-    if fs::write(&tmp, b"ok\n").is_ok() && fs::rename(&tmp, entry.join(".complete")).is_err() {
-        let _ = fs::remove_file(&tmp);
+    if fs::write(&tmp, b"ok\n").is_ok() {
+        if fs::rename(&tmp, entry.join(".complete")).is_ok() {
+            prune_stale_entries(entry);
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// Keeps at most one cached entry per `(target, opt, debug)` under `entry`'s
+/// parent so fallback cache restores in CI don't accumulate dead archives.
+fn prune_stale_entries(entry: &Path) {
+    let Some(name) = entry.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let Some(parent) = entry.parent() else {
+        return;
+    };
+    let Some(dash) = name.rfind('-') else {
+        return;
+    };
+    let prefix = &name[..=dash];
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for sibling in entries.flatten() {
+        let sib_name = sibling.file_name();
+        if let Some(s) = sib_name.to_str()
+            && s != name
+            && s.starts_with(prefix)
+        {
+            let _ = fs::remove_dir_all(sibling.path());
+        }
     }
 }
 
@@ -221,8 +291,18 @@ impl Fnv128 {
     }
 }
 
-const LIBS: &[&str] =
-    &["crengine", "freetype", "harfbuzz", "libjpeg-turbo", "libpng", "libunibreak", "utf8proc", "xxhash", "zlib"];
+const LIBS: &[&str] = &[
+    "crengine",
+    "freetype",
+    "fribidi",
+    "harfbuzz",
+    "libjpeg-turbo",
+    "libpng",
+    "libunibreak",
+    "utf8proc",
+    "xxhash",
+    "zlib",
+];
 
 struct Ctx {
     tp: PathBuf,
@@ -422,17 +502,47 @@ impl Ctx {
         link.push("verso_utf8proc");
     }
 
-    fn shim_and_crengine(&self, link: &mut Vec<&'static str>) {
-        let cre = self.patched_crengine();
+    fn fribidi(&self, link: &mut Vec<&'static str>) {
+        let names = [
+            "fribidi.c",
+            "fribidi-arabic.c",
+            "fribidi-bidi.c",
+            "fribidi-bidi-types.c",
+            "fribidi-char-sets.c",
+            "fribidi-char-sets-cap-rtl.c",
+            "fribidi-char-sets-cp1255.c",
+            "fribidi-char-sets-cp1256.c",
+            "fribidi-char-sets-iso8859-6.c",
+            "fribidi-char-sets-iso8859-8.c",
+            "fribidi-char-sets-utf8.c",
+            "fribidi-deprecated.c",
+            "fribidi-joining.c",
+            "fribidi-joining-types.c",
+            "fribidi-mirroring.c",
+            "fribidi-brackets.c",
+            "fribidi-run.c",
+            "fribidi-shape.c",
+        ];
+        self.c()
+            .files(self.files("fribidi/lib", &names))
+            // config/fribidi holds the tables meson would generate: gen.tab's
+            // gen-*-tab (compression 2) and gen-unicode-version run with the host
+            // cc on the submodule's gen.tab/unidata. Regenerate when bumping it.
+            .include(self.config.join("fribidi"))
+            .include(self.p("fribidi/lib"))
+            .define("HAVE_CONFIG_H", None)
+            .define("FRIBIDI_LIB_STATIC", None)
+            .compile("verso_fribidi");
+        link.push("verso_fribidi");
+    }
+
+    fn crengine_cpp(&self, cre: &Path) -> cc::Build {
         let mut b = self.cpp();
-        b.file(PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("shim/verso_cre.cpp"));
-        b.file(cre.join("crengine/qimagescale/qimagescale.cpp"));
-        for f in CRENGINE_SOURCES {
-            b.file(cre.join("crengine/src").join(f));
-        }
         b.include(&self.config) // crsetup.h
             .include(cre.join("crengine/include"))
             .include(self.p("freetype/include"))
+            .include(self.config.join("fribidi"))
+            .include(self.p("fribidi/lib"))
             .include(self.p("harfbuzz/src"))
             .include(self.p("libunibreak/src"))
             .include(self.p("utf8proc"))
@@ -444,10 +554,27 @@ impl Ctx {
             .include(self.p("libjpeg-turbo/src"))
             .include(self.lunasvg.join("include"))
             .include(self.lunasvg.join("xtended"))
+            .define("FRIBIDI_LIB_STATIC", None)
             .define("UTF8PROC_STATIC", None)
             .define("XXH_INLINE_ALL", None) // xxhash is header-only this way
             .flag_if_supported("-ftabstop=4")
             .flag_if_supported("-fvisibility-inlines-hidden");
+        b
+    }
+
+    fn shim(&self, cre: &Path, link: &mut Vec<&'static str>) {
+        let mut b = self.crengine_cpp(cre);
+        b.file(PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("shim/verso_cre.cpp"));
+        b.compile("verso_cre_shim");
+        link.push("verso_cre_shim");
+    }
+
+    fn crengine(&self, cre: &Path, link: &mut Vec<&'static str>) {
+        let mut b = self.crengine_cpp(cre);
+        b.file(cre.join("crengine/qimagescale/qimagescale.cpp"));
+        for f in CRENGINE_SOURCES {
+            b.file(cre.join("crengine/src").join(f));
+        }
         b.compile("verso_crengine");
         link.push("verso_crengine");
     }
@@ -518,6 +645,16 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// Small fixes to crengine: (file, text to find, replacement).
 const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
+    // HarfBuzz light shaping caches each character's width by (previous,
+    // character, next). crengine's hash for that key folds into the same
+    // low bits for every previous character, so lookups walk long chains on
+    // real prose; it doubled layout time on a large Russian FB2 (#40). Mix
+    // the whole key instead; the widths, and so the layout, don't change.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    lUInt32 hash = getHash( (lUInt64)triplet.Char\n                        + (((lUInt64)triplet.prevChar)<<16)\n                        + (((lUInt64)triplet.nextChar)<<32) );\n    return hash;",
+        "    // Verso: the original sum lost prevChar (and most of nextChar) in the\n    // low bits that pick a bucket, so triplets chained by (Char, nextChar).\n    lUInt64 h = (lUInt64)triplet.Char | ((lUInt64)triplet.prevChar << 21)\n              | ((lUInt64)triplet.nextChar << 42);\n    h ^= h >> 33;\n    h *= 0xff51afd7ed558ccdULL;\n    h ^= h >> 33;\n    h *= 0xc4ceb9fe1a85ec53ULL;\n    h ^= h >> 33;\n    return (lUInt32)h;",
+    ),
     // Verso registers fonts from a list of their faces written on an earlier
     // start, so it doesn't open every font file each time (93 took 0.4–1.3 s
     // on the Kindle). Registering only some fonts instead would change
@@ -570,6 +707,55 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "crengine/src/lvtinydom.cpp",
         "        lUInt32 newCRC = buf.getCRC();",
         "        lUInt32 newCRC = lStr_crc32( 0, buf.buf(), buf.pos() - 4 );",
+    ),
+    // A book reopened from its cache reads its node data first, and
+    // loadNodeData() resets every element's font index before the style
+    // storage is read. That fills zeroed style chunks the load then replaces,
+    // so the reset never has an effect, except past the storage's in-memory
+    // limit (about 290,000 nodes, a huge FB2): there compact() swaps the
+    // zeroed chunks into the cache file over the saved styles. The reopen
+    // then finds no styles, its style hash never matches and every open lays
+    // the whole book out again (GitHub #40).
+    ("crengine/src/lvtinydom.cpp", "                setNodeFontIndex( list[i][j]._handle._dataIndex, 0 );\n", ""),
+    // Whether the last Render() laid the book out, or reused the cached layout
+    // (or the one it already had), for Verso's open timings.
+    (
+        "crengine/include/lvdocview.h",
+        "    LVDocViewCallback * getCallback( ) { return m_callback; }",
+        "    LVDocViewCallback * getCallback( ) { return m_callback; }\n    /// Verso: whether the last Render() laid the book out.\n    bool versoLaidOut() const { return m_verso_laid_out; }\n    bool m_verso_laid_out = false;",
+    ),
+    (
+        "crengine/src/lvdocview.cpp",
+        "\t\tif ( did_rerender ) {",
+        "\t\tm_verso_laid_out = did_rerender;\n\t\tif ( did_rerender ) {",
+    ),
+    // Background pre-layout must not evict or displace MRU index 0 (the reader's
+    // open or last-read book): keep index 0 pinned while keep-top mode is on,
+    // inserting/moving other books at index 1 instead.
+    (
+        "crengine/include/lvtinydom.h",
+        "    /// returns true if cache is enabled (successfully initialized)\n    static bool enabled();",
+        "    /// returns true if cache is enabled (successfully initialized)\n    static bool enabled();\n    /// Verso: keep MRU index 0 pinned (used by background pre-layout).\n    static void setKeepTop( bool keep );",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "static const char * doccache_magic = \"CoolReader3 Document Cache Directory Index\\nV1.01\\n\";",
+        "static const char * doccache_magic = \"CoolReader3 Document Cache Directory Index\\nV1.01\\n\";\nstatic bool _cacheKeepTop = false;",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "                if ( (i>0 || allocSize>0) && dirsize+_files[i]->size > _maxSize ) {",
+        "                if ( (i>0 || (allocSize>0 && !_cacheKeepTop)) && dirsize+_files[i]->size > _maxSize ) {",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "    bool moveFileToTop( lString32 filename, lUInt32 size )\n    {\n        int index = findFileIndex( filename );\n        if ( index<0 ) {\n            FileItem * item = new FileItem();\n            item->filename = filename;\n            item->size = size;\n            _files.insert( 0, item );\n        } else {\n            _files.move( 0, index );\n            _files[0]->size = size;\n        }\n        return writeIndex();\n    }",
+        "    bool moveFileToTop( lString32 filename, lUInt32 size )\n    {\n        int target = (_cacheKeepTop && _files.length() > 0 && _files[0]->filename != filename) ? 1 : 0;\n        int index = findFileIndex( filename );\n        if ( index<0 ) {\n            FileItem * item = new FileItem();\n            item->filename = filename;\n            item->size = size;\n            _files.insert( target, item );\n        } else {\n            if ( index != target )\n                _files.move( target, index );\n            _files[target]->size = size;\n        }\n        return writeIndex();\n    }",
+    ),
+    (
+        "crengine/src/lvtinydom.cpp",
+        "bool ldomDocCache::enabled()\n{\n    return _cacheInstance!=NULL;\n}",
+        "bool ldomDocCache::enabled()\n{\n    return _cacheInstance!=NULL;\n}\n\nvoid ldomDocCache::setKeepTop( bool keep )\n{\n    _cacheKeepTop = keep;\n}",
     ),
     // crengine writes the index from a copy taken before the write. When the
     // index has grown, the write moves it into a free block, and the saved
@@ -1049,7 +1235,8 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "                    if ( !res )\n                    {\n                        fprintf( stderr, \"cannot fill fragment %d .. %d\\n\", fillStart, fillEnd );\n                        delete[] flags;\n                        return LVERR_FAIL;\n                    }",
     ),
     // Verso's Alignment setting (0 = book, 1 = left, 2 = justify) overrides
-    // body text alignment without clobbering center/right headers or images
+    // body text alignment (justify in renderBlockElementEnhanced, below)
+    // without clobbering center/right headers or images
     // wrapped in <p>. Stored in _docFlags so crengine's render context and
     // .cr3 cache automatically track it.
     (
@@ -1075,7 +1262,7 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
     (
         "crengine/src/lvrend.cpp",
         "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );",
-        "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );\n    if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT) ) {\n        if ( pstyle->text_align == css_ta_justify )\n            pstyle->text_align = css_ta_start;\n        if ( pstyle->text_align_last == css_ta_justify )\n            pstyle->text_align_last = css_ta_auto;\n    } else if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY) ) {\n        if ( (nodeElementId == el_p || nodeElementId == el_li)\n             && pstyle->white_space != css_ws_pre && pstyle->white_space != css_ws_pre_wrap\n             && (pstyle->text_align == css_ta_start || pstyle->text_align == css_ta_left\n                 || pstyle->text_align == css_ta_html_align_left) )\n            pstyle->text_align = css_ta_justify;\n    }",
+        "    UPDATE_STYLE_FIELD( text_align, css_ta_inherit );\n    UPDATE_STYLE_FIELD( text_align_last, css_ta_inherit );\n    if ( doc->getDocFlag(DOC_FLAG_VERSO_ALIGN_LEFT) ) {\n        if ( pstyle->text_align == css_ta_justify )\n            pstyle->text_align = css_ta_start;\n        if ( pstyle->text_align_last == css_ta_justify )\n            pstyle->text_align_last = css_ta_auto;\n    }",
     ),
     // Dark mode: preserve hue and flip luma (255 - Y) for non-grayscale
     // colors so dark publisher blacks (#231f20) flip to light and colors keep
@@ -1122,6 +1309,123 @@ const CRENGINE_FIXES: &[(&str, &str, &str)] = &[
         "crengine/src/lvtextfm.cpp",
         "        m_allow_strut_confining = has_non_space && m_pbuffer->strut_height > 0;",
         "        m_allow_strut_confining = has_non_space && m_pbuffer->strut_height > 0;\n        if ( !m_indent_first_line_done && m_has_images && !m_has_inline_boxes && !has_non_space ) {\n            m_indent_current = 0;\n        }",
+    ),
+    // Bump the formatting version when a fix changes layout, so cached .cr3
+    // layouts invalidate cleanly (0x0037: FriBidi; 0x0038: no indent on
+    // centered paragraphs; 0x0039: non-linear-combining test; 0x003A: small
+    // caps synthesized outside full shaping).
+    ("crengine/src/lvtinydom.cpp", "#define FORMATTING_VERSION_ID 0x0036", "#define FORMATTING_VERSION_ID 0x003A"),
+    // HarfBuzz light and FreeType shaping draw the original codepoints, so a
+    // font's own 'smcp' never applies there and font-variant: small-caps came
+    // out as plain lowercase. Synthesize small caps unless shaping is full.
+    (
+        "crengine/src/lvfntman.cpp",
+        "                               && !face.has_small_caps;",
+        "                               && (!face.has_small_caps || GetKerningMode() != KERNING_MODE_HARFBUZZ);",
+    ),
+    // That choice is made when an instance is cached, and another open book
+    // (one promoted to full shaping, say) can keep it cached, so drop the
+    // small-caps instances when shaping crosses full.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    virtual void SetKerningMode( kerning_mode_t mode )\n    {\n        FONT_MAN_GUARD\n        _kerningMode = mode;",
+        "    virtual void SetKerningMode( kerning_mode_t mode )\n    {\n        FONT_MAN_GUARD\n        if ((_kerningMode == KERNING_MODE_HARFBUZZ) != (mode == KERNING_MODE_HARFBUZZ))\n            _instance_cache.evictFeatures(LFNT_OT_FEATURES_P_SMCP | LFNT_OT_FEATURES_P_C2SC);\n        _kerningMode = mode;",
+    ),
+    (
+        "crengine/src/lvfntman.cpp",
+        "    // Full reset used only in the destructor.\n    void clearAll() {",
+        "    // Verso: evict instances requested with any of these features.\n    void evictFeatures(int mask) {\n        for (int i = _entries.length() - 1; i >= 0; i--)\n            if (_entries[i].key.features & mask)\n                _entries.remove(i);\n    }\n    // Full reset used only in the destructor.\n    void clearAll() {",
+    ),
+    // Word's list bullets come from its Symbol and Wingdings fonts as private
+    // codes (U+F0xx) that only those fonts draw, so a book that doesn't embed
+    // them showed "?". When no font has the code, draw the Unicode character
+    // Word means. Wingdings' meaning wins where the two fonts differ: these
+    // codes are its bullets.
+    (
+        "crengine/src/lvfntman.cpp",
+        "    case 0x1F5F2:// LIGHTNING MOOD\n        return '+';\n",
+        "    case 0x1F5F2:// LIGHTNING MOOD\n        return '+';\n    case 0xF0B7: // Symbol bullet\n        return 0x2022;\n    case 0xF0A7: // Wingdings small square\n        return 0x25AA;\n    case 0xF0A8: // Wingdings white square\n        return 0x25FB;\n    case 0xF076: // Wingdings diamond\n        return 0x2756;\n    case 0xF0D8: // Wingdings arrowhead\n        return 0x27A2;\n    case 0xF0FC: // Wingdings check mark\n        return 0x2714;\n",
+    ),
+    // Alpha blends divided by 256, so a translucent white background over
+    // white came out 254: a grey band on MTK panels. Round by 255 instead.
+    (
+        "crengine/src/lvdrawbuf.cpp",
+        "        const lUInt8 v = ((dst * alpha + src * opaque) >> 8);",
+        "        const lUInt8 v = DIV255(dst * alpha + src * opaque);",
+    ),
+    (
+        "crengine/src/lvdrawbuf.cpp",
+        "        const lUInt32 n1 = (((dst & 0xFF00FF) * alpha + (src & 0xFF00FF) * opaque) >> 8) & 0xFF00FF;\n        const lUInt32 n2 = (((dst & 0x00FF00) * alpha + (src & 0x00FF00) * opaque) >> 8) & 0x00FF00;\n        dst = n1 | n2;",
+        "        const lUInt32 r = DIV255(((dst >> 16) & 0xFF) * alpha + ((src >> 16) & 0xFF) * opaque);\n        const lUInt32 g = DIV255(((dst >> 8) & 0xFF) * alpha + ((src >> 8) & 0xFF) * opaque);\n        const lUInt32 b = DIV255((dst & 0xFF) * alpha + (src & 0xFF) * opaque);\n        dst = (r << 16) | (g << 8) | b;",
+    ),
+    // CSS_CR_HINT_NON_LINEAR_COMBINING is two bits, one of them plain
+    // non-linear's, so STYLE_HAS_CR_HINT() also sees a plain non-linear element
+    // (a linear="no" DocFragment) as combining. Footnote asides inside it then
+    // close its flow at every non-aside sibling (a group heading), and the rest
+    // of the file is split between the main flow and new non-linear ones.
+    // Require both bits. (Replaces the start check and both sibling checks.)
+    (
+        "crengine/src/lvrend.cpp",
+        "STYLE_HAS_CR_HINT(style, NON_LINEAR_COMBINING)",
+        "((style->cr_hint.value & CSS_CR_HINT_NON_LINEAR_COMBINING) == CSS_CR_HINT_NON_LINEAR_COMBINING)",
+    ),
+    (
+        "crengine/src/lvrend.cpp",
+        "STYLE_HAS_CR_HINT(sibling->getStyle(), NON_LINEAR_COMBINING)",
+        "((sibling->getStyle()->cr_hint.value & CSS_CR_HINT_NON_LINEAR_COMBINING) == CSS_CR_HINT_NON_LINEAR_COMBINING)",
+    ),
+    // A first-line indent on a centered or end-aligned paragraph only pushes
+    // it off its axis: chapter numbers and scene breaks drift right when a
+    // book or the Paragraphs setting indents every <p>. Hanging and negative
+    // indents stay.
+    (
+        "crengine/src/lvrend.cpp",
+        "            indent = lengthToPx(enode, style->text_indent, width);\n            if ( STYLE_HAS_CR_HINT(style, CJK_TAILORED) && indent != 0 ) {",
+        r#"            indent = lengthToPx(enode, style->text_indent, width);
+            if ( indent > 0 && !(style->text_indent.value & 0x00000001)
+                 && ( style->text_align == css_ta_center || style->text_align == css_ta_html_align_center
+                      || style->text_align == css_ta_end
+                      || (!is_rtl && (style->text_align == css_ta_right || style->text_align == css_ta_html_align_right))
+                      || (is_rtl && (style->text_align == css_ta_left || style->text_align == css_ta_html_align_left)) ) ) {
+                indent = 0;
+            }
+            if ( STYLE_HAS_CR_HINT(style, CJK_TAILORED) && indent != 0 ) {"#,
+    ),
+    // DOC_FLAG_VERSO_ALIGN_JUSTIFY justifies start-side paragraphs. It lives here,
+    // where the paragraph's direction is resolved, because left and right are the
+    // start side only in LTR and RTL respectively: end-aligned signatures and
+    // epigraphs stay put in either direction.
+    (
+        "crengine/src/lvrend.cpp",
+        "    bool is_rtl = direction == REND_DIRECTION_RTL; // shortcut for followup tests\n\n    // See if lang= attribute",
+        r#"    bool is_rtl = direction == REND_DIRECTION_RTL; // shortcut for followup tests
+    if ( enode->getDocument()->getDocFlag(DOC_FLAG_VERSO_ALIGN_JUSTIFY)
+         && (nodeElementId == el_p || nodeElementId == el_li)
+         && style->white_space != css_ws_pre && style->white_space != css_ws_pre_wrap
+         && ( style->text_align == css_ta_start
+              || (!is_rtl && (style->text_align == css_ta_left || style->text_align == css_ta_html_align_left))
+              || (is_rtl && (style->text_align == css_ta_right || style->text_align == css_ta_html_align_right)) ) ) {
+        css_style_ref_t newstyle(new css_style_rec_t);
+        copystyle(style, newstyle);
+        newstyle->text_align = css_ta_justify;
+        enode->setStyle(newstyle);
+        style = enode->getStyle();
+    }
+
+    // See if lang= attribute"#,
+    ),
+    // Contents pages: resolve each entry's position once, not twice, and let
+    // the shim update entries one at a time (verso_cre_toc_resolve) so the
+    // book thread can work them out in steps after the first page.
+    (
+        "crengine/include/lvdocview.h",
+        "    void updatePageNumbers( LVTocItem * item );",
+        "    void updatePageNumbers( LVTocItem * item );\n    /// Verso: updates one item's page, not its children's\n    void updatePageNumber( LVTocItem * item );",
+    ),
+    (
+        "crengine/src/lvdocview.cpp",
+        "/// update page numbers for items\nvoid LVDocView::updatePageNumbers(LVTocItem * item) {\n\tif (!item->getXPointer().isNull()) {\n\t\tlvPoint p = item->getXPointer().toPoint();\n\t\tint y = p.y;\n\t\tint h = GetFullHeight();\n\t\tint page = getBookmarkPage(item->_position);\n\t\tif (page >= 0 && page < getPageCount())\n\t\t\titem->_page = page;\n\t\telse\n\t\t\titem->_page = -1;\n\t\tif (y >= 0 && y < h && h > 0)\n\t\t\titem->_percent = (int) ((lInt64) y * 10000 / h); // % * 100\n\t\telse\n\t\t\titem->_percent = -1;\n\t} else {\n\t\t//CRLog::error(\"Page position is not found for path %s\", LCSTR(item->getPath()) );\n\t\t// unknown position\n                // Don't update _page of root toc item, as it carries the alternative TOC flag\n                if (item->_level > 0)\n                    item->_page = -1;\n\t\t// And have its _percent carries the number of visible page numbers\n\t\t// with which toc item pages have been computed\n\t\titem->_percent = - getVisiblePageNumberCount(); // (as a negative number to make sure it's not used as %)\n\t}\n\tfor (int i = 0; i < item->getChildCount(); i++) {\n\t\tupdatePageNumbers(item->getChild(i));\n\t}\n}",
+        "/// update page numbers for items\nvoid LVDocView::updatePageNumbers(LVTocItem * item) {\n\tupdatePageNumber(item);\n\tfor (int i = 0; i < item->getChildCount(); i++) {\n\t\tupdatePageNumbers(item->getChild(i));\n\t}\n}\n\n/// Verso: one item's page, without its children. Resolves the item's\n/// position once (getBookmarkPage() resolved it a second time).\nvoid LVDocView::updatePageNumber(LVTocItem * item) {\n\tif (!item->getXPointer().isNull()) {\n\t\tlvPoint p = item->getXPointer().toPoint();\n\t\tint y = p.y;\n\t\tint h = GetFullHeight();\n\t\tint page = y < 0 ? 0 : getExternalPageNumber(m_pages.FindNearestPage(y, 0));\n\t\tif (page >= 0 && page < getPageCount())\n\t\t\titem->_page = page;\n\t\telse\n\t\t\titem->_page = -1;\n\t\tif (y >= 0 && y < h && h > 0)\n\t\t\titem->_percent = (int) ((lInt64) y * 10000 / h); // % * 100\n\t\telse\n\t\t\titem->_percent = -1;\n\t} else {\n\t\t// Don't update _page of root toc item, as it carries the alternative TOC flag\n\t\tif (item->_level > 0)\n\t\t\titem->_page = -1;\n\t\t// And have its _percent carries the number of visible page numbers\n\t\t// with which toc item pages have been computed\n\t\titem->_percent = - getVisiblePageNumberCount(); // (as a negative number to make sure it's not used as %)\n\t}\n}",
     ),
 ];
 

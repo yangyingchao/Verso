@@ -1,10 +1,62 @@
-//! Layout checks for the book test: partial layout and the book thread's
-//! preview protocol, alignment, and synthetic and publisher page maps.
+//! Layout checks for the book test: the position across relayouts, partial
+//! layout and the book thread's preview protocol, alignment, and page maps
+//! (the publisher's only).
 
 use super::*;
 
+/// The page shown holds text offset `offset`, and `page_info` reports that
+/// page's own bookmark (as a fresh `position()` reads it). Moves to the next
+/// page to check where this one ends.
+fn shows(doc: &mut CreDocument, offset: u64) {
+    let info = doc.page_info().unwrap();
+    assert_eq!(info.position, doc.position().unwrap(), "page_info's bookmark is the page's own");
+    assert!(info.offset.unwrap() <= offset, "page {} starts after the position", info.page);
+    doc.go_to_page(info.page + 1);
+    assert!(doc.page_info().unwrap().offset.unwrap() > offset, "page {} ends before the position", info.page);
+}
+
+/// The reading position survives a rotation and a font-size change, and
+/// `page_info`'s bookmark (kept from `go_to_page`) follows each relayout.
+/// Sizes past crengine's default 72 px cap still lay out larger.
+pub(super) fn position_checks(engine: &CreEngine, layout: &Layout, book: &std::path::Path) {
+    let (w, h) = (layout.width as usize, layout.height as usize);
+    let draw = |d: &mut CreDocument, w: usize, h: usize| d.draw(&mut vec![255u8; w * h], w, false).unwrap();
+    let mut doc = engine.open(book, layout, None).unwrap();
+    doc.go_to_page(5);
+    draw(&mut doc, w, h);
+    let start = doc.page_info().unwrap();
+    assert_eq!(start.position, doc.position().unwrap());
+    let offset = start.offset.unwrap();
+
+    // A rotation lays out at the new size on the next draw; turning back
+    // shows the same page again (the view's bookmark is still that page's).
+    draw(&mut doc, h, w);
+    let turned = doc.page_info().unwrap();
+    assert_eq!(turned.position, doc.position().unwrap(), "page_info's bookmark is the page's own");
+    assert!(turned.offset.unwrap() <= offset, "the turned page starts at or before the position");
+    draw(&mut doc, w, h);
+    let back = doc.page_info().unwrap();
+    assert_eq!((back.page, &back.position), (5, &start.position));
+    draw(&mut doc, h, w);
+    shows(&mut doc, offset);
+
+    draw(&mut doc, w, h);
+    doc.go_to_page(5);
+    doc.set_typography(&Typography { size_pt: 19.2, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
+    shows(&mut doc, offset);
+
+    let mut pages = |size_pt| {
+        doc.set_typography(&Typography { size_pt, ..Typography::default() }, 150, &PageLayout::default()).unwrap();
+        doc.page_count()
+    };
+    let (px75, px100) = (pages(36.0), pages(48.0));
+    assert!(px100 > px75, "48 pt at 150 dpi lays out larger than 36 pt: {px100} vs {px75} pages");
+}
+
 /// The book thread previews text settings in partial layout and ends it
-/// with one full layout; books that can't lay out in part get full ones.
+/// with one full layout; books that can't lay out in part get full ones. Only
+/// opens and full layouts reply with `Opened`. A PDF keeps its contents
+/// across a relayout.
 pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &Layout) {
     use thread::{Command, Reply, Worker};
     let dir = tempfile::tempdir().unwrap();
@@ -14,20 +66,20 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     write_sections_epub(&single, &[chapter(0, 240)]);
     let worker =
         Worker::with_engine(engine, paths, 300, crate::gfx::ColorMode::Gray8, crate::platform::Waker::new(|| {}));
-    worker.start();
-    // Replies up to the first that `last` accepts (Fonts left out).
+    // Replies up to the first that `last` accepts (Fonts and TextMap left
+    // out).
     let until = |last: &dyn Fn(&Reply) -> bool| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let mut got = Vec::new();
         loop {
             for reply in worker.drain() {
                 match reply {
-                    Reply::Fonts(_) | Reply::TextMap { .. } => {}
                     Reply::Error { message, .. } => panic!("{message}"),
                     reply if last(&reply) => {
                         got.push(reply);
                         return got;
                     }
+                    Reply::Fonts(_) | Reply::TextMap { .. } => {}
                     reply => got.push(reply),
                 }
             }
@@ -60,6 +112,8 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
             position: position.clone(),
             pdf: None,
             preview,
+            shaping: None,
+            language: None,
         });
     };
     // (pages, current page, TOC pages) of an Opened, and its page.
@@ -71,14 +125,25 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
         other => panic!("{} replies, not Opened and Page", other.len()),
     };
 
+    // An Open that beats Start must start the worker and still be handled.
     open(1, &book, &base, Position::default());
     let ((pages, ..), _) = full(until(&is_page));
-    worker.send(Command::Page { generation: 1, number: pages / 2, part: 0, dark: false });
+    worker.send(Command::Page { generation: 1, number: pages / 2, part: 0, dark: false, prefetch: false });
     let middle = match until(&is_page).as_slice() {
         [Reply::Page(p)] => p.clone(),
         other => panic!("{} replies, not one page", other.len()),
     };
     let anchor = middle.position.clone();
+    // Other commands about the layout reply only for themselves: no
+    // `Opened`.
+    worker.send(Command::Contrast(base.contrast));
+    let request = thread::LocateRequest { generation: 1, id: 1 };
+    worker.send(Command::Locate { request, position: anchor.clone() });
+    worker.send(Command::Position { generation: 1, position: anchor.clone(), jump: 1 });
+    match until(&|r| matches!(r, Reply::Jumped { .. })).as_slice() {
+        [Reply::Located { found: Some(_), .. }, Reply::Jumped { jump: 1, .. }] => {}
+        other => panic!("{} replies, not Located and Jumped", other.len()),
+    }
 
     // Previews reply with their page alone; the closing layout is full.
     let mut preview = None;
@@ -101,17 +166,36 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     // A command for the previewed layout first gets the full layout.
     relayout(5, &base, &anchor, true);
     until(&|r| matches!(r, Reply::Preview(_)));
-    worker.send(Command::Page { generation: 5, number: 3, part: 0, dark: false });
+    worker.send(Command::Page { generation: 5, number: 3, part: 0, dark: false, prefetch: false });
     let mut replies = until(&|r| matches!(r, Reply::Page(p) if p.number == 3));
     let turned = replies.pop();
     assert_eq!(full(replies).0.0, pages, "back at the opening size");
     assert!(matches!(turned, Some(Reply::Page(p)) if p.generation == 5));
 
     // A clean full layout at the final size agrees with the finished one.
+    // The reopened page may not be counted: the text map carries the saved
+    // position's offset, keyed by it.
     open(6, &book, &bigger, anchor.clone());
-    let (clean, clean_page) = full(until(&is_page));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let (mut replies, mut map) = (Vec::new(), None);
+    while map.is_none() || !replies.iter().any(&is_page) {
+        for reply in worker.drain() {
+            match reply {
+                Reply::Error { message, .. } => panic!("{message}"),
+                Reply::TextMap { generation: 6, map: m } => map = Some(m),
+                Reply::Opened { .. } | Reply::Page(_) if !replies.iter().any(&is_page) => replies.push(reply),
+                _ => {}
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "no page and text map");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let (clean, clean_page) = full(replies);
     assert_eq!(finished, clean);
     assert!(final_page.pixels == clean_page.pixels);
+    let map = map.expect("waited for above");
+    assert!(map.opened.contains_key(&anchor.0), "the saved position's offset");
+    assert!(clean_page.offset.or_else(|| map.opened.get(&clean_page.position.0).copied()).is_some());
 
     // A single-section book previews with full layouts.
     open(7, &single, &base, Position::default());
@@ -119,6 +203,143 @@ pub(super) fn preview_protocol_checks(engine: CreEngine, paths: Paths, layout: &
     relayout(8, &bigger, &Position::default(), true);
     let (_, p) = full(until(&is_page));
     assert_eq!(p.generation, 8);
+
+    // Command::Hide omits one highlight from painted pages without shifting
+    // numbers, survives a resolution, and paints again when cleared.
+    let mut picked = Vec::new();
+    for y in (120..700).step_by(40) {
+        worker.send(Command::Select {
+            request: thread::SelectionRequest { generation: 8, id: y as u64, page: 0 },
+            query: SelectionQuery::Word(crate::geom::Point::new(120, y)),
+        });
+        let found = until(&|r| matches!(r, Reply::Selection { .. })).into_iter().find_map(|r| match r {
+            Reply::Selection { result: Ok(Some(s)), .. } => Some(s),
+            _ => None,
+        });
+        if let Some(s) = found
+            && picked.iter().all(|prev: &Selection| prev.range != s.range && prev.rects != s.rects)
+        {
+            picked.push(s);
+            if picked.len() == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(picked.len(), 2, "two distinct words on page 0");
+    let highlight = |id: &str, s: &Selection| crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: id.into(),
+        book: "book".into(),
+        fingerprint: "fp".into(),
+        range: s.range.clone(),
+        quotation: s.text.clone(),
+        created: String::new(),
+        chapter: String::new(),
+        note: None,
+        provenance: None,
+    };
+    let (h0, h1) = (highlight("h0", &picked[0]), highlight("h1", &picked[1]));
+    let resolve = |revision, records: Vec<crate::annotations::Annotation>| {
+        let expected: Vec<_> = records
+            .iter()
+            .map(|a| picked.iter().find(|s| s.range == a.range).unwrap().offset.expect("text map already collected"))
+            .collect();
+        worker.send(Command::Resolve { generation: 8, revision, records, fingerprint: "fp".into(), preview: false });
+        let replies = until(&|r| matches!(r, Reply::Resolved { .. }));
+        let Some(Reply::Resolved { entries, .. }) = replies.last() else { unreachable!() };
+        assert_eq!(entries.len(), expected.len());
+        for e in entries {
+            assert_eq!(e.offset, Some(expected[e.index]));
+        }
+    };
+    let page0 = || {
+        worker.send(Command::Page { generation: 8, number: 0, part: 0, dark: false, prefetch: false });
+        match until(&is_page).as_slice() {
+            [Reply::Page(p)] => p.clone(),
+            other => panic!("{} replies, not one page", other.len()),
+        }
+    };
+    let numbers = |p: &thread::Page| p.annotations.iter().map(|(n, _)| *n).collect::<Vec<_>>();
+    let rects = |p: &thread::Page| p.painted.iter().map(|m| m.rect).collect::<Vec<_>>();
+
+    resolve(1, vec![h0.clone(), h1.clone()]);
+    let both = page0();
+    assert_eq!(both.annotation_revision, 1);
+    assert_eq!(numbers(&both), vec![0, 1]);
+    assert_eq!(rects(&both).len(), picked[0].rects.len() + picked[1].rects.len());
+
+    worker.send(Command::Hide { id: Some("h0".into()), revision: Some(2) });
+    let hidden = page0();
+    assert_eq!(hidden.annotation_revision, 2);
+    assert_eq!(numbers(&hidden), vec![0, 1], "other highlight keeps its number");
+    assert_eq!(rects(&hidden), picked[1].rects, "only the unhidden highlight is painted");
+
+    // A full resolution finishing while hidden keeps the hide.
+    let mut h1_underlined = h1.clone();
+    h1_underlined.style = crate::annotations::Style::Underline;
+    let bookmark = crate::annotations::Annotation { kind: crate::annotations::Kind::Bookmark, ..h1.clone() };
+    resolve(3, vec![h0.clone(), h1_underlined, bookmark]);
+    let after_resolve = page0();
+    assert_eq!(after_resolve.annotation_revision, 3);
+    assert_eq!(numbers(&after_resolve), vec![0, 1]);
+    assert_eq!(rects(&after_resolve), picked[1].rects, "hide survives a resolution");
+
+    worker.send(Command::Hide { id: None, revision: Some(4) });
+    let shown_again = page0();
+    assert_eq!(shown_again.annotation_revision, 4);
+    assert_eq!(rects(&shown_again).len(), picked[0].rects.len() + picked[1].rects.len());
+
+    // A PDF relayout in another view keeps its contents, shared rather
+    // than copied.
+    let pdf = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/text.pdf");
+    open(9, &pdf, &base, Position::default());
+    let replies = until(&is_page);
+    let Some(Reply::Opened { toc: first, .. }) = replies.first() else { panic!("no Opened") };
+    let first = std::sync::Arc::clone(first);
+    let ((.., contents), _) = full(replies);
+    worker.send(Command::Layout {
+        generation: 10,
+        typography: base.clone(),
+        page: page.clone(),
+        position: Position::default(),
+        pdf: Some(pdf::PdfView { view: pdf::View::Width, ..pdf::PdfView::default() }),
+        preview: false,
+        shaping: None,
+        language: None,
+    });
+    let replies = until(&is_page);
+    assert!(matches!(replies.first(), Some(Reply::Opened { toc, .. }) if std::sync::Arc::ptr_eq(toc, &first)));
+    assert_eq!(full(replies).0.2, contents);
+
+    // Hinting draws the page again in the same layout, and holds for the next
+    // book (the engine's mode outlives a view; crengine-sys tests that a new
+    // view doesn't reset it).
+    let turn = |generation| {
+        worker.send(Command::Page { generation, number: 1, part: 0, dark: false, prefetch: false });
+        match until(&is_page).as_slice() {
+            [Reply::Page(p)] => p.clone(),
+            other => panic!("{} replies, not one page", other.len()),
+        }
+    };
+    open(11, &book, &base, Position::default());
+    until(&is_page);
+    let automatic = turn(11);
+    worker.send(Command::Hinting(FontHinting::FontsOwn));
+    let own = turn(11);
+    assert!(own.pixels != automatic.pixels, "the font's own hinting draws differently");
+    assert_eq!(own.position, automatic.position);
+    worker.send(Command::Hinting(FontHinting::Automatic));
+    assert!(turn(11).pixels == automatic.pixels, "and back");
+    // Sent with no book open, it applies to the next one.
+    worker.send(Command::Close);
+    worker.send(Command::Hinting(FontHinting::FontsOwn));
+    open(12, &book, &base, Position::default());
+    until(&is_page);
+    assert!(turn(12).pixels == own.pixels, "a mode sent between books applies to the next");
+    worker.send(Command::Hinting(FontHinting::Automatic)); // the engine's mode is the process's
 }
 
 /// Trying text settings in partial layout ends where a clean full layout
@@ -144,8 +365,11 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     };
     let painted = |d: &mut CreDocument, o: &Opening| {
         let p = d.current_page();
-        assert_eq!(d.annotation_page(p), vec![1], "the highlight is on the shown page");
-        d.select(p, &SelectionQuery::Geometry(o.range.clone())).unwrap().unwrap().rects
+        let marks = d.annotation_page(p);
+        assert_eq!(marks.iter().map(|m| m.0).collect::<Vec<_>>(), vec![1], "the highlight is on the shown page");
+        let drawn = d.annotation_geometry(p, marks[0].1, false).unwrap().0;
+        assert_eq!(drawn, d.select(p, &SelectionQuery::Geometry(o.range.clone())).unwrap().unwrap().rects);
+        drawn
     };
 
     // A clean full layout with the final settings, from a page in the middle.
@@ -168,9 +392,13 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     let before = draw(&mut doc);
     assert!(doc.begin_partial(&anchor).unwrap(), "a book of several sections lays out in part");
     assert!(doc.is_partial());
+    let anchor_offset = doc.text_offsets(std::slice::from_ref(&anchor)).unwrap().0[0].unwrap();
     for size_pt in [14.0, 16.0] {
         doc.set_typography_partial(&Typography { size_pt, ..base.clone() }, 150, &page).unwrap();
         assert_ne!(draw(&mut doc), before, "{size_pt} pt shows");
+        let info = doc.page_info().unwrap();
+        assert_eq!(info.position, doc.position().unwrap(), "{size_pt} pt: the preview page's own bookmark");
+        assert!(info.offset.unwrap() <= anchor_offset, "{size_pt} pt: the preview starts at or before the anchor");
     }
     let preview = draw(&mut doc);
     let preview_rects = painted(&mut doc, &opening);
@@ -225,23 +453,18 @@ pub(super) fn partial_layout_checks(engine: &CreEngine, layout: &Layout) {
     }
 }
 
-/// Synthetic page map fallback for EPUB and TXT without a page-list, and the
-/// `page-list.epub` fixture's EPUB 3 publisher page-list with unnumbered front
-/// matter before the first marker.
+/// EPUB and TXT without a page-list have no page map (no synthetic one), and
+/// the `page-list.epub` fixture's EPUB 3 publisher page-list has unnumbered
+/// front matter before the first marker.
 pub(super) fn page_map_checks(engine: &CreEngine, layout: &Layout, book: &std::path::Path) {
     let fixtures = book.parent().unwrap();
     for path in [book, &fixtures.join("prose.txt")] {
         let mut doc = engine.open(path, layout, None).unwrap();
-        let synthetic = doc.page_map();
-        assert!(!synthetic.publisher, "{} has no publisher page-list", path.display());
-        assert!(!synthetic.is_empty(), "{} gets a synthetic page map", path.display());
-        assert!(synthetic.entries.windows(2).all(|w| w[0].page <= w[1].page), "entries are monotonic");
-        assert!(synthetic.entries.iter().all(|e| !e.label.is_empty()));
+        assert!(doc.page_map().is_empty(), "{} has no publisher page-list", path.display());
     }
 
     let mut doc = engine.open(&fixtures.join("page-list.epub"), layout, None).unwrap();
     let pub_map = doc.page_map();
-    assert!(pub_map.publisher, "page-list.epub must be reported as publisher-provided");
     let labels: Vec<&str> = pub_map.entries.iter().map(|e| e.label.as_str()).collect();
     assert_eq!(labels, vec!["iv", "v", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
     assert_eq!(pub_map.labels_on(0), None, "title page precedes the first marker");

@@ -38,7 +38,7 @@ impl BarStyle {
 
 /// Draws every bar that is on, and the progress line. Bars are part of the
 /// page frame, so they cost no extra screen update.
-pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data: &BarData) {
+pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data: &BarData, rtl: bool) {
     let style = BarStyle::page(cx.theme);
     for rect in [geometry.top_bar, geometry.bottom_bar, geometry.progress_line].into_iter().flatten() {
         cx.fill(rect, PAPER);
@@ -49,7 +49,7 @@ pub fn draw(cx: &mut DrawCx, layout: &PageLayout, geometry: &PageGeometry, data:
     }
     if let Some(rect) = geometry.progress_line {
         // In its strip, between the text and its bar.
-        progress(cx, rect, layout.progress == ProgressLine::Bottom, layout.chapter_marks, data, &style);
+        progress(cx, rect, layout.progress == ProgressLine::Bottom, layout.chapter_marks, rtl, data, &style);
     }
 }
 
@@ -104,18 +104,38 @@ fn battery_icon_size(style: &BarStyle) -> i32 {
 }
 
 /// The progress line along one edge of `rect`, with chapter ticks if `marks`.
-/// Ticks stay inside `rect`, which may be a strip only about a tick tall.
-pub(super) fn progress(cx: &mut DrawCx, rect: Rect, on_top_edge: bool, marks: bool, data: &BarData, style: &BarStyle) {
+/// When `rtl` is true, the bar fills from the right edge and chapter ticks
+/// are measured from the right edge. Ticks stay inside `rect`, which may be a
+/// strip only about a tick tall.
+pub(super) fn progress(
+    cx: &mut DrawCx,
+    rect: Rect,
+    on_top_edge: bool,
+    marks: bool,
+    rtl: bool,
+    data: &BarData,
+    style: &BarStyle,
+) {
     let thickness = style.line;
     let tick = style.tick.min(rect.h.max(thickness));
     let y = if on_top_edge { rect.y } else { rect.bottom() - thickness };
     cx.fill(Rect::new(rect.x, y, rect.w, thickness), LINE);
     let filled = (rect.w as f32 * data.fraction()).round() as i32;
-    cx.fill(Rect::new(rect.x, y, filled, thickness), INK2);
+    let fill_x = if rtl { rect.right() - filled } else { rect.x };
+    cx.fill(Rect::new(fill_x, y, filled, thickness), INK2);
     let tick_y = if on_top_edge { rect.y } else { rect.bottom() - tick };
-    let starts = if marks { data.chapter_starts() } else { Vec::new() };
-    for start in starts {
-        let x = rect.x + (rect.w as f32 * start).round() as i32;
+    let computed;
+    let starts = match data.ticks {
+        _ if !marks => &[][..],
+        Some(ticks) => ticks,
+        None => {
+            computed = data.chapter_starts();
+            &computed[..]
+        }
+    };
+    for &start in starts {
+        let offset = (rect.w as f32 * start).round() as i32;
+        let x = if rtl { rect.right() - offset } else { rect.x + offset };
         cx.fill(Rect::new(x - style.tick_w / 2, tick_y, style.tick_w, tick), INK2);
     }
 }
@@ -130,12 +150,22 @@ mod tests {
 
     /// Renders the bars on a blank 600 × 800 page at 150 dpi.
     fn render(layout: &PageLayout, title: &str) -> (Vec<u8>, PageGeometry) {
+        render_dir(layout, title, false)
+    }
+
+    fn render_dir(layout: &PageLayout, title: &str, rtl: bool) -> (Vec<u8>, PageGeometry) {
         let t = Theme::for_dpi(150);
         let mut canvas = Canvas::new(600, 800);
         canvas.fill(PAPER);
         let toc: Vec<_> = [(title, 2), ("Two", 10)]
             .into_iter()
-            .map(|(title, page)| TocEntry { title: title.into(), level: 1, page, position: Position::default() })
+            .map(|(title, page)| TocEntry {
+                title: title.into(),
+                level: 1,
+                page,
+                position: Position::default(),
+                y: None,
+            })
             .collect();
         let data = BarData {
             toc: &toc,
@@ -147,9 +177,9 @@ mod tests {
             battery: Some(crate::platform::Battery { percent: 50, charging: false }),
             ..BarData::default()
         };
-        let geometry = layout.geometry(600, 800, t.dpi, 21);
+        let geometry = layout.geometry(600, 800, t.dpi);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), layout, &geometry, &data);
+        draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), layout, &geometry, &data, rtl);
         (canvas.gray_data().to_vec(), geometry)
     }
     fn ink(pixels: &[u8], r: Rect) -> usize {
@@ -198,9 +228,15 @@ mod tests {
         layout.bottom.slots = [None, None, Some(BarItem::Battery)];
         layout.progress = ProgressLine::Off;
         let data = BarData { pages: 20, battery, ..BarData::default() };
-        let geometry = layout.geometry(w as i32, h as i32, t.dpi, 42);
+        let geometry = layout.geometry(w as i32, h as i32, t.dpi);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]), &layout, &geometry, &data);
+        draw(
+            &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]),
+            &layout,
+            &geometry,
+            &data,
+            false,
+        );
         (canvas.gray_data().to_vec(), geometry.bottom_bar.unwrap())
     }
 
@@ -234,7 +270,7 @@ mod tests {
         layout.progress = ProgressLine::Off;
         let short = render(&layout, "One").0;
         let long = render(&layout, &"A very long chapter title ".repeat(8)).0;
-        let g = layout.geometry(600, 800, 150.0, 21);
+        let g = layout.geometry(600, 800, 150.0);
         let bar = g.bottom_bar.unwrap();
         // The percent is untouched; the title is cut short rather than overflowing it.
         let percent = TextRenderer::new().width("25%", Theme::for_dpi(150).caption).ceil() as i32;
@@ -257,6 +293,42 @@ mod tests {
         assert!(render(&off, "One").0.iter().all(|&p| p == PAPER), "no bars, no ink");
     }
 
+    /// Beside a time left in the centre, Chapter and pages left keeps some of
+    /// the chapter's title on a 6" screen in every language.
+    #[test]
+    fn chapter_and_pages_left_keeps_some_title_beside_a_centre_item() {
+        let t = Theme::for_dpi(167);
+        let style = BarStyle::page(&t);
+        let bar = PageLayout::default().geometry(600, 800, t.dpi).bottom_bar.unwrap();
+        let toc: Vec<_> = [("The Lighthouse Keeper", 0), ("Low Tide", 14)]
+            .into_iter()
+            .map(|(title, page)| TocEntry {
+                title: title.into(),
+                level: 1,
+                page,
+                position: Position::default(),
+                y: None,
+            })
+            .collect();
+        let mut text = TextRenderer::new();
+        for &l10n in crate::i18n::locales() {
+            let data = BarData { toc: &toc, title: "Dune", page: 0, pages: 340, l10n, ..BarData::default() };
+            let item = data.text(BarItem::ChapterPagesLeft).unwrap();
+            assert!(item.tail.contains("13"), "{}", item.tail);
+            let time = crate::screens::format::duration(8.0 * 60.0, l10n);
+            let centre = l10n.fmt("reader-bar-time-left-chapter", &[("time", time.into())]);
+            let mut width = |s: &str| text.width(s, style.text).ceil() as i32;
+            let (head, tail, centre, right) = (width(&item.head), width(&item.tail), width(&centre), width("12 / 340"));
+            let needs = [
+                Some(Need { min: tail, full: head + tail }),
+                Some(Need { min: centre, full: centre }),
+                Some(Need { min: right, full: right }),
+            ];
+            let title_w = fit(needs, bar.w, style.gap)[0] - tail;
+            assert!(title_w >= t.mm(8.0), "[{}] {} px for the title beside {:?}", l10n.code(), title_w, item.tail);
+        }
+    }
+
     #[test]
     fn a_line_without_its_bar_draws_only_in_its_strip() {
         let layout = PageLayout { bottom: Bar::default(), ..PageLayout::default() };
@@ -266,5 +338,35 @@ mod tests {
         // The line on the strip's top edge, a tick at the second chapter hanging below it.
         assert_eq!(pixels[strip.y as usize * 600 + (strip.x + strip.w / 8) as usize], INK2);
         assert_eq!(pixels[(strip.bottom() - 1) as usize * 600 + (strip.x + strip.w / 2) as usize], INK2);
+    }
+
+    #[test]
+    fn rtl_progress_fills_and_marks_chapters_from_the_right_edge() {
+        let t = Theme::for_dpi(150);
+        let mut canvas = Canvas::new(600, 800);
+        canvas.fill(PAPER);
+        let strip = Rect::new(40, 740, 520, 12);
+        let ticks = [0.25];
+        let data = BarData { page: 4, pages: 20, progress: 2500, ticks: Some(&ticks), ..BarData::default() };
+        let style = BarStyle::page(&t);
+        let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
+        progress(
+            &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]),
+            strip,
+            true,
+            true,
+            true,
+            &data,
+            &style,
+        );
+        let pixels = canvas.gray_data();
+        let line = |x: i32| pixels[strip.y as usize * 600 + x as usize];
+        // Quarter filled from the right edge: right eighth is INK2, left eighth is LINE.
+        assert_eq!(line(strip.right() - strip.w / 8), INK2);
+        assert_eq!(line(strip.x + strip.w / 8), LINE);
+        // Chapter tick at 25% sits 25% from the right edge, not from the left.
+        let tick_y = (strip.y + style.line + 1) as usize;
+        assert_eq!(pixels[tick_y * 600 + (strip.right() - strip.w / 4) as usize], INK2);
+        assert_eq!(pixels[tick_y * 600 + (strip.x + strip.w / 4) as usize], PAPER);
     }
 }

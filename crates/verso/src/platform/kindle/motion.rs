@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use anyhow::Result;
 
-use super::input::{InputEvent, abs_info, open_device};
+use crate::platform::eink::input::{InputEvent, abs_info, open_device};
 use crate::platform::motion::{self, ABS_PRESSURE, EV_ABS, Follower};
 use crate::platform::{Orientation, Waker};
 
@@ -289,7 +289,7 @@ fn run(interrupt: &Device, value: &Path, stop: &OwnedFd, turns: &Turns) {
             match read(&mut file, &mut buf) {
                 Ok(codes) => {
                     for code in codes {
-                        for line in follower.code(code, read_xyz(value), Instant::now()) {
+                        for line in follower.code(code, || read_xyz(value), Instant::now()) {
                             log::info!("{line}");
                         }
                     }

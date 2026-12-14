@@ -18,6 +18,7 @@ pub struct DrawCx<'a> {
     pub text: &'a mut TextRenderer,
     pub icons: &'a mut IconRenderer,
     pub theme: &'a Theme,
+    pub l10n: crate::i18n::L10n,
     pub battery: Option<crate::platform::Battery>,
     hints: &'a mut Vec<Update>,
 }
@@ -28,9 +29,22 @@ impl<'a> DrawCx<'a> {
         text: &'a mut TextRenderer,
         icons: &'a mut IconRenderer,
         theme: &'a Theme,
+        l10n: crate::i18n::L10n,
         hints: &'a mut Vec<Update>,
     ) -> Self {
-        Self { canvas, text, icons, theme, hints, battery: None }
+        Self { canvas, text, icons, theme, l10n, hints, battery: None }
+    }
+
+    /// `new` in English, for tests that draw a widget or screen alone.
+    #[cfg(test)]
+    pub fn english(
+        canvas: &'a mut Canvas,
+        text: &'a mut TextRenderer,
+        icons: &'a mut IconRenderer,
+        theme: &'a Theme,
+        hints: &'a mut Vec<Update>,
+    ) -> Self {
+        Self::new(canvas, text, icons, theme, crate::i18n::L10n::english(), hints)
     }
 
     /// Asks for `mode` wherever `rect` changed in this frame (see `ui::damage`).
@@ -97,7 +111,7 @@ impl<'a> DrawCx<'a> {
 
     pub fn battery(&mut self, rect: Rect) {
         if let Some(battery) = self.battery {
-            let label = format!("{}%{}", battery.percent, if battery.charging { " · Charging" } else { "" });
+            let label = battery_text(self.l10n, battery);
             self.line(&label, self.theme.caption, rect, HAlign::Right);
         }
     }
@@ -125,20 +139,55 @@ impl<'a> DrawCx<'a> {
     /// left-aligned inside `rect` and clipped to it so it never overflows.
     pub fn battery_indicator(&mut self, rect: Rect) {
         let Some(battery) = self.battery else { return };
+        self.battery_with_label(rect, battery, &battery_label(battery));
+    }
+
+    /// The battery indicator ending at `right` in the row `y`..`y + h`, as
+    /// wide as its label needs. Returns its left edge; None without a battery.
+    pub fn battery_indicator_right(&mut self, right: i32, y: i32, h: i32) -> Option<i32> {
+        let battery = self.battery?;
+        let t = self.theme;
+        let label = battery_label(battery);
+        let w = t.mm(BATTERY_ICON_MM) + t.mm(BATTERY_GAP_MM) + self.text.width(&label, t.small).ceil() as i32 + 2;
+        let rect = Rect::new(right - w, y, w, h);
+        self.battery_with_label(rect, battery, &label);
+        Some(rect.x)
+    }
+
+    fn battery_with_label(&mut self, rect: Rect, battery: crate::platform::Battery, label: &str) {
         if rect.is_empty() {
             return;
         }
         let t = self.theme;
         let style = t.small.gray(crate::ui::theme::INK);
-        let icon = t.mm(5.4).min(rect.h).min(rect.w);
+        let icon = t.mm(BATTERY_ICON_MM).min(rect.h).min(rect.w);
         let square = Rect::new(rect.x, rect.y + (rect.h - icon) / 2, icon, icon);
         self.battery_icon(square, battery, style.gray);
-        let gap = t.mm(0.8);
-        let text_x = square.right() + gap;
-        if text_x < rect.right() {
-            let label = format!("{}%", battery.percent.min(100));
-            self.line(&label, style, Rect::new(text_x, rect.y, rect.right() - text_x, rect.h), HAlign::Left);
+        let text_x = square.right() + t.mm(BATTERY_GAP_MM);
+        // A label that cannot fit whole beside the icon is left off: a
+        // clipped "8…" reads as damage, while the bare glyph still says
+        // battery (and the percentage is a tap away in the Top Drawer).
+        let label_w = self.text.width(label, style).ceil() as i32;
+        if text_x + label_w <= rect.right() {
+            self.line(label, style, Rect::new(text_x, rect.y, rect.right() - text_x, rect.h), HAlign::Left);
         }
+    }
+}
+
+/// The battery indicator's icon, and the gap between it and its label.
+const BATTERY_ICON_MM: f32 = 5.4;
+const BATTERY_GAP_MM: f32 = 0.8;
+
+fn battery_label(battery: crate::platform::Battery) -> String {
+    format!("{}%", battery.percent.min(100))
+}
+
+fn battery_text(l10n: crate::i18n::L10n, battery: crate::platform::Battery) -> String {
+    let percent = battery.percent.min(100);
+    if battery.charging {
+        l10n.fmt("battery-level-charging", &[("percent", percent.into())])
+    } else {
+        l10n.fmt("battery-level", &[("percent", percent.into())])
     }
 }
 
@@ -215,6 +264,12 @@ mod tests {
         p.on_gesture(&Gesture::Down(OUT), AREA);
         assert!(!p.is_down());
         assert_eq!(p.on_gesture(&Gesture::Tap(OUT), AREA), None);
+        // A touch that started elsewhere (a long press that opened this
+        // screen) moves onto it and lifts there: no Down, so nothing.
+        let mut p = Press::default();
+        assert_eq!(p.on_gesture(&Gesture::Move(IN), AREA), None);
+        assert_eq!(p.on_gesture(&Gesture::End(IN), AREA), None);
+        assert!(!p.is_down());
     }
 
     #[test]
@@ -246,7 +301,7 @@ mod tests {
             let mut canvas = Canvas::new(800, t.top_bar as u32);
             canvas.fill(PAPER);
             let (mut text, mut icons, mut hits) = (TextRenderer::new(), IconRenderer::default(), vec![]);
-            let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hits);
+            let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hits);
             cx.battery = battery;
             cx.battery_indicator(rect);
             canvas.gray_data().to_vec()

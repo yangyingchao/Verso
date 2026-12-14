@@ -5,6 +5,7 @@
 use super::*;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
+use crate::transfer::screenshots::Screenshots;
 use crate::transfer::server::{Server, Timeouts};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -77,6 +78,7 @@ impl Env {
             "verso/data/covers",
             "verso/data/dictionaries/Ozhegov",
             "verso/data/exports",
+            "verso/data/screenshots",
             "verso/sleep",
             "libkh",
             "system",
@@ -103,10 +105,10 @@ impl Env {
         let library_changed = Arc::new(AtomicBool::new(false));
         let dictionaries_changed = Arc::new(AtomicBool::new(false));
         let activity = Arc::new(Recorded::default());
+        store.with_space_free(Arc::new(|_| Ok(10 * 1024 * 1024 * 1024)));
         let files = Files::new(
             root.clone(),
             store.clone(),
-            Space::new(Arc::new(|_| Ok(10 * 1024 * 1024 * 1024))),
             activity.clone(),
             developer,
             library_changed.clone(),
@@ -124,7 +126,9 @@ impl Env {
                 dictionaries: None,
                 files: Some(files),
                 translate: None,
+                screenshots: Some(Screenshots::new(store.clone(), activity.clone())),
                 progress_sync: None,
+                catalogs: None,
             },
         ));
         let server = Server::start("127.0.0.1:0".parse().unwrap(), api, Timeouts::default()).unwrap();
@@ -238,6 +242,7 @@ fn classifies_every_class_ignoring_case() {
         (&["verso", "data", "dictionaries"], Class::User),
         (&["verso", "data", "dictionaries", "Ozhegov", "o.ifo"], Class::User),
         (&["verso", "data", "exports", "Book.md"], Class::User),
+        (&["verso", "data", "screenshots", "2026-12-08 14-03-21.png"], Class::User),
         (&["verso", "sleep", "beach.jpg"], Class::User),
         (&["verso", "data", "settings.json"], Class::LiveData),
         (&["verso", "data", "library.json"], Class::LiveData),
@@ -259,6 +264,7 @@ fn classifies_every_class_ignoring_case() {
         (&["linkss"], Class::App),
         (&["linkfonts", "fonts"], Class::App),
         (&["python3"], Class::App),
+        (&["kmc", "kpm", "kpm.db"], Class::App),
         (&["documents", "KUAL-KDK-2.0.azw2"], Class::App),
         (&["documents", "kual.azw2.epub"], Class::User),
         (&["documents", "KUAL", "x.azw2"], Class::User),
@@ -286,8 +292,39 @@ fn classifies_every_class_ignoring_case() {
         (&["System"], Class::System),
         (&["LIBKH"], Class::System),
     ];
-    for (rel, class) in cases {
-        assert_eq!(classify(&s(rel)), *class, "{rel:?}");
+    // The Kobo keeps Verso in `.adds/verso`, under the Kindle `verso`'s rules;
+    // the rest of `.adds` is run as root, and `.kobo` holds the Wi-Fi passwords.
+    let kobo: &[(&[&str], Class)] = &[
+        (&["Book.epub"], Class::User),
+        (&["fonts", "Literata.ttf"], Class::User),
+        (&["verso", "data", "settings.json"], Class::User),
+        (&[".adds", "verso", "data", "dictionaries", "o.ifo"], Class::User),
+        (&[".adds", "verso", "data", "exports", "Book.md"], Class::User),
+        (&[".adds", "verso", "sleep", "beach.jpg"], Class::User),
+        (&[".adds", "verso", "data", "settings.json"], Class::LiveData),
+        (&[".ADDS", "Verso", "Data", "Books", "x"], Class::LiveData),
+        (&[".adds", "verso", "data", "covers"], Class::Cache),
+        (&[".adds", "verso", "cache", "sleep"], Class::Cache),
+        (&[".adds", "verso"], Class::App),
+        (&[".adds", "verso", "tools", "wifi-on.sh"], Class::App),
+        (&[".adds"], Class::App),
+        (&[".adds", "nm", "verso"], Class::App),
+        (&[".adds", "nm", "config"], Class::App),
+        (&[".adds", "kfmon", "config", "verso.ini"], Class::App),
+        (&[".adds", "koreader", "koreader.sh"], Class::App),
+        (&[".kobo", "wpa_supplicant.conf"], Class::System),
+        (&[".Kobo", "KoboReader.sqlite"], Class::System),
+        (&[".kobo-images", "x"], Class::System),
+        (&["lost+found"], Class::System),
+        (&["libkh"], Class::User),
+    ];
+    // The Files shortcuts (Dictionaries, Exports, Sleep pictures) follow it.
+    assert_eq!(Layout::Kobo.verso_path("verso/sleep"), ".adds/verso/sleep");
+    assert_eq!(Layout::Kindle.verso_path("verso/sleep"), "verso/sleep");
+    for (layout, cases) in [(Layout::Kindle, cases), (Layout::Kobo, kobo)] {
+        for (rel, class) in cases {
+            assert_eq!(classify(layout, &s(rel)), *class, "{layout:?} {rel:?}");
+        }
     }
     for rel in [
         &[][..],
@@ -298,7 +335,7 @@ fn classifies_every_class_ignoring_case() {
         &["Verso", "data", "Exports"],
         &["system"],
     ] {
-        assert!(holds_protected(&s(rel)), "{rel:?}");
+        assert!(holds_protected(Layout::Kindle, &s(rel)), "{rel:?}");
     }
     for rel in [
         &["documents", "Russian"][..],
@@ -307,7 +344,15 @@ fn classifies_every_class_ignoring_case() {
         &["verso", "data", "exports", "Book.md"],
         &["koreader"],
     ] {
-        assert!(!holds_protected(&s(rel)), "{rel:?}");
+        assert!(!holds_protected(Layout::Kindle, &s(rel)), "{rel:?}");
+    }
+    for rel in
+        [&[".adds"][..], &[".adds", "verso"], &[".ADDS", "verso", "sleep"], &[".adds", "nm", "verso"], &[".kobo"]]
+    {
+        assert!(holds_protected(Layout::Kobo, &s(rel)), "{rel:?}");
+    }
+    for rel in [&[".adds", "nm", "config"][..], &[".adds", "koreader"], &["verso"], &["documents"]] {
+        assert!(!holds_protected(Layout::Kobo, &s(rel)), "{rel:?}");
     }
 }
 
@@ -328,14 +373,14 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
     assert_eq!(entry("verso")["writable"], false);
     assert_eq!(entry("extensions")["writable"], false, "it holds extensions/verso");
     let labels: Vec<_> = root["shortcuts"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Sleep pictures", "Everything"]);
+    assert_eq!(labels, ["Books", "Fonts", "Dictionaries", "Exports", "Screenshots", "Sleep pictures", "Everything"]);
     assert_eq!(root["shortcuts"][0]["path"], "documents");
 
     // Caches never show; app files and live data show read-only.
     assert_eq!(env.names("verso", false), ["bin", "data", "sleep", "verso.sh"]);
     assert_eq!(
         env.names("verso/data", false),
-        ["annotations", "books", "dictionaries", "exports", "dictionary-folders.json", "settings.json"]
+        ["annotations", "books", "dictionaries", "exports", "screenshots", "dictionary-folders.json", "settings.json"]
     );
     let (_, data) = env.list("verso/data");
     assert_eq!(data["writable"], false);
@@ -372,6 +417,55 @@ fn lists_with_permissions_shortcuts_and_hidden_files() {
             { "name": "Russian", "path": "documents/Russian" },
         ])
     );
+}
+
+#[test]
+fn screenshots_are_user_content_with_a_shortcut_that_shows_once_the_folder_exists() {
+    let env = Env::new();
+    let shortcut = || {
+        let (_, root) = env.list("");
+        root["shortcuts"].as_array().unwrap().iter().find(|s| s["label"] == "Screenshots").cloned()
+    };
+    fs::remove_dir(env.root.join("verso/data/screenshots")).unwrap();
+    assert_eq!(shortcut(), None, "no screenshots taken yet");
+    fs::create_dir(env.root.join("verso/data/screenshots")).unwrap();
+    assert_eq!(shortcut().unwrap()["path"], "verso/data/screenshots");
+
+    // The folder stays; what's in it is the user's, and deleting a file
+    // there is reported like any delete.
+    let shot = "verso/data/screenshots/2026-12-08 14-03-21 (2).png";
+    let keep = "verso/data/screenshots/2026-12-08 14-03-22.png";
+    assert_eq!(env.put(shot, false, b"png").0, 201);
+    assert_eq!(env.put(keep, false, b"png").0, 201);
+    assert_eq!(env.list("verso/data/screenshots").1["writable"], true);
+    assert_eq!(env.delete(shot, false).0, 200);
+    assert!(!env.root.join(shot).exists() && env.root.join(keep).exists(), "only that file");
+    assert_eq!(
+        env.activity.events.lock().unwrap().last(),
+        Some(&Activity::Deleted { name: "2026-12-08 14-03-21 (2).png".into() })
+    );
+    assert_eq!(env.delete("verso/data/screenshots", true).0, 403);
+}
+
+#[test]
+fn the_screenshots_shortcut_is_the_folder_the_screenshots_api_uses() {
+    // The page lists, views and deletes through /api/screenshots, which reads
+    // `Store::screenshot_dir()`; the Files tab shows `verso/data/screenshots`
+    // under its root. They are one folder, or each shows the other's nothing.
+    let env = Env::new();
+    let shortcut = env.list("").1["shortcuts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["label"] == "Screenshots")
+        .map(|s| s["path"].as_str().unwrap().to_owned())
+        .unwrap();
+    assert_eq!(env.store.screenshot_dir(), env.root.join(&shortcut));
+    let shot = format!("{shortcut}/2026-12-08 14-03-21.png");
+    assert_eq!(env.put(&shot, false, b"png").0, 201);
+    let (status, _, body) = env.req("GET", "/api/screenshots", b"");
+    let list: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, &list["screenshots"][0]["name"]), (200, &json!("2026-12-08 14-03-21.png")));
 }
 
 #[test]
@@ -707,6 +801,7 @@ fn verso_extensions_and_pinned_folders_cant_be_renamed_moved_or_deleted() {
         "verso/data",
         "verso/data/dictionaries",
         "verso/data/exports",
+        "verso/data/screenshots",
         "verso/sleep",
     ] {
         assert_eq!(env.post("rename", json!({ "path": path, "name": "renamed" })).0, 403, "rename {path}");
@@ -792,10 +887,16 @@ fn symlinks_are_checked_where_they_lead() {
     assert_eq!(env.post("move", json!({ "path": "documents/notes.txt", "to": "documents/escape" })).0, 403);
     assert_eq!(env.list("documents/cache").0, 404);
 
-    // A link into Verso's live data reads as live data: read-only.
+    // A link into Verso's live data reads as live data: read-only, and the
+    // files holding passwords can't be downloaded either way.
     let settings = fs::read(env.root.join("verso/data/settings.json")).unwrap();
-    let (status, _, body) = env.req("GET", "/api/files/download?path=documents/data/settings.json", b"");
-    assert_eq!((status, &body), (200, &settings));
+    fs::write(env.root.join("verso/data/catalogs.json"), "{}").unwrap();
+    fs::write(env.root.join("verso/data/home.json"), "{}").unwrap();
+    for path in ["documents/data/settings.json", "verso/data/settings.json", "documents/data/catalogs.json"] {
+        assert_eq!(env.json("GET", &format!("/api/files/download?path={path}"), b"").0, 403, "{path}");
+    }
+    let (status, _, body) = env.req("GET", "/api/files/download?path=documents/data/home.json", b"");
+    assert_eq!((status, &body[..]), (200, &b"{}"[..]));
     assert_eq!(env.put("documents/data/settings.json", true, b"{\"x\":1}").0, 403);
     assert_eq!(env.put("documents/data/new.txt", false, b"x").0, 403);
     assert_eq!(env.entry("documents", "data")["writable"], false);
@@ -952,9 +1053,9 @@ fn sweeping_a_folder_removes_only_stale_parts() {
     File::create(&fresh).unwrap();
     // An upload still writing stays, even if the clock jumped past its date.
     let writing = env.root.join("documents/.verso-upload.3.part");
-    let live = crate::transfer::server::PartFile::create(writing.clone()).unwrap();
+    let live = crate::library::intake::PartFile::create(writing.clone()).unwrap();
     File::options().write(true).open(&writing).unwrap().set_modified(old).unwrap();
-    super::sweep_stale_parts(&env.root.join("documents"));
+    crate::library::intake::sweep_stale_parts(&env.root.join("documents"));
     assert!(!stale.exists());
     assert!(fresh.exists());
     assert!(writing.exists());

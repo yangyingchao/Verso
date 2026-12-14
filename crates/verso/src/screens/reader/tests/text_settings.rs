@@ -10,7 +10,7 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
     let root = r.store.dictionary_preferences().parent().unwrap().to_owned();
     let path = root.join("settings.json");
     std::fs::create_dir_all(&path)?; // Atomic file replacement must fail.
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.settings.typography.size_pt += 2.0;
     r.changed();
     assert!(r.settings_save_pending);
@@ -19,15 +19,18 @@ fn text_settings_errors_survive_rendering_and_retry_without_overwriting_other_se
         r.on_tick(cx);
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 2,
                 metadata: Metadata::default(),
-                toc: vec![],
+                toc: Default::default(),
                 page_map: Default::default(),
                 pages: 10,
                 current: 0,
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -95,7 +98,7 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     let (mut r, commands) = test_reader("page-layout-leave");
     let _ = std::fs::remove_file(settings_path(&r));
     let theme = Theme::for_dpi(150);
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.pages = 20;
     r.shown = Some(test_page(1, 3));
     // No changes: nothing to lay out or save.
@@ -113,7 +116,7 @@ fn leaving_page_layout_relays_out_once_only_when_the_text_moves() {
     leave_layout_screen(&mut r, &theme);
     assert!(layouts(&commands).is_empty(), "slot picks keep the layout");
     assert_eq!(r.cache.generation, 1);
-    assert!(r.layout_at.is_none() && !r.settings_save_pending);
+    assert!(r.layout.due().is_none() && !r.settings_save_pending);
     let saved = r.store.settings().page_layout;
     assert_eq!(saved.bottom.slots[1], Some(crate::page_layout::BarItem::Battery));
     assert_eq!(saved, r.settings.page_layout);
@@ -144,7 +147,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     let theme = Theme::for_dpi(150);
     let path = settings_path(&r);
     std::fs::create_dir_all(&path)?; // Atomic file replacement must fail.
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 3));
     r.save_pending = true;
     r.after_present();
@@ -165,7 +168,7 @@ fn page_layout_save_failures_stay_pending_and_retry() -> anyhow::Result<()> {
     let saved = r.store.settings().page_layout;
     assert_eq!(saved.top.slots[1], Some(crate::page_layout::BarItem::Author));
     assert_eq!(saved.margins.bottom, 12);
-    assert!(r.layout_at.is_some(), "the margin change lays out once, after wake");
+    assert!(r.layout.due().is_some(), "the margin change lays out once, after wake");
     // So does closing the book.
     open_layout(&mut r, &theme);
     edit_layout(&mut r, |l| l.margins.bottom = 14);
@@ -233,7 +236,7 @@ fn text_sheet_reader(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rec
     remove_store(name);
     let (mut r, commands) = test_reader(name);
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.opening_notice_at = None;
     place(&mut r, 5);
     r.anchor = Position("page-5".into());
@@ -261,8 +264,15 @@ fn step_size(r: &mut Reader, theme: &Theme, commands: &std::sync::mpsc::Receiver
 
 #[test]
 fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
+    use crate::sync::service::tests::setup_with;
+    use crate::sync::{Config, Direction};
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = text_sheet_reader("text-previews", &theme);
+    let t = setup_with(Some(Direction::Automatic), Box::new(|_, _, _| Ok(None)));
+    Arc::make_mut(r.shown.as_mut().unwrap()).offset = Some(7_250);
+    test_cx(&theme, |cx| {
+        r.receive(Reply::TextMap { generation: 1, map: Arc::new(TextMap { length: 40_000, ..Default::default() }) }, cx)
+    });
     let ui = |r: &Reader| vec![crate::platform::Update { rect: r.screen, mode: RefreshMode::Ui }];
     for generation in [2, 3] {
         let layout = step_size(&mut r, &theme, &commands);
@@ -272,7 +282,7 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
             "each step previews at the pinned anchor"
         );
         // The preview lands earlier in the book than the anchor's page.
-        let preview = Page { progress: 1234, ..(*test_page(generation, 3)).clone() };
+        let preview = Page { progress: 1234, offset: Some(6_900), ..(*test_page(generation, 3)).clone() };
         let (forced, _) = refreshes(&theme, |cx| r.receive(Reply::Preview(Arc::new(preview)), cx));
         assert_eq!(forced, ui(&r));
         assert_eq!(r.shown.as_ref().unwrap().number, 3);
@@ -280,9 +290,55 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
         assert!(r.bars.pages_stale && !r.save_pending);
         assert_eq!((r.pages, r.target), (20, 5));
         // The bars place the chapter by the anchor's page, not the preview's.
-        let bars = bar_data(&r.toc, &r.metadata, &r.page_map, r.shown.as_deref(), r.target, r.pages, &r.bars);
+        let bars = bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            r.stable_pages(),
+            crate::i18n::L10n::english(),
+        );
         assert_eq!((bars.page, bars.progress), (5, 1234));
+        assert_eq!(bars.offset, Some(6_900));
+        assert_eq!(bars.text(crate::page_layout::BarItem::BookPage).unwrap().tail, "5 / 23");
         assert!(commands.try_recv().is_err(), "nothing is read ahead from a preview");
+    }
+    // A latch set over a preview (a TextMap with hidden ranges) waits for
+    // the full layout: the preview's page number is no place to save.
+    r.save_pending = true;
+    r.after_present();
+    assert!(r.save_pending, "nothing saved from a preview");
+    // Nor is a preview page sent as a Reading push, however long since the
+    // last one: the full layout's page goes out instead (checked below,
+    // where the layout lands).
+    {
+        let now = Instant::now();
+        r.settings.progress_sync = Config { on: true, send_every: 1, ..t.config.lock().unwrap().clone() };
+        r.store = r.store.clone().with_sync(t.service.clone());
+        let saved = BookState::default();
+        r.start_sync(&t.book.path.clone(), &saved);
+        // The open's pull goes with the first presented page, preview or
+        // not; let it run. A full page then starts the Reading interval,
+        // so it has elapsed by the preview below.
+        r.sync_presented(now);
+        t.service.wait_idle();
+        assert_eq!(t.fake.requests(), ["GET a.epub"], "the open pull, no push");
+        let preview_page = r.shown.clone().expect("the preview on screen");
+        r.bars.pages_stale = false;
+        r.shown = Some(test_page(3, 4));
+        r.sync_presented(now);
+        r.bars.pages_stale = true;
+        r.shown = Some(Arc::new(Page { position: Position("page-2".into()), ..(*preview_page).clone() }));
+        r.sync_presented(now + Duration::from_secs(60));
+        t.service.wait_idle();
+        assert_eq!(t.fake.requests(), ["GET a.epub"], "no push from a preview page");
+        r.shown = Some(preview_page);
+        // Sync off again for the rest of the test, as it was.
+        r.settings.progress_sync.on = false;
+        r.sync = Default::default();
     }
     // A preview of an older layout is dropped.
     refreshes(&theme, |cx| r.receive(Reply::Preview(test_page(2, 9)), cx));
@@ -301,27 +357,62 @@ fn text_sheet_previews_keep_the_anchor_refresh_calmly_and_save_nothing() {
     assert!(r.layout_notice());
     // A book that can't preview lays out in full, still calmly, still anchored.
     let opened = Reply::Opened {
+        contents_pending: false,
         generation: 4,
         metadata: Metadata::default(),
-        toc: vec![],
+        toc: Default::default(),
         page_map: Default::default(),
         pages: 30,
         current: 4,
         part: 0,
         pdf: None,
         lost: false,
+        flows: vec![],
+        starts: vec![],
     };
     let (forced, _) = refreshes(&theme, |cx| {
         r.receive(opened, cx);
-        r.receive(Reply::Page(test_page(4, 4)), cx);
+        let mut page = test_page(4, 4);
+        Arc::make_mut(&mut page).offset = Some(6_900);
+        r.receive(Reply::Page(page), cx);
     });
     assert_eq!(forced, ui(&r));
     assert!(!r.layout_notice() && !r.bars.pages_stale);
     assert_eq!(r.anchor, Position("page-5".into()));
+    r.after_present();
+    assert!(!r.save_pending, "the full layout's page saves");
+    // And it is sent: the Reading push the preview held back fires now.
+    {
+        let now = Instant::now();
+        r.settings.progress_sync.on = true;
+        r.settings.progress_sync.send_every = 1;
+        let saved = BookState::default();
+        r.start_sync(&t.book.path.clone(), &saved);
+        r.sync_presented(now);
+        t.service.wait_idle();
+        assert_eq!(t.fake.requests(), ["GET a.epub", "GET a.epub"], "the open pull again");
+        r.shown = Some(test_page(4, 6));
+        r.sync_presented(now + Duration::from_secs(60));
+        t.service.wait_idle();
+        assert!(
+            t.fake.requests().iter().any(|q| q.starts_with("PUT")),
+            "the full layout's page is sent: {:?}",
+            t.fake.requests()
+        );
+        r.shown = Some(test_page(4, 4));
+        r.sync = Default::default();
+        r.settings.progress_sync.on = false;
+    }
     // That layout is final: closing sends nothing.
     tap_sheet(&mut r, &theme, |s| s.close_rect());
     assert!(matches!(r.overlay, Overlay::None));
     assert!(commands.try_iter().all(|c| !matches!(c, Command::Layout { .. })));
+    assert_eq!(r.shown_offset(), Some(7_250), "the full layout keeps the label");
+    let mut next = test_page(4, 5);
+    Arc::make_mut(&mut next).offset = Some(9_100);
+    r.target = 5;
+    test_cx(&theme, |cx| r.display(next, cx));
+    assert_eq!(r.shown_offset(), Some(9_100), "navigation releases the label");
     remove_store("text-previews");
 }
 
@@ -331,7 +422,7 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
     // Without changes, closing sends nothing.
     let (mut r, commands) = text_sheet_reader("text-close", &theme);
     tap_sheet(&mut r, &theme, |s| s.close_rect());
-    assert!(matches!(r.overlay, Overlay::None) && !r.finalizing);
+    assert!(matches!(r.overlay, Overlay::None) && !matches!(r.layout, LayoutState::Finalizing { .. }));
     assert!(commands.try_recv().is_err());
     let images = |mut page: Page| {
         page.images = true;
@@ -344,7 +435,7 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
     };
     type Final = fn(Page) -> Page;
     let cases: [(Final, Option<RefreshMode>); 3] =
-        [(|p| p, None), (darker, Some(RefreshMode::Ui)), (images, Some(RefreshMode::Full))];
+        [(|p| p, None), (darker, Some(RefreshMode::Ui)), (images, Some(RefreshMode::Clean))];
     for (k, (finish, mode)) in cases.into_iter().enumerate() {
         let generation = 2 * k as u64;
         r.text(&theme);
@@ -355,22 +446,28 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
         assert!(matches!(r.overlay, Overlay::None));
         assert!(matches!(commands.try_recv(), Ok(Command::Layout { generation: g, preview: false, position, .. })
             if g == generation + 3 && position.0 == "page-5"));
-        assert!(r.finalizing && !r.layout_notice(), "the full layout runs quietly");
+        assert!(
+            matches!(r.layout, LayoutState::Finalizing { .. }) && !r.layout_notice(),
+            "the full layout runs quietly"
+        );
         // A page turn waits for it, with "Laying out…".
         tap_at(&mut r, &theme, crate::geom::Point::new(550, 400));
-        assert_eq!(r.pending_step, Some(1));
+        assert_eq!(r.layout.pending_step(), Some(1));
         assert!(r.layout_notice());
         assert!(commands.try_recv().is_err());
         let opened = Reply::Opened {
+            contents_pending: false,
             generation: generation + 3,
             metadata: Metadata::default(),
-            toc: vec![],
+            toc: Default::default(),
             page_map: Default::default(),
             pages: 30,
             current: 5,
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
+            starts: vec![],
         };
         let (forced, redraw) = refreshes(&theme, |cx| {
             r.receive(opened, cx);
@@ -378,9 +475,9 @@ fn closing_the_text_sheet_lays_out_in_full_at_once_and_quietly() {
         });
         let expected: Vec<_> = mode.map(|mode| crate::platform::Update { rect: r.screen, mode }).into_iter().collect();
         assert_eq!(forced, expected, "case {k}");
-        assert!(redraw && !r.finalizing && !r.bars.pages_stale);
+        assert!(redraw && !matches!(r.layout, LayoutState::Finalizing { .. }) && !r.bars.pages_stale);
         // The queued turn goes on to the next page of the new layout.
-        assert_eq!((r.pages, r.target, r.pending_step), (30, 6, None));
+        assert_eq!((r.pages, r.target, r.layout.pending_step()), (30, 6, None));
         assert!(commands.try_iter().any(|c| matches!(c, Command::Page { generation: g, number: 6, .. }
             if g == generation + 3)));
         refreshes(&theme, |cx| r.receive(Reply::Page(test_page(generation + 3, 6)), cx));
@@ -397,10 +494,10 @@ fn sleep_over_the_text_sheet_lays_out_tried_settings_without_waiting() {
     let (mut r, commands) = text_sheet_reader("text-sleep", &theme);
     // A step still in its debounce.
     tap_sheet(&mut r, &theme, |s| s.stepper_parts("Size").2);
-    assert!(r.layout_at.is_some());
+    assert!(r.layout.due().is_some());
     r.on_sleep();
     assert!(matches!(r.overlay, Overlay::None));
-    assert!(r.layout_at.is_none() && r.finalizing);
+    assert!(r.layout.due().is_none() && matches!(r.layout, LayoutState::Finalizing { .. }));
     assert!(commands.try_iter().any(|c| matches!(c, Command::Layout { preview: false, .. })));
     remove_store("text-sleep");
 }

@@ -14,7 +14,9 @@ use std::{
 
 mod catalog;
 mod client;
+mod compound;
 mod hunspell;
+mod longest;
 mod publication;
 mod russian;
 
@@ -145,6 +147,7 @@ fn inner(f: &Fixture) -> Inner {
         lexicon: Arc::new(RwLock::new(None)),
         prefs_error: None,
         lexicon_report: Arc::new(Mutex::new(None)),
+        logged_problems: Vec::new(),
     };
     assert!(inner.discover(&|| true));
     inner

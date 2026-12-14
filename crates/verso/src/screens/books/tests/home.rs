@@ -31,7 +31,7 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
         let point = books.home_view.continue_rect.center();
         books.on_gesture(Gesture::Down(point), cx);
         books.pending_home = Some(Summary::default());
-        books.pending = Some(Snapshot { index: index.clone(), ..Default::default() });
+        books.pending = Some(Snapshot { index: Arc::new(index.clone()), ..Default::default() });
         books.apply_pending(cx);
         assert_eq!(books.home_view.continue_id.as_deref(), Some("5"));
         books.on_gesture(Gesture::LongPress(point), cx);
@@ -44,7 +44,7 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
         books.apply_pending(cx);
         assert!(books.pending_home.is_some());
         books.overlay = None;
-        books.apply_pending(cx);
+        assert!(books.apply_pending(cx));
         assert!(books.books.is_empty() && books.home_view.continue_id.is_none());
         assert!(books.pending.is_some());
         assert!(!books.browsing_ready && books.states.is_empty());
@@ -106,7 +106,7 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
     // Drawing paints a 3 px black divider.
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     let mut hints = Vec::new();
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     let px = |canvas: &crate::gfx::Canvas, x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     assert_eq!(px(&canvas, t.margin + 100, div_y), INK);
     // Pressing the Library card inverts it with a Fast hint.
@@ -116,7 +116,7 @@ fn home_portrait_layout_matches_mockup_dimensions_and_cover_outlines() -> anyhow
     });
     hints.clear();
     canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
     assert!(hints.iter().any(|h| h.rect == books.home_view.library_card && h.mode == RefreshMode::Fast));
     assert_eq!(px(&canvas, books.home_view.library_card.x + 20, books.home_view.library_card.y + 20), INK_FILL);
     drop(books);
@@ -137,11 +137,86 @@ fn home_bottom_cards_fit_their_text_and_reading_stats_opens() -> anyhow::Result<
         let stats = books.home_view.stats_card;
         let card = HomeCard::at(&t, stats);
         assert_eq!(card.narrow, (w, h) == (600, 800), "only a 6\" Kindle upright shortens the title");
-        for title in [if card.narrow { "Stats" } else { "Reading stats" }, "Library"] {
-            assert!(text.width(title, card.title_style) <= card.title.w as f32, "{title} at {w}x{h}");
-        }
-        for subtitle in ["38 min today", "12h 45m this week", "No reading yet", "None this week", "345 books"] {
-            assert!(text.width(subtitle, t.small) <= card.subtitle.w as f32, "{subtitle} at {w}x{h}");
+        for &l10n in crate::i18n::locales() {
+            let titles = [
+                if card.narrow { l10n.t("home-card-stats-short") } else { l10n.t("home-card-stats") },
+                l10n.t("home-card-library"),
+            ];
+            for title in titles {
+                assert!(
+                    text.width(&title, card.title_style) <= card.title.w as f32,
+                    "{title} ({}) at {w}x{h}",
+                    l10n.code()
+                );
+            }
+            let today = l10n
+                .fmt("home-stats-today", &[("duration", crate::screens::stats::short_duration(38 * 60, l10n).into())]);
+            let week = l10n.fmt(
+                "home-stats-week",
+                &[("duration", crate::screens::stats::short_duration((12 * 60 + 45) * 60, l10n).into())],
+            );
+            let books_count =
+                crate::screens::books::text::counted(345, crate::screens::books::text::CountNoun::Book, l10n);
+            // The longest goal texts: the most a goal can be against, the
+            // most read today (over the goal can't be longer), and a week.
+            let goal_min_today = l10n.fmt(
+                "home-stats-goal-min",
+                &[
+                    ("done", crate::screens::stats::short_mins(7 * 60 + 45, l10n).into()),
+                    ("goal", crate::screens::stats::short_mins(8 * 60, l10n).into()),
+                ],
+            );
+            let goal_min_short = l10n.fmt(
+                "home-stats-goal-min-short",
+                &[
+                    ("done", crate::screens::stats::short_mins(7 * 60 + 45, l10n).into()),
+                    ("goal", crate::screens::stats::short_mins(8 * 60, l10n).into()),
+                ],
+            );
+            let goal_pages_short = l10n.fmt(
+                "home-stats-goal-pages-short",
+                &[
+                    ("count", 1000_usize.into()),
+                    ("done", crate::screens::stats::grouped(999, l10n).into()),
+                    ("goal", crate::screens::stats::grouped(1000, l10n).into()),
+                ],
+            );
+            // A week in pages, in its short form ("1,000 pages this week"
+            // doesn't fit a 6" Kindle upright).
+            let week_pages = l10n.fmt(
+                "home-stats-pages-week",
+                &[(
+                    "amount",
+                    l10n.fmt(
+                        "stats-compact-pages",
+                        &[("pages", crate::screens::stats::short_pages(9_999, l10n).into())],
+                    )
+                    .into(),
+                )],
+            );
+            let goal_met = l10n.fmt(
+                "home-stats-goal-met",
+                &[("amount", crate::screens::stats::short_duration(8 * 60 * 60, l10n).into())],
+            );
+            for subtitle in [
+                today,
+                week,
+                l10n.t("home-stats-none-yet").into_owned(),
+                l10n.t("home-stats-none-week").into_owned(),
+                books_count,
+                goal_min_today,
+                goal_min_short,
+                goal_pages_short,
+                week_pages,
+                goal_met,
+                l10n.t("home-stats-goal-met-short").into_owned(),
+            ] {
+                assert!(
+                    text.width(&subtitle, t.small) <= card.subtitle.w as f32,
+                    "{subtitle} ({}) at {w}x{h}",
+                    l10n.code()
+                );
+            }
         }
         // Tapping the card opens Reading Stats.
         let mut pushed = false;
@@ -162,16 +237,51 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
         version: 1,
         date: "2026-12-01".into(),
         today_secs: 38 * 60,
+        today_pages: Some(38),
         week_start: "2026-11-30".into(),
         week_secs: 250 * 60,
+        week_pages: Some(250),
     };
-    let on = |date: &str| stats_subtitle(Some(&summary), Day::parse(date));
+    let l10n = L10n::default();
+    let on = |date: &str| stats_subtitle(Some(&summary), Day::parse(date), l10n);
     assert_eq!(on("2026-12-01"), "38 min today");
     assert_eq!(on("2026-12-02"), "4h 10m this week", "a new day");
     assert_eq!(on("2026-12-07"), "None this week", "a new week");
     let glance = StatsSummary { today_secs: 25, week_secs: 25, ..summary.clone() };
-    assert_eq!(stats_subtitle(Some(&glance), Day::parse("2026-12-01")), "< 1 min today", "as in Overview");
-    assert_eq!(stats_subtitle(None, Day::parse("2026-12-01")), "No reading yet");
+    assert_eq!(stats_subtitle(Some(&glance), Day::parse("2026-12-01"), l10n), "< 1 min today", "as in Overview");
+    assert_eq!(stats_subtitle(None, Day::parse("2026-12-01"), l10n), "No reading yet");
+    // With a goal: today against it, met, or this week in its measure.
+    use crate::stats::aggregate::{Goal, Measure};
+    let time_goal = Goal { measure: Measure::Time, target: 30 };
+    let pages_goal = Goal { measure: Measure::Pages, target: 50 };
+    let goal_text = |s: &StatsSummary, date: &str, goal: Goal| stats_subtitles(Some(s), Day::parse(date), goal, l10n);
+    assert_eq!(goal_text(&summary, "2026-12-01", time_goal).0, "Goal met · 38 min today", "met in minutes");
+    assert_eq!(goal_text(&summary, "2026-12-01", time_goal).1, "Goal met today", "its short form");
+    let under_min = StatsSummary { today_secs: 20 * 60, ..summary.clone() };
+    assert_eq!(goal_text(&under_min, "2026-12-01", time_goal).0, "20m / 30m today");
+    assert_eq!(goal_text(&under_min, "2026-12-01", time_goal).1, "20m/30m", "an under-goal short form");
+    assert_eq!(goal_text(&summary, "2026-12-02", time_goal).0, "4h 10m this week", "nothing today, this week");
+    assert_eq!(goal_text(&summary, "2026-12-01", pages_goal).0, "38 / 50 pages today", "under a page goal");
+    assert_eq!(goal_text(&summary, "2026-12-01", pages_goal).1, "38/50 pages", "its short form");
+    let met_pages = StatsSummary { today_pages: Some(50), ..summary.clone() };
+    assert_eq!(goal_text(&met_pages, "2026-12-01", pages_goal).0, "Goal met · 50 pages today");
+    assert_eq!(goal_text(&met_pages, "2026-12-01", pages_goal).1, "Goal met today");
+    let one_page = StatsSummary { today_pages: Some(1), ..summary.clone() };
+    assert_eq!(goal_text(&one_page, "2026-12-01", pages_goal).0, "1 / 50 pages today", "the noun follows the goal");
+    let unread_pages = StatsSummary { today_pages: Some(0), ..summary.clone() };
+    assert_eq!(
+        goal_text(&unread_pages, "2026-12-01", pages_goal).0,
+        "0 / 50 pages today",
+        "read by time, no pages yet"
+    );
+    assert_eq!(goal_text(&summary, "2026-12-02", pages_goal).0, "250 pages this week", "this week in pages");
+    assert_eq!(goal_text(&summary, "2026-12-02", pages_goal).1, "250p this week", "its short form");
+    assert_eq!(goal_text(&summary, "2026-12-07", pages_goal).0, "None this week", "a new week");
+    // A page goal set, but the summary has no pages yet (written before pages
+    // were kept): time, as with no goal.
+    let no_pages = StatsSummary { today_pages: None, week_pages: None, ..summary.clone() };
+    assert_eq!(goal_text(&no_pages, "2026-12-01", pages_goal).0, "38 min today", "no pages kept yet");
+    assert_eq!(goal_text(&no_pages, "2026-12-02", pages_goal).0, "4h 10m this week");
     let (store, root) = collection_fixture("stats-card")?;
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -196,6 +306,42 @@ fn the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking() -> anyhow::
 }
 
 #[test]
+fn the_stats_card_follows_a_goal_changed_in_settings_on_return() -> anyhow::Result<()> {
+    use crate::stats::Day;
+    let (store, root) = collection_fixture("stats-card-goal")?;
+    let today = Day::today().unwrap();
+    let written = crate::stats::store::StatsSummary {
+        version: 1,
+        date: today.to_string(),
+        today_secs: 20 * 60,
+        today_pages: Some(20),
+        week_start: today.monday().to_string(),
+        week_secs: 20 * 60,
+        week_pages: Some(20),
+    };
+    std::fs::create_dir_all(crate::stats::store::dir(&root))?;
+    crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
+    store.update_settings(|s| {
+        s.daily_reading_goal_mins = 30;
+        s.daily_reading_goal_pages = 50;
+    })?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    assert_eq!(books.home_view.stats_subtitle, "20m / 30m today", "with the minutes goal");
+    // The goal kind is switched under Home (Reading Stats was open over it):
+    // coming back rebuilds the subtitle from the settings as they now stand.
+    store.update_settings(|s| s.daily_goal_kind = crate::store::GoalKind::Pages)?;
+    with_cx(&t, screen, |cx| books.on_return(cx));
+    assert_eq!(books.home_view.stats_subtitle, "20 / 50 pages today", "with the page goal");
+    assert_eq!(books.home_view.stats_subtitle_short, "20/50 pages");
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     let (store, root) = collection_fixture("home-states")?;
     let t = Theme::for_dpi(300);
@@ -212,7 +358,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     let empty_notice = books.home_view.notice_rect;
     // Prompt draws inside the empty region above notice_rect.
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let gray = canvas.gray_data();
     let prompt_ink = (t.top_bar..books.home_view.notice_rect.y)
         .flat_map(|y| (t.margin..screen.right() - t.margin).map(move |x| gray[y as usize * 1272 + x as usize]))
@@ -252,22 +398,21 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     });
     // No books: both ways to get some. Choose folders opens Settings'
     // Library page alone, so Back comes back here.
-    for (button, opens) in [(books.home_view.transfer.rect(), None), (books.home_view.folders.rect(), Some("Library"))]
-    {
-        assert!(button.y > t.top_bar && button.bottom() < books.home_view.notice_rect.y);
-        with_cx(&t, screen, |cx| {
-            books.on_gesture(Gesture::Down(button.center()), cx);
-            let Action::Push(mut pushed) = books.on_gesture(Gesture::Tap(button.center()), cx) else {
-                panic!("{button:?} opens a screen")
-            };
-            if let Some(name) = opens {
-                assert_eq!(pushed.name(), name);
-                let back = Point::new(t.margin + t.target / 2 - t.mm(2.0), t.top_bar / 2);
-                pushed.on_gesture(Gesture::Down(back), cx);
-                assert!(matches!(pushed.on_gesture(Gesture::Tap(back), cx), Action::Pop));
-            }
-        });
-    }
+    let transfer = books.home_view.transfer.rect();
+    assert!(transfer.y > t.top_bar && transfer.bottom() < books.home_view.notice_rect.y);
+    with_cx(&t, screen, |cx| {
+        books.on_gesture(Gesture::Down(transfer.center()), cx);
+        assert!(matches!(books.on_gesture(Gesture::Tap(transfer.center()), cx), Action::Push(_)));
+    });
+    let folders = books.home_view.folders.rect();
+    assert!(folders.y > t.top_bar && folders.bottom() < books.home_view.notice_rect.y);
+    with_cx(&t, screen, |cx| {
+        books.on_gesture(Gesture::Down(folders.center()), cx);
+        assert!(matches!(
+            books.on_gesture(Gesture::Tap(folders.center()), cx),
+            Action::OpenSettings(Some(crate::screens::settings::PageId::Library))
+        ));
+    });
 
     // The shelf: two rows while nothing was opened, one under the first
     // book opened, gone with the second.
@@ -373,7 +518,7 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
             assert!(matches!(books.on_gesture(Gesture::Tap(old_stats), cx), Action::None), "{w}x{h}");
         });
         let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     }
 
     // With nothing in progress and Recent books off, Start reading stays hidden
@@ -394,8 +539,10 @@ fn home_settings_hide_recent_books_and_reading_stats() -> anyhow::Result<()> {
         version: 1,
         date: today.to_string(),
         today_secs: 15 * 60,
+        today_pages: Some(15),
         week_start: today.monday().to_string(),
         week_secs: 15 * 60,
+        week_pages: Some(15),
     };
     std::fs::create_dir_all(crate::stats::store::dir(&root))?;
     crate::store::atomic(&crate::stats::store::dir(&root).join("summary.json"), &written)?;
@@ -443,19 +590,19 @@ fn home_hero_cover_falls_back_then_upgrades_when_ready() -> anyhow::Result<()> {
     // First draw: hero PNG absent -> falls back to the 288x432 thumbnail and requests the hero once.
     let (_, mut text, mut icons) = renderers(1, 1);
     let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let (cw, ch) = (cover.w as u32, cover.h as u32);
     let cache_key = (key.clone(), cover.w, cover.h, Fit::Hero);
     assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 102);
     // Second draw before hero finishes does not duplicate the request.
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     assert!(books.thumbnails.take_hero_request().is_none());
 
     // Once the worker writes the hero PNG and notifies, the fallback entry is evicted and replaced.
     std::fs::create_dir_all(store.hero_cover_dir())?;
     image::GrayImage::from_pixel(cw, ch, image::Luma([221])).save(store.hero_cover_path(&key, cw, ch))?;
     books.thumbnails.hero_ready(&[(key.clone(), cw, ch)]);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     assert_eq!(books.thumbnails.images[&cache_key].cover.sample_pixel(cw / 2, ch / 2), 221);
     assert!(books.thumbnails.take_hero_request().is_none());
 
@@ -550,7 +697,7 @@ fn changing_library_folders_shows_scanning_on_home_library_card_until_new_scan_f
 
     // 2. With browsing_ready and existing counts > 0, adding a second folder
     // still shows "Scanning…" on both subtitle and fallback until the pass finishes.
-    books.index = index;
+    books.index = Arc::new(index);
     books.roots = old_roots.clone();
     books.scanned = Some(old_roots.clone());
     books.browsing_ready = true;
@@ -574,6 +721,31 @@ fn changing_library_folders_shows_scanning_on_home_library_card_until_new_scan_f
     assert_eq!(books.library_card_fallback(), "9 books");
 
     drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn home_notice_for_an_update_from_a_file_reads_differently() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("home-notice-file")?;
+    let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1272, 1696));
+    let mut books =
+        Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+    let file = crate::screens::update::sample_file(&[], &[], &[]);
+    let offer = file.found.update.as_ref().unwrap().offer.clone();
+    let mut notice_pixels = |file: Option<Arc<crate::update::FileOffer>>| {
+        books.notice = Some((offer.clone(), file));
+        let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        let r = books.home_view.notice_rect;
+        let gray = canvas.gray_data();
+        (r.y..r.bottom())
+            .flat_map(|y| (r.x..r.right()).map(move |x| gray[y as usize * 1272 + x as usize]))
+            .collect::<Vec<_>>()
+    };
+    let online = notice_pixels(None);
+    assert!(online.iter().any(|&p| p < PAPER), "the notice draws");
+    assert_ne!(notice_pixels(Some(file)), online, "from a file it says so");
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

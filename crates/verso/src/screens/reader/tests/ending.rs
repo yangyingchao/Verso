@@ -2,6 +2,7 @@
 //! the end sheet.
 
 use super::*;
+use crate::screens::reader::draw::bar_data;
 
 #[test]
 fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> anyhow::Result<()> {
@@ -11,7 +12,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     let store = r.store.clone();
     r.reading_speed(None, None);
     r.pages = 40;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let start = Instant::now();
     let mut clock = start;
     // Taps 30 s apart unless said otherwise; each turn reads 600 characters.
@@ -29,8 +30,24 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
         tap(&mut r, 550, 30);
     }
     assert_eq!(r.bars.speed.value(), None, "four samples aren't enough");
+    let shown = |r: &Reader| {
+        let d = bar_data(
+            &r.toc,
+            &r.metadata,
+            &r.page_map,
+            r.shown.as_deref(),
+            r.target,
+            r.pages,
+            &r.bars,
+            r.stable_pages(),
+            crate::i18n::L10n::english(),
+        );
+        (d.speed, d.speed_estimated)
+    };
+    assert_eq!(shown(&r), (Some(crate::reader::speed::TYPICAL_CHARS_PER_SEC), true), "a typical speed meanwhile");
     tap(&mut r, 550, 30);
     assert_eq!(r.bars.speed.value(), Some(20.0));
+    assert_eq!(shown(&r), (Some(20.0), false));
     assert_eq!(r.bars.speed.samples, 5);
     // Skimming and stepping away aren't samples.
     tap(&mut r, 550, 1);
@@ -75,7 +92,7 @@ fn forward_turns_measure_reading_speed_and_it_is_saved_and_carried_over() -> any
     assert_eq!(other.bars.speed.value(), Some(20.0));
     assert_eq!(other.bars.speed.samples, crate::reader::speed::ESTABLISHED);
     other.pages = 40;
-    other.laying_out = false;
+    other.layout = LayoutState::Idle { trying: false };
     at(clock, &theme, |cx| other.receive(Reply::Page(text_page(0)), cx));
     other.cache.insert(text_page(1), (0, 0));
     at(clock + Duration::from_secs(30), &theme, |cx| {
@@ -96,7 +113,7 @@ fn only_the_bare_page_is_timed_and_closing_writes_the_sitting() -> anyhow::Resul
     let (mut r, _commands) = test_reader("reading-stats");
     let store = r.store.clone();
     r.pages = 40;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let start = Instant::now();
     let unix = crate::update::unix_now();
     let moment = |secs: u64| Moment { mono: start + Duration::from_secs(secs), unix: unix + secs };
@@ -169,6 +186,7 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.receive(Reply::Error { generation: 1, message: "failed open".into() }, &mut cx);
     assert!(cx.toast.is_none(), "without a page, the error is shown once, by the screen itself");
@@ -188,8 +206,12 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
             progress: 2500,
             offset: None,
             images: false,
+            panels: false,
+            grid: false,
+            part_at: None,
             annotation_revision: 0,
             contrast: 0,
+            hinting: Default::default(),
             dark: false,
             annotations: vec![],
             painted: vec![],
@@ -199,15 +221,18 @@ fn failed_opens_keep_state_successful_presentation_unhides_keeps_finished_and_sa
     };
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: 1,
             metadata: Metadata::default(),
-            toc: Vec::new(),
+            toc: Default::default(),
             page_map: Default::default(),
             pages: 10,
             current: 0,
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
+            starts: vec![],
         },
         &mut cx,
     );
@@ -301,13 +326,20 @@ fn end_reader(name: &str, pages: usize, at: usize, saved: BookState) -> (Reader,
     r.rereading = saved.finished && saved.rereading;
     r.did_not_finish = saved.did_not_finish && !saved.finished;
     r.pages = pages;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = at;
     r.shown = Some(test_page(1, at));
     (r, commands)
 }
 
 fn tap_side(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action {
+    let action = tap_unpresented(r, theme, forward, next);
+    r.after_present();
+    action
+}
+
+/// `tap_side` without the frame reaching the screen.
+fn tap_unpresented(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action {
     r.cache.insert(test_page(1, next), (r.target, 0));
     let p = crate::geom::Point::new(if forward { 550 } else { 50 }, 400);
     let mut action = Action::None;
@@ -315,7 +347,6 @@ fn tap_side(r: &mut Reader, theme: &Theme, forward: bool, next: usize) -> Action
         r.on_gesture(Gesture::Down(p), cx);
         action = r.on_gesture(Gesture::Tap(p), cx);
     });
-    r.after_present();
     action
 }
 
@@ -355,26 +386,29 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     });
     not_marked(&mut r, "a jump the book thread finds");
     // A layout change that lands on the last page.
-    r.laying_out = true;
+    r.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
     r.target = 4;
     test_cx(&theme, |cx| r.receive(Reply::Page(test_page(1, 4)), cx));
     not_marked(&mut r, "a layout change");
     // Opening at the saved position on the last page.
     let (mut opened, _opened_commands) = end_reader("end-jumps-open", 5, 0, BookState::default());
     opened.shown = None;
-    opened.laying_out = true;
+    opened.layout = LayoutState::Running { trying: false, notice: Notice::Hidden };
     test_cx(&theme, |cx| {
         opened.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 1,
                 metadata: Metadata::default(),
-                toc: Vec::new(),
+                toc: Default::default(),
                 page_map: Default::default(),
                 pages: 5,
                 current: 4,
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -383,8 +417,25 @@ fn jumps_never_mark_the_book_and_a_forward_turn_onto_the_last_page_does() {
     opened.after_present();
     not_marked(&mut opened, "the position restored on open");
 
+    // The end sheet's mark waits for the sheet: a sleep before it showed
+    // drops both, so the bare page after waking marks nothing.
+    place(&mut r, 4);
+    tap_unpresented(&mut r, &theme, true, 4);
+    assert!(matches!(r.overlay, Overlay::End(_)));
+    r.on_sleep();
+    r.after_present();
+    assert!(!r.finished && !saved_state(&mut r).finished, "an unseen end sheet doesn't mark");
+    place(&mut r, 3);
+    r.save_pending = true;
+    // Like its position, the mark waits for the page to reach the screen:
+    // a sleep before then saves neither, the frame after waking both.
+    r.after_present();
+    tap_unpresented(&mut r, &theme, true, 4);
+    r.on_sleep();
+    let state = r.store.book("book");
+    assert!(!state.finished && state.page == 3, "nothing saved for an unseen page");
     // A forward turn onto the last page marks it, with nothing drawn but the page.
-    tap_side(&mut r, &theme, true, 4);
+    r.after_present();
     assert!(matches!(r.overlay, Overlay::None));
     let state = saved_state(&mut r);
     assert!(state.finished && !state.rereading && state.status_at > 0 && state.page == 4);
@@ -428,10 +479,22 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
         sheet.buttons()
     };
 
-    // Reached by a jump, so not yet marked: the tap past marks it.
+    // Without a snapshot-provided next_book, opening the sheet does not parse
+    // `library.json` on the UI thread.
     let (undo, _, next) = open(&mut r);
+    assert!(next.is_none() && r.next_book.is_none(), "never reads library.json on the UI thread");
+    tap_at(&mut r, &theme, undo.center());
+    r.next_book(crate::document::prelayout::next_in_folder(&index, &folder.join("Book 2.epub")).cloned());
+
+    // Reached by a jump, so not yet marked: the tap past marks it, once
+    // the sheet is on screen.
+    tap_unpresented(&mut r, &theme, true, 4);
+    assert!(!saved_state(&mut r).finished, "not before the sheet shows");
+    r.after_present();
+    let Overlay::End(sheet) = &r.overlay else { panic!("the sheet opens") };
+    let (undo, _, next) = sheet.buttons();
     assert!(next.is_some(), "the folder has a next book");
-    assert_eq!(r.next_book.clone().flatten().map(|b| b.metadata.title), Some("The Book 10".into()));
+    assert_eq!(r.next_book.as_ref().map(|b| b.metadata.title.as_str()), Some("The Book 10"));
     let marked = saved_state(&mut r);
     assert!(marked.finished && marked.status_at > 0);
     // Undo unmarks it and closes the sheet.
@@ -487,6 +550,13 @@ fn a_tap_past_the_last_page_opens_the_sheet_with_undo_next_and_home() {
     tap_at(&mut r, &theme, home.center());
     assert!(matches!(r.take_leave(), Leave::Home));
     assert!(r.store.book("book").finished, "saved on close");
+    drop(r);
+
+    // The user guide has no end sheet: forward on its last page does nothing.
+    let (mut r, _commands) = end_reader(name, 1, 0, BookState::default());
+    r.id = crate::guide::ID.into();
+    tap_side(&mut r, &theme, true, 0);
+    assert!(matches!(r.overlay, Overlay::None) && !r.finished);
     drop(r);
     remove_store(name);
 }
@@ -605,7 +675,7 @@ fn opening_notice_is_deferred_and_uses_one_full_ui_refresh_when_slow() {
     canvas.fill(119);
     let (mut text, mut icons, mut hints) =
         (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
     assert!(canvas.gray_data().iter().all(|&p| p == 119), "canvas left untouched during grace period");
     // When the 150 ms timer fires before page 0 arrives, it requests one full Ui refresh.
     let due = r.opening_notice_at.unwrap();
@@ -622,6 +692,7 @@ fn opening_notice_is_deferred_and_uses_one_full_ui_refresh_when_slow() {
         needs_redraw: &mut needs_redraw,
         swipe: &mut None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.on_tick(&mut cx);
     assert!(!r.waiting_for_open());
@@ -630,7 +701,7 @@ fn opening_notice_is_deferred_and_uses_one_full_ui_refresh_when_slow() {
     assert_eq!(forced, vec![crate::platform::Update { rect: r.screen, mode: RefreshMode::Ui }]);
     // The notice appears once, in the middle: no status line above it.
     canvas.fill(crate::ui::theme::PAPER);
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
     let status = (theme.mm(16.0) * r.screen.w) as usize..(theme.mm(26.0) * r.screen.w) as usize;
     assert!(canvas.gray_data()[status].iter().all(|&p| p == crate::ui::theme::PAPER));
     // If page 0 arrives before the deadline, the timer is cleared cleanly.
@@ -649,15 +720,18 @@ fn an_untitled_book_is_named_by_its_file() {
     let (mut r, _) = test_reader("untitled");
     r.book_path = Some("/books/Field Notes.pdf".into());
     let opened = |title: &str| Reply::Opened {
+        contents_pending: false,
         generation: 1,
         metadata: Metadata { title: title.into(), ..Metadata::default() },
-        toc: vec![],
+        toc: Default::default(),
         page_map: Default::default(),
         pages: 3,
         current: 0,
         part: 0,
         lost: false,
         pdf: None,
+        flows: vec![],
+        starts: vec![],
     };
     test_cx(&theme, |cx| r.receive(opened(""), cx));
     assert_eq!(r.metadata.title, "Field Notes");

@@ -1,4 +1,4 @@
-//! The page's rules as pure functions: search, order, row state and the
+//! The page's rules for search, order, row state and the
 //! large-download warning.
 use std::sync::Arc;
 
@@ -30,10 +30,11 @@ pub(crate) fn pack(id: &str, from: &str, to: &str, download: u64) -> Pack {
 }
 
 fn ids(packs: &[Pack], items: &[Item]) -> Vec<String> {
+    let l10n = L10n::default();
     items
         .iter()
         .map(|item| match item {
-            Item::Heading(h) => format!("# {h}"),
+            Item::Heading(h) => format!("# {}", l10n.t(h)),
             Item::Pack(i) => packs[*i].id.clone(),
         })
         .collect()
@@ -56,7 +57,7 @@ fn catalog() -> Vec<Pack> {
 #[test]
 fn search_matches_english_and_native_names_and_pair_codes() {
     let packs = catalog();
-    let found = |query| ids(&packs, &arrange(&packs, &[], query));
+    let found = |query| ids(&packs, &arrange(&packs, &[], query, L10n::english()));
     assert_eq!(found("German"), ["de", "de-en"]);
     assert_eq!(found("deutsch"), ["de", "de-en"]);
     assert_eq!(found("FRANCAIS"), ["fr-en"]);
@@ -69,6 +70,26 @@ fn search_matches_english_and_native_names_and_pair_codes() {
     assert_eq!(found("  ").len(), packs.len());
 }
 
+#[test]
+fn language_counts_prefer_saved_detection_then_tags_and_break_ties_by_code() -> anyhow::Result<()> {
+    use crate::library::language::{DETECTOR_VERSION, DetectedLanguage};
+    use crate::library::{LibraryIndex, selection_tests::book};
+    use crate::store::BookState;
+
+    let dir = tempfile::tempdir()?;
+    let store = Store::at(dir.path().to_owned());
+    let mut books: Vec<_> = (0..5).map(book).collect();
+    for (b, tag) in books.iter_mut().zip(["en", "ru", "fr", "de", "it"]) {
+        b.metadata.language = tag.into();
+    }
+    books[4].available = false;
+    store.save_library(&LibraryIndex { books, ..Default::default() })?;
+    let detected = DetectedLanguage { code: "ru".into(), reliable: true, version: DETECTOR_VERSION };
+    store.save_book("0", &BookState { language: Some(detected), ..Default::default() })?;
+    assert_eq!(book_languages(&store), ["ru", "de", "fr"]);
+    Ok(())
+}
+
 /// Packs for the books' languages come first, most books first, under a
 /// heading; the others follow A–Z by language, a language's own
 /// dictionaries before its translations. No books, no headings.
@@ -77,7 +98,7 @@ fn book_languages_come_first() {
     let packs = catalog();
     let order = |books: &[&str], query| {
         let books: Vec<String> = books.iter().map(|s| s.to_string()).collect();
-        ids(&packs, &arrange(&packs, &books, query))
+        ids(&packs, &arrange(&packs, &books, query, L10n::english()))
     };
     assert_eq!(order(&[], ""), ["en-thesaurus", "en-wiktionary", "fr-en", "de", "de-en", "ru-en"]);
     assert_eq!(
@@ -106,7 +127,8 @@ fn the_large_warning_starts_at_100_mb() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let message = |download| {
-        PackSheet::new(&t, screen, pack("en", "en", "en", download), RowState::Available, None, false).message
+        PackSheet::new(&t, screen, pack("en", "en", "en", download), RowState::Available, None, false, L10n::default())
+            .message
     };
     assert!(!is_large(&pack("en", "en", "en", LARGE - 1)) && is_large(&pack("en", "en", "en", LARGE)));
     assert!(!message(LARGE - 1).contains("large download"));
@@ -133,7 +155,7 @@ fn row_state_follows_the_catalog_and_installed_packs() {
     let state = |id: &str| {
         let offered = status.catalog.as_ref().unwrap().pack(id);
         let state = row_state(id, offered, &status);
-        (state.clone(), state_label(&state))
+        (state.clone(), state_label(&state, L10n::default()))
     };
     assert_eq!(state("en-wiktionary"), (RowState::Available, None));
     assert_eq!(state("de-en"), (RowState::Update, Some("Update".into())));
@@ -143,4 +165,73 @@ fn row_state_follows_the_catalog_and_installed_packs() {
     assert_eq!(state("ru-en"), (downloading, Some("Downloading 40%".into())));
     assert!(packs.iter().any(|p| p.id == "la-en"), "installed, no longer offered");
     assert_eq!(state("la-en").0, RowState::Installed);
+}
+
+/// Key down, move and tap on the keyboard lay out geometry without
+/// rebuilding rows; rows rebuild once when the debounced query changes.
+#[test]
+fn typing_rebuilds_rows_once_per_changed_query() {
+    use crate::geom::Point;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().to_owned());
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1272, 1696);
+    let mut page = GetDictionaries::new(&t, screen, store, Waker::new(|| {}));
+    page.packs = catalog();
+    page.items = arrange(&page.packs, &page.book_languages, &page.query, page.l10n);
+    page.rebuild_rows();
+    page.place(&t);
+    let baseline = page.row_rebuilds;
+
+    let with_cx = |f: &mut dyn FnMut(&mut EventCx)| {
+        let mut toast = None;
+        let mut needs_redraw = false;
+        let mut cx = EventCx {
+            theme: &t,
+            screen,
+            l10n: L10n::default(),
+            now: Instant::now(),
+            toast: &mut toast,
+            forced: &mut vec![],
+            needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+        };
+        f(&mut cx);
+    };
+
+    // Opening the keyboard lays out geometry without rebuilding rows.
+    let closed_bottom = page.list.rect().bottom();
+    let field_center = Point::new(screen.w / 2, page.field_rect_bottom(&t) - t.target / 2);
+    with_cx(&mut |cx| {
+        page.on_gesture(Gesture::Down(field_center), cx);
+        page.on_gesture(Gesture::Tap(field_center), cx);
+    });
+    assert!(page.keyboard.visible);
+    assert!(page.list.rect().bottom() < closed_bottom, "list shrinks above keyboard");
+    assert_eq!(page.row_rebuilds, baseline, "opening keyboard should not rebuild rows");
+
+    // Key down, move, tap on 'd' and 'e' ("de") don't rebuild until debounce.
+    let kb = page.keyboard.rect();
+    let key_d = Point::new(kb.x + kb.w * 6 / 20, kb.y + kb.h * 3 / 8);
+    let key_e = Point::new(kb.x + kb.w * 5 / 20, kb.y + kb.h / 8);
+    with_cx(&mut |cx| {
+        page.on_gesture(Gesture::Down(key_d), cx);
+        page.on_gesture(Gesture::Move(Point::new(key_d.x + 1, key_d.y)), cx);
+        for p in [key_d, key_e] {
+            page.on_gesture(Gesture::Down(p), cx);
+            page.on_gesture(Gesture::Tap(p), cx);
+        }
+    });
+    assert_eq!(page.field.value(), "de");
+    assert_eq!(page.row_rebuilds, baseline, "key events should not rebuild rows");
+
+    with_cx(&mut |cx| {
+        cx.now += SEARCH_DEBOUNCE;
+        page.on_tick(cx);
+    });
+    assert_eq!(page.row_rebuilds, baseline + 1, "debounced query change rebuilds once");
+    assert_eq!(page.list.rows.len(), 2);
 }

@@ -11,6 +11,8 @@
 pub mod export;
 pub mod import;
 pub mod lua;
+#[cfg(test)]
+mod model_tests;
 pub mod worker;
 use crate::{
     document::TextRange,
@@ -28,8 +30,8 @@ use std::{
 pub struct Annotation {
     pub version: u32,
     /// Serialized only for bookmarks, so highlight records keep the exact
-    /// bytes they were written with: `Collection::commit` compares existing
-    /// record files byte for byte.
+    /// bytes they were written with: older builds' `Collection::commit`
+    /// compares existing record files byte for byte.
     #[serde(default, skip_serializing_if = "Kind::is_highlight")]
     pub kind: Kind,
     /// How a highlight is drawn; left out at the default for the same
@@ -273,6 +275,13 @@ impl Annotation {
         let id = digest(format!("{}:{nanos}:{style:?}:{color:?}", self.id).as_bytes());
         Self { id, style, color, ..self.clone() }
     }
+    /// The same highlight with a different range, quotation, chapter and book
+    /// fingerprint: a new record, like `with_note`.
+    pub fn with_range(&self, range: TextRange, quotation: String, chapter: String, fingerprint: &str) -> Self {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let id = digest(format!("{}:{nanos}:{}:{}", self.id, range.start.0, range.end.0).as_bytes());
+        Self { id, range, quotation, chapter, fingerprint: fingerprint.to_owned(), ..self.clone() }
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -325,7 +334,10 @@ impl Collection {
                 a.version == 1 && a.id == *id && a.book == book,
                 "unsupported or inconsistent annotation record (left untouched)"
             );
-            raw.insert(id.clone(), file_bytes);
+            // What Verso writes for it, not the file's bytes: a record written
+            // another way (another build, a hand edit) is still this record,
+            // and later commits compare against what the collection holds.
+            raw.insert(id.clone(), serde_json::to_vec(&a)?);
             records.push(a);
         }
         Ok((Self { manifest, records }, raw))
@@ -720,6 +732,23 @@ mod tests {
         assert_eq!(restored.records.iter().map(|a| a.kind).collect::<Vec<_>>(), [Kind::Highlight, Kind::Bookmark]);
         assert!(restored.records[1].quotation.is_empty() && restored.records[1].range.end.0.is_empty());
         restored.commit(&store, "book")?;
+
+        // The same highlight written another way (defaults spelled out, keys
+        // in another order, a field from a newer build) is the record loaded,
+        // not a collision: saving the book's other edits works, and its file
+        // stays as it is.
+        let other = br#"{"version":1,"id":"other","book":"book","fingerprint":"content","kind":"highlight","style":"highlight","color":"yellow","range":{"start":"a","end":"b"},"quotation":"a quote","created":"2026-11-15","chapter":"Chapter","note":null,"provenance":null,"newer":1}"#;
+        std::fs::write(store.annotation_dir().join("other.json"), other)?;
+        let mut manifest = Manifest { version: 1, records: vec!["first".into(), "other".into()], ..Default::default() };
+        atomic(&store.annotation_dir().join("book-book.json"), &manifest)?;
+        let (mut c, mut known) = Collection::load_with_bytes(&store, "book")?;
+        let edited = c.records[0].with_note(None);
+        c.replace("first", edited.clone());
+        c.commit_known(&store, "book", &mut known)?;
+        c.commit(&store, "book")?;
+        assert_eq!(std::fs::read(store.annotation_dir().join("other.json"))?, other, "its file untouched");
+        manifest.records[0] = edited.id;
+        assert_eq!(Collection::load(&store, "book")?.manifest.records, manifest.records);
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

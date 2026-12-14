@@ -1,12 +1,26 @@
 //! One service per Store family, with independent cancellable client mailboxes.
 //! Discovery is lazy; edits and durable writes share the lookup command queue.
+//!
+//! A lookup probes, per dictionary in order, an all-Han window's split word
+//! first (bidirectional maximum matching), then the context spans (longest
+//! covering or forward phrase; architecture.md §5 "Lookup"), answered from
+//! the same memo, then the tapped word alone: exact, base forms, and — as a
+//! second pass over the dictionaries that missed — compound parts. The
+//! first definition found is published at once; the rest follow without
+//! replacing it.
+//!
+//! Deleting a native dictionary (`Command::Delete`, for the web app and the
+//! Kindle screen) also runs here: rescan to close its handles, remove the
+//! files with the `.ifo` last (a failure leaves it listed), forget it in
+//! every set, rescan.
 use super::{
-    Catalog, Dictionary, Entry, Hits, Source, SourceStatus,
+    COMPANION_EXTS, Catalog, ContextWindow, Dictionary, Entry, Hits, Source, SourceStatus,
     downloads::{self, Folder},
     forms::{self, WordForms, WordFormsStatus},
     sets::{DEFAULT, Edit, Preferences, Selection, Set},
 };
 use super::{Probe, dictzip::Definitions};
+use crate::i18n::L10n;
 use crate::{
     platform::Waker,
     store::{Store, atomic_bytes, default_dictionary_folders},
@@ -18,6 +32,7 @@ use std::sync::{
     mpsc,
 };
 use verso_dict::{Lexicon, is_han};
+use std::time::Duration;
 use verso_update::Pack;
 
 /// Shown when a matched entry can't be read; details live in management.
@@ -38,13 +53,16 @@ type LexiconSlot = Arc<RwLock<Option<(Selection, Arc<Lexicon>)>>>;
 /// reader. Removed once word selection is verified.
 type LexiconReport = Arc<Mutex<Option<String>>>;
 
-/// How a base-form definition was found, for the line above it.
+/// How a base-form or compound-part definition was found, for the line
+/// above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BaseForms {
     /// The query as submitted, which the lookup field may no longer show.
     pub query: String,
-    /// Distinct base forms shown, from one to three.
+    /// Distinct base forms shown, from one to three, or the two parts.
     pub count: usize,
+    /// The entries are the parts of a compound query, modifier first.
+    pub parts: bool,
 }
 
 /// The outcome of a lookup. Discovery problems are not states: they arrive as
@@ -53,7 +71,8 @@ pub struct BaseForms {
 pub enum State {
     Definition {
         entries: Vec<Entry>,
-        /// Present only when the definition is for base forms of the query.
+        /// Present only when the definition is for base forms or parts of
+        /// the query.
         base_forms: Option<BaseForms>,
     },
     Missing,
@@ -67,6 +86,13 @@ pub enum State {
 pub struct Match {
     pub dictionary: String,
     pub hits: Hits,
+    /// The text this dictionary matched: the query, or a longer span of the
+    /// lookup's context.
+    pub query: String,
+    /// The context units it covers; `None` for a lookup without context.
+    /// Each dictionary finds its own longest match, so this can differ
+    /// between matches.
+    pub units: Option<std::ops::Range<usize>>,
 }
 impl Match {
     pub fn headwords(&self) -> Vec<String> {
@@ -81,7 +107,6 @@ impl Match {
 }
 #[derive(Clone)]
 struct Session {
-    query: String,
     active_set: String,
     /// The query's word-form languages, for retrying a failed read.
     form_languages: Vec<String>,
@@ -103,8 +128,8 @@ pub struct Reply {
     pub dictionaries: Vec<Dictionary>,
     /// The native source first, then external folders in configured order.
     pub sources: Vec<Source>,
-    /// Source and configuration problems, readable as they are.
-    pub warnings: Vec<String>,
+    /// Source and configuration problems; the screen words them.
+    pub warnings: Vec<Warning>,
     pub selected: Option<String>,
     pub sets: Vec<Set>,
     pub active_set: String,
@@ -113,13 +138,14 @@ pub struct Reply {
     pub word_forms: Vec<WordFormsStatus>,
     /// `None` answers a catalog request.
     pub state: Option<State>,
-    pub save_error: Option<String>,
+    pub save_error: Option<PrefsError>,
 }
 enum Command {
     Lookup {
         request: Request,
         query: String,
         selection: Selection,
+        context: Option<ContextWindow>,
         rescan: bool,
     },
     Catalog {
@@ -160,6 +186,15 @@ enum Command {
         id: String,
         done: mpsc::Sender<Result<(), String>>,
     },
+    /// Deletes one native dictionary's files. `done` answers a caller that
+    /// waits (the web app); a screen requests it like `Retry` and gets the
+    /// catalog by mailbox, so either or both may be set.
+    Delete {
+        request: Option<Request>,
+        set: String,
+        dictionary: String,
+        done: Option<mpsc::Sender<Result<String, DeleteError>>>,
+    },
     Rescan,
     Flush(mpsc::Sender<Result<(), String>>),
     Stop,
@@ -198,6 +233,17 @@ pub struct Service {
 }
 /// A screen's client, not a separate thread. Its replies and cancellation are
 /// private; a Settings catalog can never replace a reader lookup.
+/// How long closing a book or quitting waits for dictionary edits to save.
+pub const FLUSH_WAIT: Duration = Duration::from_secs(2);
+
+/// What a bounded flush found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flushed {
+    Saved,
+    /// The thread is still busy; the edits stay queued behind it.
+    StillSaving,
+}
+
 pub struct Worker {
     service: Arc<Service>,
     mailbox: Arc<Mailbox>,
@@ -207,21 +253,51 @@ pub struct Worker {
     looked_up: AtomicBool,
 }
 
+/// A source or configuration problem. The worker keeps these across
+/// replies, so it hands over what went wrong and the screen words it in
+/// the language it draws in: a language switch never shows the old one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Warning {
+    /// The dictionary folder settings couldn't be read.
+    FolderSettings(String),
+    /// A folder the user added isn't there.
+    FolderAbsent(PathBuf),
+    /// A folder holds more dictionaries than Verso reads.
+    FolderLimit(PathBuf),
+    /// New dictionaries couldn't be added to the sets.
+    SetsNotAdded(PrefsError),
+    /// The preference file couldn't be read.
+    PrefsUnreadable(String),
+    /// Error detail shown as it is (an unreadable folder, a dictionary's
+    /// read error).
+    Plain(String),
+}
+impl Warning {
+    pub fn text(&self, l10n: L10n) -> String {
+        let folder = |path: &Path| path.display().to_string();
+        match self {
+            Self::FolderSettings(e) => l10n.fmt("dicts-warn-folder-settings", &[("error", e.as_str().into())]),
+            Self::FolderAbsent(path) => l10n.fmt("dicts-warn-folder-absent", &[("folder", folder(path).into())]),
+            Self::FolderLimit(path) => l10n.fmt("dicts-warn-folder-limit", &[("folder", folder(path).into())]),
+            Self::SetsNotAdded(e) => l10n.fmt("dicts-warn-sets-not-added", &[("error", e.text(l10n).into())]),
+            Self::PrefsUnreadable(e) => l10n.fmt("dicts-warn-prefs-unreadable", &[("error", e.as_str().into())]),
+            Self::Plain(text) => text.clone(),
+        }
+    }
+}
+
 /// Source and configuration problems worth showing. An absent native or
 /// default folder is an ordinary empty installation; an absent folder the
 /// user added is reported.
-pub fn warnings(sources: &[Source], config_error: Option<&str>) -> Vec<String> {
+pub fn warnings(sources: &[Source], config_error: Option<&str>) -> Vec<Warning> {
     let defaults = default_dictionary_folders();
-    let config = config_error
-        .map(|e| format!("Dictionary folder settings couldn't be read, so only Verso's folder is searched. {e}"));
+    let config = config_error.map(|e| Warning::FolderSettings(e.to_owned()));
     let sources = sources.iter().filter_map(|s| match &s.status {
         SourceStatus::Available => None,
         SourceStatus::Absent if s.native || s.downloads || defaults.contains(&s.root) => None,
-        SourceStatus::Absent => Some(format!("{} is not available.", s.root.display())),
-        SourceStatus::Unreadable(e) => Some(e.clone()),
-        SourceStatus::LimitReached => {
-            Some(format!("{} has too many files; some dictionaries may be missing.", s.root.display()))
-        }
+        SourceStatus::Absent => Some(Warning::FolderAbsent(s.root.clone())),
+        SourceStatus::Unreadable(e) => Some(Warning::Plain(e.clone())),
+        SourceStatus::LimitReached => Some(Warning::FolderLimit(s.root.clone())),
     });
     config.into_iter().chain(sources).collect()
 }
@@ -236,7 +312,7 @@ struct Inner {
     /// The last discovered catalog. When stale it is only used to apply
     /// preference changes, never published.
     catalog: Catalog,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
     fresh: bool,
     /// Indexes opened since the last discovery, kept across lookups: a file
     /// handle each, so a search no longer reopens and revalidates every
@@ -248,9 +324,9 @@ struct Inner {
     /// The one open definitions file, for the dictionary last shown; it keeps
     /// up to eight decompressed blocks. Closing the lookup releases it.
     definitions: Option<(String, Definitions)>,
-    save_error: Option<String>,
-    /// The query that failed in each dictionary, with its word-form languages.
-    failed_queries: std::collections::HashMap<String, (String, Vec<String>)>,
+    save_error: Option<PrefsError>,
+    /// The query that failed in each dictionary.
+    failed_queries: std::collections::HashMap<String, FailedQuery>,
     /// Base-form analyzers; packs and Hunspell dictionaries open on first use.
     word_forms: WordForms,
     /// Chinese words for the current book context, shared with clients.
@@ -260,6 +336,9 @@ struct Inner {
     /// The preference file exists but couldn't be read or parsed. Automatic
     /// saves then leave it alone; the user's next change replaces it.
     prefs_error: Option<String>,
+    /// The problems behind "Search incomplete" as last logged, so a lookup
+    /// logs them only when they change.
+    logged_problems: Vec<String>,
 }
 /// Absent preferences are empty; an unreadable or invalid file is an error.
 fn read_preferences(path: &std::path::Path) -> anyhow::Result<(Preferences, bool)> {
@@ -268,29 +347,69 @@ fn read_preferences(path: &std::path::Path) -> anyhow::Result<(Preferences, bool
     }
     Preferences::parse(&super::bounded_read(path, PREFERENCES_LIMIT)?)
 }
-fn preference_bytes(preferences: &Preferences) -> anyhow::Result<Vec<u8>> {
-    let bytes = serde_json::to_vec(preferences)?;
-    anyhow::ensure!(
-        bytes.len() <= PREFERENCES_LIMIT,
-        "Dictionary preferences exceed the 1 MiB limit. Remove unused sets or forget missing dictionaries first."
-    );
+/// Why the preferences couldn't be saved. The worker keeps it across
+/// replies, so the screen words it, like `Warning`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrefsError {
+    /// Over `PREFERENCES_LIMIT`.
+    TooBig,
+    /// Error detail shown as it is.
+    Other(String),
+}
+impl PrefsError {
+    pub fn text(&self, l10n: L10n) -> String {
+        match self {
+            Self::TooBig => l10n.t("dicts-err-prefs-too-big").into_owned(),
+            Self::Other(e) => e.clone(),
+        }
+    }
+}
+fn preference_bytes(preferences: &Preferences) -> Result<Vec<u8>, PrefsError> {
+    let bytes = serde_json::to_vec(preferences).map_err(|e| PrefsError::Other(e.to_string()))?;
+    if bytes.len() > PREFERENCES_LIMIT {
+        return Err(PrefsError::TooBig);
+    }
     Ok(bytes)
 }
-/// Reopen files and repeat the failed query (including base forms), so an
-/// error disappears only after the operation that failed can succeed.
+/// A lookup that failed in a dictionary.
+struct FailedQuery {
+    query: String,
+    /// Its word-form languages.
+    languages: Vec<String>,
+    /// It failed while looking for compound parts, which only run after
+    /// every dictionary missed the word and its base forms.
+    parts: bool,
+}
+/// Reopen files and repeat the failed query (including base forms, and
+/// compound parts if they failed), so an error disappears only after the
+/// operation that failed can succeed.
 fn retry_read(
     dictionary: &Dictionary,
     cache: &std::path::Path,
-    query: Option<&(String, Vec<String>)>,
+    failed: Option<&FailedQuery>,
     word_forms: &mut WordForms,
     current: &impl Fn() -> bool,
 ) -> anyhow::Result<()> {
     let mut backend = super::Backend::open(&dictionary.path, cache, current)?;
-    if let Some((query, languages)) = query
+    if let Some(FailedQuery { query, languages, parts }) = failed
         && backend.lookup(query)?.is_empty()
-        && let Some(forms) = word_forms.candidates(languages, query)
     {
-        backend.lookup_forms(&forms, current)?;
+        let found = match word_forms.candidates(languages, query) {
+            Some(forms) => !backend.lookup_forms(&forms, current)?.0.is_empty(),
+            None => false,
+        };
+        if !found
+            && *parts
+            && let Some(language) = forms::compound::language(languages)
+        {
+            let languages = [language.to_owned()];
+            backend.lookup_parts(
+                query,
+                language,
+                &mut |head| word_forms.loaded_candidates(&languages, head),
+                current,
+            )?;
+        }
     }
     Ok(())
 }
@@ -368,7 +487,7 @@ impl Inner {
                                 self.save();
                             }
                         }
-                        Err(e) => self.warnings.push(format!("New dictionaries couldn't be added to sets. {e:#}")),
+                        Err(e) => self.warnings.push(Warning::SetsNotAdded(e)),
                     }
                 }
                 self.fresh = true;
@@ -380,19 +499,48 @@ impl Inner {
     /// Writes the whole preference file, replacing a damaged one.
     fn save(&mut self) {
         self.save_error = preference_bytes(&self.preferences)
-            .and_then(|bytes| atomic_bytes(&self.prefs_path, &bytes))
-            .err()
-            .map(|e| format!("{e:#}"));
+            .and_then(|bytes| atomic_bytes(&self.prefs_path, &bytes).map_err(|e| PrefsError::Other(format!("{e:#}"))))
+            .err();
         if self.save_error.is_none() {
             self.prefs_error = None;
         }
     }
+    /// After a failed read, reads the file again before an edit or a retried
+    /// save replaces it. `true` when it reads now: what was changed in
+    /// memory was chosen on the defaults shown in its place, so it is dropped
+    /// along with a failed save of it, and the user makes it again.
+    fn reread(&mut self) -> bool {
+        if self.prefs_error.is_none() {
+            return false;
+        }
+        let pending = self.save_error.take();
+        self.load();
+        if self.prefs_error.is_none() {
+            return true;
+        }
+        self.save_error = pending;
+        false
+    }
+    /// Retries a failed save, unless the file it would replace reads again.
+    fn retry_save(&mut self) -> Result<(), String> {
+        if self.save_error.is_none() {
+            return Ok(());
+        }
+        if self.reread() {
+            return Err(self.store.l10n().t("dicts-err-prefs-reread").into_owned());
+        }
+        self.save();
+        self.save_error.as_ref().map_or(Ok(()), |e| Err(e.text(self.store.l10n())))
+    }
     /// A size rejection leaves both the accepted settings and saved file alone.
     /// I/O failures still retain the accepted edit for a later flush retry.
     fn edit_preferences(&mut self, edit: Edit) -> anyhow::Result<()> {
+        // A damaged file may have been a passing read failure, even after an
+        // earlier edit's save failed too.
+        anyhow::ensure!(!self.reread(), self.store.l10n().t("dicts-err-prefs-reread"));
         let mut candidate = self.preferences.clone();
         candidate.edit(edit)?;
-        preference_bytes(&candidate)?;
+        preference_bytes(&candidate).map_err(|e| anyhow::anyhow!(e.text(self.store.l10n())))?;
         self.preferences = candidate;
         self.save();
         Ok(())
@@ -415,7 +563,7 @@ impl Inner {
                         self.preferences = candidate;
                         self.save();
                     }
-                    Err(e) => log::warn!("dictionary {}: not added to a set: {e:#}", pack.id),
+                    Err(e) => log::warn!("dictionary {}: not added to a set: {}", pack.id, e.text(L10n::english())),
                 }
             }
         });
@@ -444,163 +592,39 @@ impl Inner {
         self.discover(alive);
         result
     }
+    /// Deletes one dictionary in Verso's own folder: closes its files, drops
+    /// its index cache, forgets it in every set, and rescans, so nothing
+    /// keeps a handle on the deleted files (which matters on FUSE). A pack's
+    /// dictionaries are in the downloads folder, not native, and refuse.
+    fn delete_dictionary(&mut self, id: &str, alive: &impl Fn() -> bool) -> Result<String, DeleteError> {
+        if !self.discover(alive) {
+            return Err(DeleteError::Unreadable);
+        }
+        let Some(dict) = self.catalog.dictionaries.iter().find(|d| d.id == id).cloned() else {
+            return Err(DeleteError::NotFound);
+        };
+        if !self.catalog.sources.get(dict.source).is_some_and(|s| s.native) {
+            return Err(DeleteError::NotNative);
+        }
+        self.close(id);
+        // Rescan even after a failure: files may already have moved.
+        let result = delete_dictionary_files(&dict, &self.store.dictionary_dir(), &self.store.dictionary_cache())
+            .map_err(|e| DeleteError::Failed(e.to_string()));
+        if result.is_ok() && self.prefs_error.is_none() {
+            // Forget only fails for an unknown set, and it names Default.
+            let _ = self.preferences.edit(Edit::Forget { set: DEFAULT.into(), dictionary: id.to_owned() });
+            self.save();
+        }
+        self.fresh = false;
+        self.discover(alive);
+        result
+            .inspect_err(|e| log::warn!("dictionary {}: deleting {}: {}", id, dict.path.display(), e))
+            .map(|()| dict.name.clone())
+    }
     fn apply_set(&mut self, set: &str) {
         let set = self.preferences.set(set);
         self.active_set = set.id.clone();
         set.apply(&mut self.catalog.dictionaries);
-    }
-    /// Search every enabled index in set order, keeping only compact index
-    /// hits; opening another dictionary later never repeats the search.
-    ///
-    /// Publish the first usable definition as soon as it is ready, while
-    /// counting other dictionaries. Long searches also publish preparation
-    /// progress after `PROGRESS_DELAY`; more matches alone wait for the
-    /// final count to keep e-ink redraws few.
-    fn lookup_session(&mut self, request: &Request, query: &str, book_language: &str, current: &impl Fn() -> bool) {
-        use std::{cell::RefCell, time::Instant};
-        let started = Instant::now();
-        let languages = self.preferences.set(&self.active_set).form_languages(book_language, query);
-        // Matches live only in the session; publications copy them.
-        *request.mailbox.session.lock().unwrap() = Some(Session {
-            query: query.into(),
-            active_set: self.active_set.clone(),
-            form_languages: languages.clone(),
-            matches: Vec::new(),
-            revision: request.revision,
-        });
-        let ids: Vec<_> = self.catalog.dictionaries.iter().filter(|d| !d.disabled).map(|d| d.id.clone()).collect();
-        log::debug!("dictionary search started: set {}, {} enabled", self.active_set, ids.len());
-        let state = if self.catalog.dictionaries.is_empty() {
-            State::Missing
-        } else if ids.is_empty() {
-            State::Disabled
-        } else {
-            State::NoResult
-        };
-        // Built once; the loop updates only the fields a search changes.
-        let snapshot = RefCell::new(Reply { complete: false, ..self.reply(request.id, None, Some(state)) });
-        let matches =
-            || request.mailbox.session.lock().unwrap().as_ref().map(|s| s.matches.clone()).unwrap_or_default();
-        // (selected, preparing) as last published.
-        let shown = RefCell::new(None);
-        let publish_snapshot = |first_definition: bool| {
-            let valid = current();
-            if valid && (first_definition || started.elapsed() >= PROGRESS_DELAY) {
-                let snapshot = snapshot.borrow();
-                let key = (snapshot.selected.clone(), snapshot.preparing.clone());
-                if shown.borrow().as_ref() != Some(&key) {
-                    publish(request, Reply { matches: matches(), ..snapshot.clone() }, current);
-                    *shown.borrow_mut() = Some(key);
-                }
-            }
-            valid
-        };
-        let progress = || publish_snapshot(false);
-        // Generated on the first miss, once per query, so a pack opens only
-        // when a dictionary lacks the exact word.
-        let mut forms: Option<Option<forms::Candidates>> = None;
-        if verso_dict::query_fits(query) {
-            for id in ids {
-                if !progress() {
-                    return;
-                }
-                let preparing = || snapshot.borrow_mut().preparing = Some(id.clone());
-                // Opened once; `probes` is borrowed alone so word forms stay usable.
-                let outcome = self.open_probe(&id, &progress, &preparing).map(|_| ()).and_then(|()| {
-                    let probe = self.probes.get_mut(&id).expect("opened above");
-                    if !probe.displayable() {
-                        return Ok(Hits { records: vec![], forms: None });
-                    }
-                    let hits = probe.find(query, &progress)?;
-                    if !hits.records.is_empty() {
-                        return Ok(hits);
-                    }
-                    let forms = forms.get_or_insert_with(|| {
-                        let generating = Instant::now();
-                        // After a definition is shown, a later dictionary's
-                        // base forms don't wait for a Hunspell dictionary to load.
-                        let forms = if snapshot.borrow().selected.is_some() {
-                            self.word_forms.loaded_candidates(&languages, query)
-                        } else {
-                            self.word_forms.candidates(&languages, query)
-                        };
-                        log::debug!(
-                            "dictionary query: languages {languages:?}, {} generated candidates in {:?}",
-                            forms.as_ref().map_or(0, forms::Candidates::count),
-                            generating.elapsed()
-                        );
-                        forms
-                    });
-                    let Some(forms) = forms else { return Ok(hits) };
-                    let checking = Instant::now();
-                    let hits = probe.find_forms(forms, &progress);
-                    log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
-                    hits
-                });
-                snapshot.borrow_mut().preparing = None;
-                if !current() {
-                    return;
-                }
-                let mut first_definition = false;
-                match outcome {
-                    Ok(hits) => {
-                        // A readable index clears an earlier failure, as before
-                        // sessions; an unreadable entry below records it again.
-                        self.clear_error(&id);
-                        if !hits.records.is_empty() {
-                            let matched = Match { dictionary: id.clone(), hits };
-                            // Only the first usable definition is rendered during search.
-                            if snapshot.borrow().selected.is_none() {
-                                match self.render_match(&matched, query, current) {
-                                    Ok(definition) => {
-                                        log::debug!("dictionary first definition: {:?}", started.elapsed());
-                                        let mut snapshot = snapshot.borrow_mut();
-                                        snapshot.selected = Some(id.clone());
-                                        snapshot.state = Some(definition);
-                                        first_definition = true;
-                                    }
-                                    Err(error) if current() => self.read_error(&id, query, &languages, error),
-                                    Err(_) => return,
-                                }
-                            }
-                            if let Some(session) = request.mailbox.session.lock().unwrap().as_mut() {
-                                session.matches.push(matched);
-                            }
-                        }
-                    }
-                    Err(error) => self.read_error(&id, query, &languages, error),
-                }
-                // Keep the snapshot's errors in step without cloning the catalog.
-                let error = self.catalog.dictionaries.iter().find(|d| d.id == id).and_then(|d| d.error.clone());
-                if let Some(d) = snapshot.borrow_mut().dictionaries.iter_mut().find(|d| d.id == id) {
-                    d.error = error;
-                }
-                if first_definition && !publish_snapshot(true) {
-                    return;
-                }
-            }
-        }
-        if !current() {
-            return;
-        }
-        let mut reply = snapshot.into_inner();
-        reply.complete = true;
-        reply.matches = matches();
-        // Every match failed to render: show the first one's error page, not
-        // a miss next to a nonzero count.
-        if reply.selected.is_none()
-            && let Some(first) = reply.matches.first()
-        {
-            reply.selected = Some(first.dictionary.clone());
-            reply.state = Some(State::Error(UNREADABLE.into()));
-        }
-        log::debug!(
-            "dictionary search complete: {:?}, {} matches, set {}",
-            started.elapsed(),
-            reply.matches.len(),
-            self.active_set
-        );
-        publish(request, reply, current);
     }
     /// Opens (building if needed) the index of every dictionary that some
     /// set searches, the word-form packs, and the Hunspell dictionary the
@@ -707,61 +731,6 @@ impl Inner {
         *self.lexicon_report.lock().unwrap() = Some(text);
         *self.lexicon.write().unwrap() = Some((selection.clone(), lexicon));
     }
-    #[cfg(test)]
-    fn lookup(&mut self, query: &str, current: &impl Fn() -> bool) -> (Option<String>, State) {
-        self.lookup_language(query, "", current)
-    }
-    #[cfg(test)]
-    fn lookup_language(&mut self, query: &str, language: &str, current: &impl Fn() -> bool) -> (Option<String>, State) {
-        let mailbox = Arc::new(Mailbox {
-            result: Mutex::new(None),
-            ready: Condvar::new(),
-            session: Mutex::new(None),
-            latest: AtomicU64::new(0),
-            waker: Waker::new(|| {}),
-        });
-        let request = Request { id: 0, mailbox: mailbox.clone(), revision: 0 };
-        self.lookup_session(&request, query, language, current);
-        let Some(reply) = mailbox.result.lock().unwrap().take() else { return (None, State::NoResult) };
-        (reply.selected, reply.state.unwrap())
-    }
-    fn path(&self, id: &str) -> anyhow::Result<std::path::PathBuf> {
-        let dictionary = self.catalog.dictionaries.iter().find(|d| d.id == id);
-        Ok(dictionary.ok_or_else(|| anyhow::anyhow!("Dictionary disappeared"))?.path.clone())
-    }
-    /// The dictionary's open index, opening (and if needed building) it once.
-    fn open_probe(
-        &mut self,
-        id: &str,
-        current: &impl Fn() -> bool,
-        preparing: &impl Fn(),
-    ) -> anyhow::Result<&mut Probe> {
-        if !self.probes.contains_key(id) {
-            let probe = Probe::open_progress(&self.path(id)?, &self.store.dictionary_cache(), current, preparing)?;
-            self.probes.insert(id.into(), probe);
-        }
-        Ok(self.probes.get_mut(id).unwrap())
-    }
-    fn render_match(&mut self, matched: &Match, query: &str, current: &impl Fn() -> bool) -> anyhow::Result<State> {
-        let id = &matched.dictionary;
-        self.open_probe(id, current, &|| {})?;
-        if self.definitions.as_ref().is_none_or(|(open, _)| open != id) {
-            self.definitions = None;
-            self.definitions = Some((id.clone(), super::open_definitions(&self.path(id)?)?));
-        }
-        let definitions = &mut self.definitions.as_mut().unwrap().1;
-        let entries = self.probes[id].render(definitions, matched.hits.records.clone())?;
-        Ok(State::Definition {
-            entries,
-            base_forms: matched.hits.forms.map(|count| BaseForms { query: query.into(), count }),
-        })
-    }
-    fn clear_error(&mut self, id: &str) {
-        self.failed_queries.remove(id);
-        if let Some(d) = self.catalog.dictionaries.iter_mut().find(|d| d.id == id) {
-            d.error = None;
-        }
-    }
     /// Closes the dictionary's files, so its next use reopens and revalidates them.
     fn close(&mut self, id: &str) {
         self.probes.remove(id);
@@ -770,23 +739,19 @@ impl Inner {
             self.definitions = None;
         }
     }
-    fn read_error(&mut self, id: &str, query: &str, form_languages: &[String], error: anyhow::Error) {
-        self.close(id);
-        self.failed_queries.insert(id.into(), (query.into(), form_languages.to_vec()));
-        if let Some(d) = self.catalog.dictionaries.iter_mut().find(|d| d.id == id) {
-            d.error = Some(format!("{error:#}"));
-        }
-    }
 
     /// A catalog reply: everything management shows, including the per-file
-    /// preparation check that lookups never need.
+    /// preparation check that lookups never need. An open index is prepared,
+    /// so only the others are hashed.
     fn catalog_reply(&mut self, id: u64) -> Reply {
         let cache = self.store.dictionary_cache();
         let unprepared = self
             .catalog
             .dictionaries
             .iter()
-            .filter(|d| d.error.is_none() && !verso_dict::Index::prepared(&d.path, &cache))
+            .filter(|d| {
+                d.error.is_none() && !self.probes.contains_key(&d.id) && !verso_dict::Index::prepared(&d.path, &cache)
+            })
             .map(|d| d.id.clone())
             .collect();
         let missing = self
@@ -814,12 +779,7 @@ impl Inner {
                 .warnings
                 .iter()
                 .cloned()
-                .chain(self.prefs_error.as_ref().map(|e| {
-                    format!(
-                        "Dictionary preferences couldn't be read, so every dictionary is on, in the order found. \
-                     Changing a dictionary replaces the saved preferences. {e}"
-                    )
-                }))
+                .chain(self.prefs_error.clone().map(Warning::PrefsUnreadable))
                 .collect(),
             selected,
             sets: self.preferences.sets.clone(),
@@ -848,13 +808,13 @@ impl Inner {
         let Some(session) = session.filter(|s| current() && s.revision == request.revision) else { return };
         let Some(matched) = session.matches.iter().find(|m| m.dictionary == dictionary) else { return };
         self.apply_set(&session.active_set);
-        let state = match self.render_match(matched, &session.query, current) {
+        let state = match self.render_match(matched, current) {
             Ok(state) => {
                 self.clear_error(&dictionary);
                 state
             }
             Err(error) if current() => {
-                self.read_error(&dictionary, &session.query, &session.form_languages, error);
+                self.read_error(&dictionary, &matched.query, &session.form_languages, matched.hits.parts, error);
                 State::Error(UNREADABLE.into())
             }
             Err(_) => return,
@@ -873,7 +833,7 @@ impl Inner {
         let error = if let Edit::Forget { dictionary, .. } = &edit
             && self.catalog.dictionaries.iter().any(|d| d.id == *dictionary)
         {
-            Some("Only a missing dictionary can be forgotten. Rescan first.".into())
+            Some(self.store.l10n().t("dicts-err-forget-present").into_owned())
         } else {
             self.edit_preferences(edit).err().map(|e| e.to_string())
         };
@@ -901,6 +861,10 @@ impl Inner {
                 return;
             }
             d.error = result.err().map(|e| format!("{e:#}"));
+            match &d.error {
+                Some(e) => log::warn!("dictionary {dictionary}: retry failed: {e}"),
+                None => log::info!("dictionary {dictionary}: readable again"),
+            }
             if d.error.is_none() {
                 self.failed_queries.remove(dictionary);
                 if let Ok(info) = super::Info::read(&d.path) {
@@ -958,6 +922,7 @@ impl Service {
                     lexicon: lexicon_written,
                     lexicon_report: report_written,
                     prefs_error: None,
+                    logged_problems: Vec::new(),
                 };
                 downloads::recover(&Folder::new(inner.store.dictionary_downloads_dir()));
                 inner.load();
@@ -1005,11 +970,25 @@ impl Service {
                             let result = inner.remove_pack(&id, &alive);
                             let _ = done.send(result.map_err(|e| format!("{e:#}")));
                         }
-                        Command::Flush(done) => {
-                            if inner.save_error.is_some() {
-                                inner.save();
+                        Command::Delete { request, set, dictionary, done } => {
+                            let result = inner.delete_dictionary(&dictionary, &alive);
+                            if let Some(request) = &request {
+                                // The deletion itself completed above; only the
+                                // screen's own newer request cancels the reply.
+                                let current = || is_current(request);
+                                if current() {
+                                    inner.apply_set(&set);
+                                    let mut reply = inner.catalog_reply(request.id);
+                                    reply.change_error = result.as_ref().err().map(|e| e.text(inner.store.l10n()));
+                                    publish(request, reply, &current);
+                                }
                             }
-                            let _ = done.send(inner.save_error.clone().map_or(Ok(()), Err));
+                            if let Some(done) = done {
+                                let _ = done.send(result);
+                            }
+                        }
+                        Command::Flush(done) => {
+                            let _ = done.send(inner.retry_save());
                         }
                         Command::Edit { request, edit } => inner.edit(&request, edit, &alive, &|| is_current(&request)),
                         Command::Retry { request, set, dictionary } => {
@@ -1025,7 +1004,7 @@ impl Service {
                                 publish(&request, inner.catalog_reply(request.id), &current);
                             }
                         }
-                        Command::Lookup { request, query, selection, rescan } if is_current(&request) => {
+                        Command::Lookup { request, query, selection, context, rescan } if is_current(&request) => {
                             let folders_revision = inner.store.dictionary_folder_revision.clone();
                             let folders = folders_revision.load(Ordering::Relaxed);
                             let current = || {
@@ -1039,7 +1018,7 @@ impl Service {
                             if inner.ensure_catalog(rescan, &current) {
                                 let set = inner.preferences.choose(&selection, query).id.clone();
                                 inner.apply_set(&set);
-                                inner.lookup_session(&request, query, &selection.language, &current);
+                                inner.lookup_session(&request, query, &selection.language, context.as_ref(), &current);
                             }
                         }
                         Command::Lookup { .. } => {}
@@ -1091,6 +1070,17 @@ impl Service {
         self.send(Command::Remove { id: id.into(), done: tx });
         rx.recv()?.map_err(anyhow::Error::msg)
     }
+    /// Deletes one native dictionary on the worker thread and waits until
+    /// it's gone and forgotten in every set, answering with its name.
+    /// Searches running now are cancelled.
+    pub(crate) fn delete(&self, id: &str) -> Result<String, DeleteError> {
+        let (tx, rx) = mpsc::channel();
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.send(Command::Delete { request: None, set: String::new(), dictionary: id.into(), done: Some(tx) });
+        // A stopped service drops the command without answering; that's
+        // not the installed dictionaries being unreadable.
+        rx.recv().map_err(|_| DeleteError::Stopped)?
+    }
     /// Triggers a catalog rescan on the worker thread without tying it to a
     /// short-lived client mailbox.
     pub(crate) fn rescan(&self) {
@@ -1098,6 +1088,105 @@ impl Service {
         self.send(Command::Rescan);
     }
 }
+/// Removes a native dictionary's companion files and its index cache. When
+/// no other dictionary shares its folder, its `res/` goes too and empty
+/// folders are pruned up to the dictionaries root. The `.ifo` (or `.ifo.gz`)
+/// goes last: it is what discovery lists the dictionary by, so a removal
+/// that fails part way leaves a listed dictionary that can be deleted
+/// again, not hidden leftovers.
+fn delete_dictionary_files(dict: &Dictionary, dict_root: &Path, cache: &Path) -> anyhow::Result<()> {
+    let Some(base) = super::basename(&dict.path) else {
+        anyhow::bail!("no dictionary files to remove for {}", dict.path.display());
+    };
+    for ext in COMPANION_EXTS.iter().filter(|ext| !matches!(**ext, "ifo" | "ifo.gz")) {
+        let path = super::sibling(&base, ext);
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            anyhow::bail!("{}: {e}", path.display());
+        }
+    }
+    for ext in ["ifo", "ifo.gz"] {
+        let path = super::sibling(&base, ext);
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            anyhow::bail!("{}: {e}", path.display());
+        }
+    }
+    super::remove_cache(&dict.path, cache);
+    if let Some(parent) = dict.path.parent()
+        && parent != dict_root
+        && parent.starts_with(dict_root)
+        && !folder_has_other_dictionary(parent)
+    {
+        let res_dir = parent.join("res");
+        if res_dir.is_dir() {
+            let _ = std::fs::remove_dir_all(&res_dir);
+        }
+        prune_empty_dirs(parent, dict_root);
+    }
+    Ok(())
+}
+
+/// True also when the folder can't be listed, so a shared `res/` stays.
+fn folder_has_other_dictionary(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return true };
+    entries.flatten().any(|e| e.path().is_file() && super::basename(&e.path()).is_some())
+}
+
+fn prune_empty_dirs(start: &Path, stop_at: &Path) {
+    let mut current = start;
+    while current != stop_at && current.starts_with(stop_at) {
+        if std::fs::remove_dir(current).is_err() {
+            break;
+        }
+        let Some(parent) = current.parent() else { break };
+        current = parent;
+    }
+}
+
+/// Why a native dictionary wasn't deleted, kept typed so the web app can
+/// answer 404/403/500 and a screen can show the failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeleteError {
+    /// No dictionary has this id.
+    NotFound,
+    /// Only a dictionary in Verso's own folder can be deleted.
+    NotNative,
+    /// The installed dictionaries couldn't be read to find it.
+    Unreadable,
+    /// The dictionary service stopped before answering.
+    Stopped,
+    /// Deleting its files failed; the detail is technical text.
+    Failed(String),
+}
+impl DeleteError {
+    pub fn text(&self, l10n: L10n) -> String {
+        match self {
+            Self::NotFound => l10n.t("dicts-err-delete-missing").into_owned(),
+            Self::NotNative => l10n.t("dicts-err-delete-not-native").into_owned(),
+            Self::Unreadable => {
+                l10n.fmt("dicts-err-delete-failed", &[("error", l10n.t("dicts-err-delete-read-detail").into())])
+            }
+            Self::Stopped => l10n.t("dicts-err-delete-stopped").into_owned(),
+            Self::Failed(error) => l10n.fmt("dicts-err-delete-failed", &[("error", error.as_str().into())]),
+        }
+    }
+}
+impl std::fmt::Display for DeleteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound => write!(f, "Dictionary not found."),
+            Self::NotNative => write!(f, "Only dictionaries in Verso's folder can be deleted."),
+            Self::Unreadable => write!(f, "Couldn't read the installed dictionaries."),
+            Self::Stopped => write!(f, "The dictionary service stopped."),
+            Self::Failed(error) => write!(f, "{error}"),
+        }
+    }
+}
+impl std::error::Error for DeleteError {}
+
 fn publish(request: &Request, reply: Reply, current: &dyn Fn() -> bool) {
     if current() {
         *request.mailbox.result.lock().unwrap() = Some(reply);
@@ -1136,7 +1225,20 @@ impl Worker {
     pub fn lookup(&self, query: String, rescan: bool) -> u64 {
         self.lookup_in(query, rescan, Selection::default())
     }
+    #[cfg(test)]
     pub fn lookup_in(&self, query: String, rescan: bool, selection: Selection) -> u64 {
+        self.lookup_context(query, rescan, selection, None)
+    }
+    /// A lookup of `query`, the selected unit of `context` (a long-press in
+    /// the book), that prefers the longest dictionary match around it. A
+    /// dragged selection or a typed query has no context.
+    pub fn lookup_context(
+        &self,
+        query: String,
+        rescan: bool,
+        selection: Selection,
+        context: Option<ContextWindow>,
+    ) -> u64 {
         if rescan {
             self.service.revision.fetch_add(1, Ordering::Relaxed);
         }
@@ -1144,7 +1246,7 @@ impl Worker {
         let request = self.request();
         *self.mailbox.session.lock().unwrap() = None;
         let id = request.id;
-        self.service.send(Command::Lookup { request, query, selection, rescan });
+        self.service.send(Command::Lookup { request, query, selection, context, rescan });
         id
     }
     pub fn catalog(&self, rescan: bool) -> u64 {
@@ -1171,6 +1273,20 @@ impl Worker {
         let request = self.request();
         let id = request.id;
         self.service.send(Command::Retry { request, set: set.into(), dictionary: dictionary.into() });
+        id
+    }
+    /// Deletes a dictionary in Verso's own folder; the catalog reply (with
+    /// any failure as `change_error`) follows like `retry`'s.
+    pub fn delete(&self, set: &str, dictionary: &str) -> u64 {
+        self.service.revision.fetch_add(1, Ordering::Relaxed);
+        let request = self.request();
+        let id = request.id;
+        self.service.send(Command::Delete {
+            request: Some(request),
+            set: set.into(),
+            dictionary: dictionary.into(),
+            done: None,
+        });
         id
     }
     pub fn revision(&self) -> u64 {
@@ -1234,18 +1350,33 @@ impl Worker {
         *self.mailbox.session.lock().unwrap() = None;
         self.service.send(Command::Release);
     }
-    /// Waits until every edit sent so far is saved, retrying a failed save.
-    /// With none pending and the last save fine it returns at once: closing
-    /// a book must not wait behind a Hunspell load or a pack install, which
-    /// can't be cancelled.
-    pub fn flush(&self) -> anyhow::Result<()> {
+    /// Waits up to `timeout` until every edit sent so far is saved, retrying
+    /// a failed save. With none pending and the last save fine it returns at
+    /// once. The thread may be busy with a Hunspell load, a pack install or
+    /// removal, or a scan, none of which can be cancelled, so the wait is
+    /// bounded: on `StillSaving` the edits stay queued and are saved once the
+    /// thread gets to them, as long as the app keeps running.
+    pub fn flush_within(&self, timeout: Duration) -> anyhow::Result<Flushed> {
         self.cancel();
         if self.service.unsaved.load(Ordering::SeqCst) == 0 && !self.service.save_failed.load(Ordering::SeqCst) {
-            return Ok(());
+            return Ok(Flushed::Saved);
         }
         let (tx, rx) = mpsc::channel();
         self.service.send(Command::Flush(tx));
-        rx.recv()?.map_err(|e| anyhow::anyhow!("Couldn't save dictionary preferences: {e}"))
+        match rx.recv_timeout(timeout) {
+            Ok(result) => {
+                result.map_err(|e| anyhow::anyhow!("Couldn't save dictionary preferences: {e}"))?;
+                Ok(Flushed::Saved)
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(Flushed::StillSaving),
+            Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("dictionary worker stopped before saving"),
+        }
+    }
+    /// Waits however long the save takes.
+    #[cfg(test)]
+    pub fn flush(&self) -> anyhow::Result<()> {
+        assert_eq!(self.flush_within(Duration::MAX)?, Flushed::Saved);
+        Ok(())
     }
 }
 impl Drop for Worker {
@@ -1256,6 +1387,8 @@ impl Drop for Worker {
         }
     }
 }
+
+mod lookup;
 
 #[cfg(test)]
 mod tests;

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::library::discovery::{self, COUNT_CAP, Discovery, Folder};
 use crate::platform::Waker;
 use crate::screens::EventCx;
@@ -30,9 +31,13 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{List, ListEvent, Pager, PagerEvent, Row};
 
 /// The status line under the rows: up to three lines of small text
-/// ([`NO_BOOKS`] and [`loose_text`] are the longest).
+/// ([`no_books_text`] and [`loose_text`] are the longest).
 pub const STATUS_MM: f32 = 12.0;
-pub const NO_BOOKS: &str = "No books on this Kindle yet. Verso opens EPUB, PDF, FB2, TXT, comics and Markdown, but not Amazon’s AZW3, KFX or MOBI books. Send some over Wi-Fi from a computer or phone.";
+
+pub fn no_books_text(l10n: L10n) -> String {
+    let dev = crate::platform::device_name();
+    l10n.fmt("folder-choice-no-books", &[("device", dev.into())])
+}
 
 /// A folder list was saved (or `VERSO_BOOKS` sets one).
 fn saved(settings: &Settings) -> bool {
@@ -46,15 +51,13 @@ pub fn chosen_folders(store: &Store) -> Vec<PathBuf> {
 }
 
 /// The status line for books loose in the storage root.
-pub fn loose_text(books: usize) -> String {
-    let books = match books {
-        1 => "1 book is".to_owned(),
-        n if n >= COUNT_CAP => "1,000+ books are".to_owned(),
-        n => format!("{n} books are"),
-    };
-    format!(
-        "{books} loose at the top of the Kindle, outside any folder, where Verso doesn’t look. Move them into a folder over USB, or with Files in Wi-Fi transfer."
-    )
+pub fn loose_text(books: usize, l10n: L10n) -> String {
+    let dev = crate::platform::device_name();
+    if books >= COUNT_CAP {
+        l10n.fmt("folder-choice-loose-cap", &[("device", dev.into())])
+    } else {
+        l10n.fmt("folder-choice-loose", &[("count", books.into()), ("device", dev.into())])
+    }
 }
 
 /// A row.
@@ -69,6 +72,7 @@ struct Listed {
 pub struct FolderChoice {
     store: Store,
     waker: Waker,
+    l10n: L10n,
     rows: Vec<Listed>,
     /// The ticked folders: the saved list, plus folders found with books
     /// while `auto_tick` holds, until `unsaved` is cleared.
@@ -94,7 +98,7 @@ pub struct FolderChoice {
 
 impl FolderChoice {
     /// Starts the walk; [`place`](Self::place) it before drawing.
-    pub fn new(t: &Theme, store: Store, waker: Waker, tick_found: bool) -> Self {
+    pub fn new(t: &Theme, store: Store, waker: Waker, tick_found: bool, l10n: L10n) -> Self {
         let overridden = Store::library_folders_overridden();
         let mut this = Self {
             folders: chosen_folders(&store),
@@ -105,6 +109,7 @@ impl FolderChoice {
                 .map(|k| k.join("settings.reader.lua")),
             store,
             waker,
+            l10n,
             rows: Vec::new(),
             unsaved: false,
             discovery: None,
@@ -202,22 +207,23 @@ impl FolderChoice {
 
     fn refresh(&mut self, t: &Theme) {
         let editable = !Store::library_folders_overridden();
+        let l10n = self.l10n;
         let rows = self
             .rows
             .iter()
             .map(|r| {
                 let count = r.books.map(|n| match n {
-                    0 => "No books".to_owned(),
-                    1 => "1 book".to_owned(),
-                    n if n >= COUNT_CAP => "1,000+ books".to_owned(),
-                    n => format!("{n} books"),
+                    0 => l10n.t("folder-choice-zero-books").into_owned(),
+                    n if n >= COUNT_CAP => l10n.t("folder-choice-cap-books").into_owned(),
+                    n => l10n.count("folder-choice-books-count", n),
                 });
+                let home_lbl = l10n.t("folder-choice-koreader-home");
                 let sub = match (r.koreader_home, count) {
-                    (true, Some(count)) => format!("KOReader’s home folder · {count}"),
-                    (true, None) => "KOReader’s home folder".to_owned(),
+                    (true, Some(count)) => format!("{home_lbl} · {count}"),
+                    (true, None) => home_lbl.into_owned(),
                     (false, count) => count.unwrap_or_default(),
                 };
-                let mut row = Row::new(display_folder(&r.path)).sub(sub).toggle(self.ticked(&r.path));
+                let mut row = Row::new(display_folder(&r.path, l10n)).sub(sub).toggle(self.ticked(&r.path));
                 row.enabled = editable;
                 row
             })
@@ -250,13 +256,14 @@ impl FolderChoice {
     fn status_text(&self) -> Option<String> {
         let root_chosen = self.root.as_ref().is_some_and(|root| self.ticked(root));
         if Store::library_folders_overridden() {
-            Some("Library folders are set by VERSO_BOOKS.".into())
+            Some(self.l10n.t("folder-overridden").into_owned())
         } else if self.discovery.is_some() {
-            Some("Looking for books on this Kindle…".into())
+            let dev = crate::platform::device_name();
+            Some(self.l10n.fmt("folder-choice-looking", &[("device", dev.into())]))
         } else if self.loose > 0 && !root_chosen {
-            Some(loose_text(self.loose))
+            Some(loose_text(self.loose, self.l10n))
         } else if self.no_books() {
-            Some(NO_BOOKS.into())
+            Some(no_books_text(self.l10n))
         } else {
             None
         }
@@ -280,7 +287,7 @@ impl FolderChoice {
         }
         if let Err(e) = self.store.save_library_folders(self.folders.clone()) {
             log::error!("saving library folders: {e:#}");
-            cx.toast("Couldn't save library folders", None);
+            cx.toast(cx.l10n.t("folder-save-library-error"), None);
             self.folders = chosen_folders(&self.store);
         }
     }
@@ -301,14 +308,17 @@ impl FolderChoice {
                 }
             }
             if !left.iter().any(|f| f.starts_with(&outer)) {
-                cx.toast(format!("It’s inside {}, which is chosen", display_folder(&outer)), None);
+                cx.toast(
+                    cx.l10n.fmt("folder-choice-inside-chosen", &[("folder", display_folder(&outer, cx.l10n).into())]),
+                    None,
+                );
                 return;
             }
             left
         } else if self.ticked(&path) {
             let left: Vec<PathBuf> = self.folders.iter().filter(|f| !f.starts_with(&path)).cloned().collect();
             if left.is_empty() {
-                cx.toast("Keep at least one folder", None);
+                cx.toast(cx.l10n.t("folder-choice-keep-one"), None);
                 return;
             }
             left
@@ -343,6 +353,12 @@ impl FolderChoice {
             self.refresh(cx.theme);
         }
         changed
+    }
+
+    /// What shows pressed: the pager's arrows and the row held.
+    #[allow(clippy::type_complexity)]
+    pub fn visual_state(&self) -> ((usize, Option<usize>, bool), (usize, usize, bool, bool, bool)) {
+        (self.list.visual_state(), self.pager.visual_state())
     }
 
     /// Pages and switches; true when it took the gesture.
@@ -413,6 +429,7 @@ mod tests {
             needs_redraw: &mut false,
             swipe: &mut None,
             dark: false,
+            l10n: L10n::default(),
         };
         f(&mut cx)
     }
@@ -427,7 +444,7 @@ mod tests {
 
     /// A choice walking `root` (and no KOReader), placed on the screen.
     fn choice(store: &Store, t: &Theme, root: &Path, tick_found: bool) -> FolderChoice {
-        let mut c = FolderChoice::new(t, store.clone(), Waker::new(|| {}), tick_found);
+        let mut c = FolderChoice::new(t, store.clone(), Waker::new(|| {}), tick_found, L10n::default());
         (c.root, c.koreader_settings) = (Some(root.to_path_buf()), None);
         c.reload(t);
         c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, t);
@@ -459,6 +476,7 @@ mod tests {
             needs_redraw: &mut false,
             swipe: &mut None,
             dark: false,
+            l10n: L10n::default(),
         };
         c.toggle(i, &mut cx);
         toast.map(|t| t.text)
@@ -513,7 +531,7 @@ mod tests {
         assert!(c.ticked(&root.join("More/Inner")), "inside a ticked folder");
         assert_eq!(
             toggle(&mut c, &t, "More/Inner"),
-            Some(format!("It’s inside {}, which is chosen", display_folder(&root.join("More"))))
+            Some(format!("It’s inside {}, which is chosen", display_folder(&root.join("More"), L10n::default())))
         );
         assert_eq!(saved(), [books.clone(), root.join("More")]);
         Ok(())
@@ -532,7 +550,7 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let saved = || store.settings().library_folders.unwrap_or_default();
         let (docs, books) = (root.join("documents"), root.join("Books"));
-        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), true);
+        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), true, L10n::default());
         (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua.clone()));
         c.reload(&t);
         c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
@@ -555,7 +573,7 @@ mod tests {
         // Settings (tick_found = false): unchosen folders stay listed after
         // KOReader's home (/mnt/us) arrives, and widening + narrowing works.
         store.save_library_folders(vec![docs.clone()])?;
-        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), false);
+        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), false, L10n::default());
         (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua.clone()));
         c.reload(&t);
         c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
@@ -567,7 +585,7 @@ mod tests {
 
         // Skipped setup (no saved folders, tick_found = false) also keeps all rows.
         let fresh_store = Store::at(dir.path().join("data-skipped"));
-        let mut c = FolderChoice::new(&t, fresh_store.clone(), Waker::new(|| {}), false);
+        let mut c = FolderChoice::new(&t, fresh_store.clone(), Waker::new(|| {}), false, L10n::default());
         (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua.clone()));
         c.reload(&t);
         c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
@@ -579,7 +597,7 @@ mod tests {
         // More/Inner ticked).
         epubs(&root.join("More/Inner"), 1)?;
         store.save_library_folders(vec![books.clone(), root.join("More/Inner")])?;
-        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), false);
+        let mut c = FolderChoice::new(&t, store.clone(), Waker::new(|| {}), false, L10n::default());
         (c.root, c.koreader_settings) = (Some(root.clone()), Some(lua));
         c.reload(&t);
         c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
@@ -597,7 +615,7 @@ mod tests {
         let empty_lua = empty_dir.path().join("settings.reader.lua");
         std::fs::write(&empty_lua, format!("return {{\n    [\"home_dir\"] = \"{}\",\n}}\n", empty_root.display()))?;
         let empty_store = Store::at(empty_dir.path().join("data"));
-        let mut c = FolderChoice::new(&t, empty_store.clone(), Waker::new(|| {}), true);
+        let mut c = FolderChoice::new(&t, empty_store.clone(), Waker::new(|| {}), true, L10n::default());
         (c.root, c.koreader_settings) = (Some(empty_root.clone()), Some(empty_lua));
         c.reload(&t);
         c.place(SCREEN, Rect::new(0, SCREEN.h, SCREEN.w, 100), 0, &t);
@@ -617,7 +635,7 @@ mod tests {
         let store = Store::at(dir.path().join("data"));
         let status = |c: &FolderChoice| c.status_text().unwrap_or_default();
         let c = choice(&store, &t, &root, true);
-        assert!(c.no_books() && status(&c) == NO_BOOKS);
+        assert!(c.no_books() && status(&c) == no_books_text(L10n::default()));
         // Markdown files count as books too.
         std::fs::write(root.join("Other/notes.md"), b"# Notes")?;
         let c = choice(&store, &t, &root, true);
@@ -628,8 +646,8 @@ mod tests {
         std::fs::write(root.join("Loose.epub"), b"")?;
         std::fs::write(root.join("Other.pdf"), b"")?;
         let c = choice(&store, &t, &root, false);
-        assert_eq!(status(&c), loose_text(2));
-        assert!(loose_text(2).starts_with("2 books are loose"));
+        assert_eq!(status(&c), loose_text(2, L10n::default()));
+        assert!(loose_text(2, L10n::default()).starts_with("2 books are loose"));
         store.save_library_folders(vec![root.clone()])?;
         let mut c = choice(&store, &t, &root, false);
         assert!(c.status_text().is_none());

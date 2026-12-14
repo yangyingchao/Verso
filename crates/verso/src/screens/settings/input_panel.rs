@@ -1,8 +1,11 @@
 //! A panel for typing one value on a settings page: a heading, the field,
 //! Cancel and Save, above the keyboard. The page owns what is typed: it
 //! applies each input, checks the value and saves it.
+use std::borrow::Cow;
+
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::platform::TextInput;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, PAPER, Theme};
@@ -19,10 +22,12 @@ pub(super) enum PanelEvent {
 
 pub(super) struct InputPanel {
     screen: Rect,
-    heading: &'static str,
-    placeholder: &'static str,
+    heading: Cow<'static, str>,
+    placeholder: Cow<'static, str>,
     /// Opens on the symbols layer, whose first row is the digits.
     numbers: bool,
+    /// The field is drawn masked (a password): set before `open`.
+    masked: bool,
     pub(super) open: bool,
     pub(super) field: TextField,
     field_rect: Rect,
@@ -36,23 +41,27 @@ impl InputPanel {
         t: &Theme,
         screen: Rect,
         layouts: &[KeyboardLayout],
-        heading: &'static str,
-        placeholder: &'static str,
+        heading: impl Into<Cow<'static, str>>,
+        placeholder: impl Into<Cow<'static, str>>,
+        l10n: L10n,
     ) -> Self {
+        let heading = heading.into();
+        let placeholder = placeholder.into();
         let mut keyboard = Keyboard::new(layouts);
-        keyboard.set_submit("Save");
+        keyboard.set_submit(l10n.t("action-save"));
         keyboard.place(screen, t);
         let mut this = Self {
             screen,
             heading,
-            placeholder,
+            placeholder: placeholder.clone(),
             numbers: false,
+            masked: false,
             open: false,
             field: TextField::new(placeholder),
             field_rect: Rect::default(),
             keyboard,
-            cancel: Button::new("Cancel", ButtonKind::Secondary),
-            save: Button::new("Save", ButtonKind::Primary),
+            cancel: Button::new(l10n.t("action-cancel"), ButtonKind::Secondary),
+            save: Button::new(l10n.t("action-save"), ButtonKind::Primary),
         };
         this.place(t);
         this
@@ -61,6 +70,12 @@ impl InputPanel {
     /// For a number: the keyboard opens on its digits.
     pub(super) fn numbers(mut self) -> Self {
         self.numbers = true;
+        self
+    }
+
+    /// For a password: the field draws dots, never the typed value.
+    pub(super) fn masked(mut self) -> Self {
+        self.masked = true;
         self
     }
 
@@ -81,7 +96,8 @@ impl InputPanel {
     /// Opens with `value` typed, holding at most `limit` characters.
     pub(super) fn open(&mut self, t: &Theme, value: &str, limit: usize) {
         self.open = true;
-        self.field = TextField::new(self.placeholder);
+        self.field = TextField::new(self.placeholder.clone());
+        self.field.masked = self.masked;
         self.field.limit = Some(limit);
         self.field.focused = true;
         self.field.place(self.field_rect);
@@ -106,7 +122,7 @@ impl InputPanel {
         cx.fill(panel, PAPER);
         cx.hline(panel.y, panel.x, panel.right(), t.border, INK);
         cx.line(
-            self.heading,
+            &self.heading,
             t.heading,
             Rect::new(panel.x + t.margin, panel.y + t.mm(3.0), panel.w - 2 * t.margin, t.mm(9.0)),
             HAlign::Left,
@@ -133,10 +149,22 @@ impl InputPanel {
         }
     }
 
-    /// The panel's touch targets and keyboard, for `screens/fit_tests.rs`.
+    /// The panel's touch targets and keyboard, and its submit key's label,
+    /// for `screens/fit_tests.rs`.
     #[cfg(test)]
-    pub(super) fn fit_parts(&self, name: &'static str) -> crate::ui::fit::Parts {
+    pub(super) fn fit_parts(
+        &self,
+        name: &'static str,
+        text: &mut crate::gfx::TextRenderer,
+        t: &Theme,
+        l10n: L10n,
+    ) -> Vec<crate::ui::fit::Parts> {
+        use crate::ui::fit::Parts;
         let targets = [self.field_rect, self.cancel.rect(), self.save.rect()];
-        crate::ui::fit::Parts::new(name, self.screen, targets).keyboard(self.keyboard.rect())
+        let (key, needed) = self.keyboard.submit_fit(text, l10n, t);
+        vec![
+            Parts::new(name, self.screen, targets).keyboard(self.keyboard.rect()),
+            Parts::new("Panel keyboard submit key", self.screen, []).title(key, needed),
+        ]
     }
 }

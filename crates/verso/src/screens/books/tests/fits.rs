@@ -77,13 +77,13 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     let draw_px = |books: &mut Books| {
         let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
         canvas.fill(PAPER);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         canvas.gray_data()[sample.1 as usize * 1272 + sample.0 as usize]
     };
 
     assert_eq!(draw_px(&mut books), INK_FILL, "number badge draws in Title sort");
-    let first_id = books.books[0].id.clone();
-    let second_id = books.books[1].id.clone();
+    let first_id = books.shown_book(0).unwrap().id.clone();
+    let second_id = books.shown_book(1).unwrap().id.clone();
     with_cx(&t, screen, |cx| books.start_selection(Target::Book(first_id), cx));
     assert_eq!(draw_px(&mut books), 0xcc, "number badge hides during multi-select");
     // Carrying hides the selection tick and shows the number badge again.
@@ -98,6 +98,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     books.apply_folder_changes(&mut EventCx {
         theme: &t,
         screen,
+        l10n: L10n::default(),
         now: std::time::Instant::now(),
         toast: &mut None,
         forced: &mut forced,
@@ -118,7 +119,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
         let normal_right = books.header.right();
         assert_eq!(normal_right, books.sort_button.rect().x - t.mm(1.5));
 
-        let id = books.books[0].id.clone();
+        let id = books.shown_book(0).unwrap().id.clone();
         books.start_selection(Target::Book(id.clone()), cx);
         assert!(!books.show_sort());
         assert_eq!(books.header.right(), books.pager.rect().x - t.mm(3.0));
@@ -127,7 +128,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
         assert_eq!(books.header.right(), normal_right);
 
         // Narrow to a single-page search (pager hidden): header reaches the right margin.
-        let unique_title = books.books[0].metadata.title.clone();
+        let unique_title = books.shown_book(0).unwrap().metadata.title.clone();
         books.search.as_mut().unwrap().field.edit(&TextInput::Insert(unique_title));
         books.apply_search(cx);
         assert!(!books.pager.visible(), "single-page search");
@@ -181,12 +182,12 @@ fn list_view_keeps_the_first_item_sizes_rows_by_content_and_loads_no_covers() ->
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     for folder in [None, Some("/books/F00")] {
         with_cx(&t, screen, |cx| books.navigate(folder.map(PathBuf::from), cx));
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         assert!(books.previews.get(std::path::Path::new("/books/F00")).is_none(), "{folder:?}");
         assert!(books.thumbnails.images.is_empty() && books.thumbnails.requests.is_empty(), "{folder:?}");
         assert!(books.neighbour_covers(&t).is_empty(), "{folder:?}");
     }
-    let book = &books.books[0];
+    let book = books.shown_book(0).unwrap();
     let warm = WarmResult {
         seq: books.warm_seq,
         page: 0,
@@ -221,6 +222,18 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         )?;
     }
     store.rebuild_home_summary(&index)?;
+    // One catalogue saved, so the Catalogs icon is in the tray throughout
+    // the sweep below.
+    store.update_catalogs(|catalogs| {
+        catalogs.push(crate::store::Catalog {
+            id: "fit".into(),
+            name: "Fit catalogue".into(),
+            url: "http://127.0.0.1/opds".into(),
+            username: String::new(),
+            password: String::new(),
+            preset: "other".into(),
+        })
+    })?;
     let offer = Offer {
         version: "0.9.0".parse()?,
         released: "2026-12-01".into(),
@@ -238,17 +251,43 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         let landscape = w > h;
         let mut books =
             Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
-        books.notice = Some(offer.clone());
+        books.notice = Some((offer.clone(), None));
 
         // The top bar: no overlaps, gaps before Wi-Fi and Exit, inside the screen.
         assert!(books.title_rect.right() <= books.battery_rect.x, "{w}x{h}");
         assert!(books.battery_rect.right() <= books.search_action.rect().x, "{w}x{h}");
         assert!(books.search_action.rect().right() <= books.rescan_action.rect().x, "{w}x{h}");
-        assert!(books.rescan_action.rect().right() < books.transfer_action.rect().x, "{w}x{h}: gap before Wi-Fi");
+        assert!(books.rescan_action.rect().right() <= books.catalogs_action.rect().x, "{w}x{h}: rescan|Catalogs");
+        // Wide screens keep a real gap before Wi-Fi transfer; on a narrow
+        // screen the icon's centre sits one touch target left of Wi-Fi's.
+        if w < t.mm(100.0) {
+            assert!(
+                books.transfer_action.rect().center().x - books.catalogs_action.rect().center().x >= t.target - 1,
+                "{w}x{h}: touch target before Wi-Fi"
+            );
+        } else {
+            assert!(books.catalogs_action.rect().right() < books.transfer_action.rect().x, "{w}x{h}: gap before Wi-Fi");
+        }
         assert!(books.transfer_action.rect().right() <= books.settings_action.rect().x, "{w}x{h}");
-        assert!(books.settings_action.rect().right() < books.exit.rect().x, "{w}x{h}: gap before Exit");
+        // As before Wi-Fi: a real gap wide, one touch target (centre to
+        // centre) on a narrow screen with the Catalogs icon.
+        if w < t.mm(100.0) {
+            assert!(
+                books.exit.rect().center().x - books.settings_action.rect().center().x >= t.target - 1,
+                "{w}x{h}: touch target before Exit"
+            );
+        } else {
+            assert!(books.settings_action.rect().right() < books.exit.rect().x, "{w}x{h}: gap before Exit");
+        }
         assert!(books.home_action.rect().right() <= books.battery_rect.x, "{w}x{h}");
         assert!(books.exit.rect().right() <= screen.right(), "{w}x{h}");
+        // The titles there fit left of the battery in every language.
+        for &l10n in crate::i18n::locales() {
+            for title in [l10n.t("home-title"), l10n.t("library-search-title")] {
+                let style = books.top_title_fit(&mut text, &title, &t);
+                assert!(text.width(&title, style) <= books.title_rect.w as f32, "{w}x{h}: {title}");
+            }
+        }
 
         // Home: Continue, Recent books, the notice and the two bottom cards in bounds.
         assert!(books.home_view.continue_rect.y >= t.top_bar, "{w}x{h}");
@@ -271,8 +310,21 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
             assert!(books.home_view.continue_rect.bottom() < books.header.y, "{w}x{h}: Continue above Recent");
             assert_eq!(books.books.len(), 4, "{w}x{h}: 4 recent books in portrait");
         }
+        // The update notice's message, from a file too, fits beside its action (as `draw_notice_bar` lays it out).
+        let r = books.home_view.notice_rect;
+        let tight = r.w < t.mm(60.0);
+        let (style, act) = if tight { (t.small, t.small.weight(Weight::SemiBold)) } else { (t.body, t.button) };
+        let action_w = text.width("Update", act).ceil() as i32;
+        let gap = t.mm(if tight { 1.5 } else { 3.0 });
+        let room = r.w - 2 * t.mm(if tight { 2.0 } else { 3.0 }) - t.icon_small - t.mm(1.0) - action_w - gap;
+        for &l10n in crate::i18n::locales() {
+            for key in ["home-update-available", "home-update-from-file"] {
+                let message = l10n.fmt(key, &[("version", "0.10.12".into())]);
+                assert!(text.width(&message, style) <= room as f32, "{w}x{h}: {message}");
+            }
+        }
         let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
 
         // The shelf instead: two rows alone in portrait, one otherwise.
         let history = std::mem::take(&mut books.home);
@@ -291,7 +343,7 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
                 let cover = books.cover_rect(cell, &t);
                 assert!(cover.h * 100 >= cell.w * 3 / 2 * 80, "{w}x{h}: covers fill the cell: {cover:?} {cell:?}");
             }
-            books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+            books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         }
         books.home = history;
 
@@ -320,10 +372,10 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
                 assert!(books.header.bottom() <= keyboard, "{w}x{h}: results header above the keyboard");
                 assert!(cover.center().y <= keyboard, "{w}x{h}: cover {cover:?} half above the keyboard ({keyboard})");
             }
-            let titles: Vec<_> = books.books.iter().map(|b| sort::Natural::new(&b.metadata.title)).collect();
+            let titles: Vec<_> = books.shown_books().map(|b| sort::Natural::new(&b.metadata.title)).collect();
             assert!(titles.is_sorted(), "{w}x{h}: fixed Title order");
         });
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         drop(books);
 
         // Library tiles: folder previews inside their tile, selection badges inside
@@ -360,10 +412,18 @@ fn books_layout_fits_six_screens() -> anyhow::Result<()> {
         assert!(cover.contains_rect(&selection::badge_rect(cover, &t)), "{w}x{h} Book");
 
         // The selection bar's buttons fit their full labels.
-        let sel = Selection::new_for_test(&t, screen);
-        for btn in [&sel.all, &sel.move_items, &sel.delete, &sel.paste, &sel.cancel] {
-            let label_w = text.width(&btn.label, t.button).ceil() as i32;
-            assert!(label_w <= btn.rect().w - 2 * t.mm(2.0), "{w}x{h}: {:?} ({label_w} px) clips", btn.label);
+        for &l10n in crate::i18n::locales() {
+            let sel = Selection::new_for_test(&t, screen, l10n);
+            for btn in [&sel.all, &sel.move_items, &sel.delete, &sel.paste, &sel.cancel] {
+                let label_w = text.width(&btn.label, t.button).ceil() as i32;
+                assert!(
+                    label_w <= btn.rect().w - 2 * t.mm(2.0),
+                    "{w}x{h} ({}): {:?} ({label_w} px) clips (avail {} px)",
+                    l10n.code(),
+                    btn.label,
+                    btn.rect().w - 2 * t.mm(2.0)
+                );
+            }
         }
     }
     std::fs::remove_dir_all(root)?;
@@ -438,9 +498,9 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     assert!(books.home_view.continue_id.is_none(), "a resumable book stays on Home only");
     assert_eq!(books.home_view.continue_rect, Rect::default());
     // Set book 0 in progress (50%), book 1 finished, book 2 unread.
-    let id0 = books.books[0].id.clone();
-    let id1 = books.books[1].id.clone();
-    let id2 = books.books[2].id.clone();
+    let id0 = books.shown_book(0).unwrap().id.clone();
+    let id1 = books.shown_book(1).unwrap().id.clone();
+    let id2 = books.shown_book(2).unwrap().id.clone();
     books.set_book_state(
         id0,
         BookState { position: crate::document::Position("p".into()), progress: 5000, ..Default::default() },
@@ -450,7 +510,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
         BookState { position: crate::document::Position("done".into()), finished: true, ..Default::default() },
     );
     books.remove_book_state(&id2);
-    let id3 = books.books[3].id.clone();
+    let id3 = books.shown_book(3).unwrap().id.clone();
     books.set_book_state(
         id3,
         BookState {
@@ -470,7 +530,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     }
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     // Book 0 (in progress, 50%): 2 px INK outline + 6 px bar (left INK, right LINE).
     let c0 = books.cover_rect(cells[0].1, &t);
@@ -479,7 +539,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     assert_eq!(px(c0.x + 5, c0.y + 5), 0xcc);
     assert_eq!(px(c0.x + 10, c0.bottom() + 2), INK, "in-progress filled portion");
     assert_eq!(px(c0.right() - 10, c0.bottom() + 2), crate::ui::theme::INK3, "in-progress remaining track");
-    assert!(books.states.get(&books.books[0].id).is_some_and(|s| !s.finished));
+    assert!(books.states.get(&books.shown_book(0).unwrap().id).is_some_and(|s| !s.finished));
     let badge = |c: Rect| {
         let size = t.mm(4.0);
         let (cx, cy) = (c.right() - t.mm(1.0) - size / 2, c.bottom() - t.mm(1.0) - size / 2);
@@ -510,7 +570,7 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     // unread book (length unknown) shows its full-width track.
     books.progress = progress::Look { style: ProgressStyle::Dotted, by_length: true };
     canvas.fill(PAPER);
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
     let outline = cover_outline(&t);
     assert_eq!(px(c0.x + 1, c0.bottom() + outline - 1), PAPER, "a gap below the cover outline");

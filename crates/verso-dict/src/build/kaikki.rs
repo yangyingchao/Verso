@@ -150,9 +150,20 @@ fn part(entry: &Line, compact: bool) -> Option<Part> {
     Some(Part {
         pos: entry.pos.clone(),
         ipa: entry.sounds.iter().find_map(|s| s.ipa.clone()).filter(|i| !i.trim().is_empty()),
+        note: None,
         senses,
         etymology: if compact { String::new() } else { entry.etymology_text.trim().to_owned() },
     })
+}
+
+/// Whether `form` may be a `.syn` form of `lemma`: a word StarDict can
+/// hold, not the `-` placeholder, and multiword only for a multiword lemma.
+fn usable_synonym(form: &str, lemma: &str) -> bool {
+    !form.is_empty()
+        && form != "-"
+        && form.len() <= MAX_WORD
+        && !form.contains('\0')
+        && (lemma.contains(' ') || !form.contains(' '))
 }
 
 /// Form tags that mark table scaffolding or other scripts, not forms a
@@ -168,14 +179,7 @@ impl Collector {
         let folded = fold(word);
         for form in &entry.forms {
             let f = form.form.trim();
-            let usable = !f.is_empty()
-                && f != "-"
-                && f.len() <= MAX_WORD
-                && !f.contains('\0')
-                && (word.contains(' ') || !f.contains(' '))
-                && usable_form(&form.tags)
-                && fold(f) != folded;
-            if usable {
+            if usable_synonym(f, word) && usable_form(&form.tags) && fold(f) != folded {
                 self.synonyms.insert((f.to_owned(), word.clone()));
             }
         }
@@ -200,7 +204,14 @@ impl Collector {
         for (word, targets, part) in std::mem::take(&mut self.pointers) {
             let mut found = false;
             for target in targets {
-                if self.articles.contains_key(&target) {
+                if !self.articles.contains_key(&target) {
+                    continue;
+                }
+                // A case variant needs no synonym: its lookup folds to the
+                // lemma already. Other unusable forms keep their own article.
+                if fold(&word) == fold(&target) {
+                    found = true;
+                } else if usable_synonym(&word, &target) {
                     self.synonyms.insert((word.clone(), target));
                     found = true;
                 }

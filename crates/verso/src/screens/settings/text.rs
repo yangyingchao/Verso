@@ -3,9 +3,10 @@
 //! immediately on tap (or on lift after a held stepper) and apply to all books.
 use std::time::Instant;
 
-use crate::document::{Alignment, FontFace, Paragraphs, Typography};
+use crate::document::{Alignment, FontFace, PUBLISHER_FONT, Paragraphs, Typography};
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
+use crate::i18n::L10n;
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
@@ -16,16 +17,12 @@ use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::TopBar;
 
-use super::{Env, PageId, SettingsScreen, save};
-
-const SAMPLE: [&str; 2] = [
-    "The sea lay flat and pale under the early light, a single line of gulls turning slowly above the harbour wall.",
-    "She folded the letter twice, tucked it between the pages, and set out along the cliff path before the mist lifted.",
-];
+use super::{Env, PageId, PendingSave, SettingsScreen};
 
 /// Current font and size, for Reading's link row and Settings search.
-pub(super) fn summary(s: &Settings) -> String {
-    format!("{} · {} pt", s.typography.font, s.typography.size_pt.round() as i32)
+pub(super) fn summary(s: &Settings, l10n: L10n) -> String {
+    let font = crate::gfx::isolate_bidi(&s.typography.font);
+    l10n.fmt("text-summary", &[("font", font.into()), ("size", (s.typography.size_pt.round() as i32).into())])
 }
 
 pub(super) struct TextScreen {
@@ -37,38 +34,26 @@ pub(super) struct TextScreen {
     font_list: Option<FontList>,
     fonts: Vec<FontFace>,
     fonts_pending: bool,
-    settings_seen: u64,
-    save_pending: bool,
+    pending: PendingSave,
 }
 
 impl TextScreen {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let mut top = TopBar::new(PageId::Text.title(), true);
+        let mut top = TopBar::new(PageId::Text.title(env.store.l10n()), true);
         top.show_battery = true;
         top.place(screen, t);
         let typography = env.store.settings().typography;
-        let settings_seen = env.store.settings_saves();
+        let pending = PendingSave::new(&env.store);
         let fonts = env.store.fonts();
         let fonts_pending = env.store.fonts_pending();
-        let sheet = TextSheet::embedded(t, screen, &typography);
-        Self {
-            env,
-            screen,
-            top,
-            typography,
-            sheet,
-            font_list: None,
-            fonts,
-            fonts_pending,
-            settings_seen,
-            save_pending: false,
-        }
+        let sheet = TextSheet::embedded(t, screen, &typography, env.store.l10n());
+        Self { env, screen, top, typography, sheet, font_list: None, fonts, fonts_pending, pending }
     }
 
     fn open_fonts(&mut self, t: &Theme) {
         self.fonts = self.env.store.fonts();
         self.fonts_pending = self.env.store.fonts_pending();
-        let more = MoreFonts::new(&self.env.store.updates().offers());
+        let more = MoreFonts::new(&self.env.store.updates().offers(), self.env.store.l10n());
         self.font_list = Some(
             FontList::embedded(t, self.screen, &self.fonts, FirstFont::Publisher, &self.typography.font, more)
                 .with_loading(self.fonts_pending),
@@ -95,12 +80,12 @@ impl TextScreen {
         (note, sample)
     }
 
-    /// Typeface for the sample preview. `"Publisher font"` (or an unknown name)
+    /// Typeface for the sample preview. `PUBLISHER_FONT` (or an unknown name)
     /// falls back to Literata (`Family::Serif`) rather than registering an
     /// unknown name that cosmic-text would substitute with Inter.
     fn preview_family(&self, text: &mut TextRenderer) -> Family {
         let name = self.typography.font.as_str();
-        if name.is_empty() || name == "Publisher font" {
+        if name.is_empty() || name == PUBLISHER_FONT {
             return Family::Serif;
         }
         match self.fonts.iter().find(|f| f.name == name) {
@@ -109,29 +94,27 @@ impl TextScreen {
         }
     }
 
-    fn flush_save(&mut self, cx: Option<&mut EventCx>) {
-        let typography = self.typography.clone();
-        match cx {
-            Some(cx) => {
-                if !save(&self.env.store, cx, "text settings", |s| s.typography = typography) {
-                    self.typography = self.env.store.settings().typography;
-                    self.sheet.sync(&self.typography);
-                }
-            }
-            None => {
-                if let Err(e) = self.env.store.update_settings(|s| s.typography = typography) {
-                    log::warn!("saving text settings: {e:#}");
-                }
-            }
+    fn save_typography(&mut self, cx: &mut EventCx) {
+        if !self.pending.save_now(&self.env.store, cx, "settings-what-text", |s| s.typography = self.typography.clone())
+        {
+            self.typography = self.env.store.settings().typography;
+            self.sheet.sync(&self.typography);
         }
-        self.save_pending = false;
-        self.settings_seen = self.env.store.settings_saves();
+    }
+
+    fn flush_save(&mut self, cx: &mut EventCx) {
+        if !self.pending.flush(&self.env.store, cx, "settings-what-text", |(), s| {
+            s.typography = self.typography.clone();
+        }) {
+            self.typography = self.env.store.settings().typography;
+            self.sheet.sync(&self.typography);
+        }
     }
 }
 
 impl Screen for TextScreen {
     fn name(&self) -> &'static str {
-        PageId::Text.title()
+        PageId::Text.log_name()
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
@@ -139,7 +122,7 @@ impl Screen for TextScreen {
     }
 
     fn can_auto_turn(&self) -> bool {
-        !self.save_pending && self.font_list.is_none()
+        !self.pending.is_pending() && self.font_list.is_none()
     }
 
     fn busy(&self) -> bool {
@@ -155,8 +138,10 @@ impl Screen for TextScreen {
         cx.fill(self.screen, PAPER);
         self.top.draw(cx);
         let (note_rect, sample_rect) = self.preview_rects(t);
-        cx.line("Applies to all books", t.small.gray(INK2), note_rect, HAlign::Left);
-        if !sample_rect.is_empty() {
+        cx.line(&cx.l10n.t("text-applies-all-books"), t.small.gray(INK2), note_rect, HAlign::Left);
+        // Held sideways the font list covers the sample.
+        let covered = self.font_list.as_ref().and_then(FontList::panel).is_some_and(|p| p.contains_rect(&sample_rect));
+        if !sample_rect.is_empty() && !covered {
             let size = self.typography.font_px(t.dpi) as f32;
             let family = self.preview_family(cx.text);
             let weight = if self.typography.weight >= 500 { Weight::SemiBold } else { Weight::Regular };
@@ -167,11 +152,13 @@ impl Screen for TextScreen {
                 Paragraphs::Spaced => self.typography.spaced_indent,
             };
             let para_gap = match self.typography.paragraphs {
-                Paragraphs::Spaced => size * 0.6,
+                Paragraphs::Spaced => size * self.typography.paragraph_spacing as f32 / 100.0,
                 Paragraphs::Book | Paragraphs::Indented => 0.0,
             };
             let justify = self.typography.alignment != Alignment::Left;
-            cx.text.draw_sample(cx.canvas, &SAMPLE, style, line_height, indent, para_gap, justify, sample_rect);
+            let sample = [cx.l10n.t("text-sample-1").into_owned(), cx.l10n.t("text-sample-2").into_owned()];
+            let sample_refs = [sample[0].as_str(), sample[1].as_str()];
+            cx.text.draw_sample(cx.canvas, &sample_refs, style, line_height, indent, para_gap, justify, sample_rect);
         }
         if let Some(fonts) = &mut self.font_list {
             fonts.draw(cx);
@@ -201,7 +188,7 @@ impl Screen for TextScreen {
                 Some(FontEvent::Chosen(name)) => {
                     self.typography.font = name;
                     self.font_list = None;
-                    self.flush_save(Some(cx));
+                    self.save_typography(cx);
                 }
                 Some(FontEvent::More) => {
                     return Action::Push(Box::new(DownloadsScreen::new(
@@ -216,9 +203,7 @@ impl Screen for TextScreen {
             return Action::None;
         }
         if self.top.on_gesture(&g) {
-            if self.save_pending {
-                self.flush_save(Some(cx));
-            }
+            self.flush_save(cx);
             return Action::Pop;
         }
         let before = self.sheet.visual_state();
@@ -228,21 +213,19 @@ impl Screen for TextScreen {
         }
         match event {
             Some(TextEvent::Fonts) => {
-                if self.save_pending {
-                    self.flush_save(Some(cx));
-                }
+                self.flush_save(cx);
                 self.open_fonts(cx.theme);
             }
             Some(TextEvent::Changed) => {
                 if self.sheet.deadline().is_some() {
-                    self.save_pending = true;
+                    self.pending.mark(());
                 } else {
-                    self.flush_save(Some(cx));
+                    self.save_typography(cx);
                 }
             }
             Some(TextEvent::Close) | None => {
-                if self.save_pending && self.sheet.deadline().is_none() {
-                    self.flush_save(Some(cx));
+                if self.sheet.deadline().is_none() {
+                    self.flush_save(cx);
                 }
             }
         }
@@ -251,7 +234,7 @@ impl Screen for TextScreen {
 
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
         if self.font_list.is_none() && self.sheet.on_tick(cx.now, &mut self.typography) {
-            self.save_pending = true;
+            self.pending.mark(());
             cx.redraw();
         }
         Action::None
@@ -266,8 +249,7 @@ impl Screen for TextScreen {
             }
             cx.redraw();
         }
-        if !self.save_pending && self.env.store.settings_saves() != self.settings_seen {
-            self.settings_seen = self.env.store.settings_saves();
+        if self.pending.changed_elsewhere(&self.env.store) {
             self.typography = self.env.store.settings().typography;
             self.sheet.sync(&self.typography);
             cx.redraw();
@@ -278,8 +260,7 @@ impl Screen for TextScreen {
         if self.font_list.is_some() {
             self.open_fonts(cx.theme);
         }
-        if !self.save_pending && self.env.store.settings_saves() != self.settings_seen {
-            self.settings_seen = self.env.store.settings_saves();
+        if self.pending.changed_elsewhere(&self.env.store) {
             self.typography = self.env.store.settings().typography;
             self.sheet.sync(&self.typography);
         }
@@ -287,19 +268,11 @@ impl Screen for TextScreen {
     }
 
     fn on_sleep(&mut self) {
-        if self.save_pending {
-            self.flush_save(None);
-        }
+        self.pending.flush_on_sleep(&self.env.store, "text settings", |(), s| s.typography = self.typography.clone());
     }
 
     fn on_quit(&mut self) -> anyhow::Result<()> {
-        if self.save_pending {
-            let typography = self.typography.clone();
-            self.env.store.update_settings(|s| s.typography = typography)?;
-            self.save_pending = false;
-            self.settings_seen = self.env.store.settings_saves();
-        }
-        Ok(())
+        self.pending.flush_on_quit(&self.env.store, |(), s| s.typography = self.typography.clone())
     }
 }
 
@@ -338,7 +311,7 @@ mod tests {
             s.on_gesture(Gesture::Down(p), cx);
             s.on_gesture(Gesture::LongPress(p), cx);
         });
-        assert!(s.save_pending);
+        assert!(s.pending.is_pending());
         assert_eq!(store.settings_saves(), saves_before, "not flushed mid-hold");
         let due = s.deadline().expect("repeat deadline");
         with_cx(&t, PW, &mut redraw, |cx| {
@@ -349,7 +322,7 @@ mod tests {
         with_cx(&t, PW, &mut redraw, |cx| {
             s.on_gesture(Gesture::End(p), cx);
         });
-        assert!(!s.save_pending);
+        assert!(!s.pending.is_pending());
         assert_eq!(store.settings_saves(), saves_before + 1);
         assert_eq!(store.settings().typography.size_pt, before_size + 3.0);
 
@@ -394,7 +367,10 @@ mod tests {
         tap(&mut s, &t, PW, pub_row);
         assert!(s.font_list.is_none());
         assert_eq!(store.settings().typography.font, "Publisher font");
-        assert_eq!(summary(&store.settings()), format!("Publisher font · {} pt", (before_size + 3.0) as i32));
+        assert_eq!(
+            summary(&store.settings(), L10n::default()),
+            format!("Publisher font · {} pt", (before_size + 3.0) as i32)
+        );
         // Preview draws Publisher font cleanly (falls back to Literata).
         draw(&mut s, &t, PW);
 

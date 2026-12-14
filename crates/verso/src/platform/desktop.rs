@@ -8,12 +8,16 @@
 //! - `VERSO_SIM_BATTERY=82` shows a battery at 82%; `82+` is charging.
 //! - The left mouse button acts as a finger.
 //! - Keys: Q / Esc quit · S sleep/wake · V toggle refresh visualisation ·
-//!   P save a screenshot to `screenshots/` · PgDn / PgUp the page-turn
+//!   P save a screenshot of the window to `screenshots/` · K take the app's own
+//!   screenshot (into the data folder's `screenshots/`) · PgDn / PgUp the page-turn
 //!   buttons (on every preset, so the Oasis's buttons can be tried anywhere)
-//!   · C the Kaleido 3 preview, on color presets (kaleido.rs) · R turns the
+//!   · C the Kaleido 3 preview, on color presets (kaleido.rs) · T a double-tap
+//!   on the frame, on presets that have it · R turns the
 //!   simulated device a quarter turn clockwise, on presets with a motion
 //!   sensor: with auto-rotate on, the turn goes through the Kindle's code
-//!   mapping and dwell (`motion::Follower`).
+//!   mapping and dwell (`motion::Follower`) · L cycles the simulated room
+//!   through dark, dim, neutral, bright and dazzling (sample lux 3, 50,
+//!   150, 1000, 40000), on presets with a light sensor (sim_device.rs).
 //! - A color preset (`colorsoft`) keeps an RGBA panel and saves RGB
 //!   screenshots; the others keep 8-bit gray.
 //! - Like the real panel, `Fast` refreshes show only black and white.
@@ -37,8 +41,8 @@ use winit::window::{Window, WindowId};
 use super::motion::{self, Follower};
 use super::sim_device::SimDevice;
 use super::{
-    DeviceInfo, Event, Frontlight, KeyAction, Orientation, Platform, RefreshMode, TextInput, Touch, TouchPhase, Update,
-    Waker,
+    DeviceInfo, Event, Frontlight, KeyAction, KeyFrom, Orientation, Platform, RefreshMode, TextInput, Touch,
+    TouchPhase, Update, Waker,
 };
 use crate::geom::{Point, Rect};
 use crate::gfx::{Canvas, luma, save_gray_png, save_rgba_png};
@@ -82,10 +86,14 @@ impl Desktop {
             }
         }
         sim.sensor = device.accelerometer;
+        sim.frame_tap = device.frame_tap;
+        sim.ambient = super::sim_device::AmbientReader::new(device.light_sensor);
         log::info!(
-            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P screenshot · PgDn/PgUp page buttons{}{}",
+            "simulator keys: Q/Esc quit · S sleep/wake · V refresh visualisation · P window screenshot · K in-app screenshot · PgDn/PgUp page buttons{}{}{}{}",
             if device.color { " · C Kaleido 3 preview" } else { "" },
             if device.accelerometer { " · R turn the device" } else { "" },
+            if device.frame_tap { " · T double-tap the frame" } else { "" },
+            if device.light_sensor { " · L cycle the room light" } else { "" },
         );
         Ok(Self { info, native: (width, height), event_loop, sim, device })
     }
@@ -113,6 +121,12 @@ impl Platform for Desktop {
     }
     fn frontlight(&mut self) -> Option<Frontlight> {
         self.sim.light
+    }
+    fn initial_frontlight(&mut self) -> Option<super::StartupLight> {
+        Some(super::StartupLight { light: self.sim.light, sensor: self.device.light_sensor })
+    }
+    fn set_auto_brightness(&mut self, on: bool) {
+        self.sim.ambient.set_on(on);
     }
     fn set_frontlight(&mut self, light: Frontlight) -> Result<()> {
         self.sim.light = self.device.accept_light(light);
@@ -164,11 +178,13 @@ impl Platform for Desktop {
 
     fn prepare_sleep(&mut self) -> Result<()> {
         self.sim.sync_motion();
+        self.sim.ambient.set_asleep(true);
         Ok(())
     }
 
     fn resume(&mut self) -> Result<()> {
         self.sim.sync_motion();
+        self.sim.ambient.set_asleep(false);
         Ok(())
     }
 
@@ -214,12 +230,15 @@ impl Platform for Desktop {
                     return Ok(Some(Event::Turned(turn)));
                 }
             }
+            if let Some(lux) = self.sim.ambient.take() {
+                return Ok(Some(Event::Ambient(lux)));
+            }
             if pumped && deadline.is_some_and(|d| now >= d) {
                 return Ok(None);
             }
             pumped = true;
             let dwell = self.sim.follower.as_ref().and_then(Follower::due);
-            let wake = [deadline, self.sim.flash_until, dwell].into_iter().flatten().min();
+            let wake = [deadline, self.sim.flash_until, dwell, self.sim.ambient.due()].into_iter().flatten().min();
             let wait = wake.map(|w| w.saturating_duration_since(now));
             if let PumpStatus::Exit(_) = self.event_loop.pump_app_events(wait, &mut self.sim) {
                 return Ok(Some(Event::Quit));
@@ -282,12 +301,17 @@ struct Sim {
     asleep: bool,
     /// The preset has a motion sensor, so R turns the device.
     sensor: bool,
+    /// The preset reports frame double-taps, so T sends one.
+    frame_tap: bool,
     /// The way the simulated device is held.
     held: Orientation,
     auto_rotate: bool,
     /// Following the sensor, like the Kindle's `verso-motion` thread: while
     /// auto-rotate is on and awake.
     follower: Option<Follower>,
+    /// The simulated ambient reader (sim_device.rs): while auto brightness
+    /// is on and awake, the room lux every 5 s.
+    ambient: super::sim_device::AmbientReader,
     /// `None`: the device has no frontlight.
     light: Option<Frontlight>,
     title: String,
@@ -315,9 +339,11 @@ impl Sim {
             flash_until: None,
             asleep: false,
             sensor: false,
+            frame_tap: false,
             held: Orientation::Portrait,
             auto_rotate: false,
             follower: None,
+            ambient: super::sim_device::AmbientReader::default(),
             light: None,
             title: "Verso simulator".into(),
             dirty: true,
@@ -413,10 +439,25 @@ impl Sim {
         let color = self.color;
         let shown = Self::shown(&self.panel, self.width, self.height, color && self.kaleido);
 
+        // Without a frontlight, the paper looks like a dimly lit one.
+        let (dim, warm) = self
+            .light
+            .map_or((0.85, 0.0), |l| (0.75 + l.brightness as f32 / 96.0, l.warmth.unwrap_or(0) as f32 / 24.0));
+        let (dim_g, dim_b) = (dim * (1.0 - warm * 0.06), dim * (1.0 - warm * 0.18));
+
         let mut buf = surface.buffer_mut().map_err(|e| anyhow!("softbuffer: {e}"))?;
-        buf.fill(LETTERBOX);
+        // Only the letterbox: every panel pixel is written below.
+        buf[..oy * ww].fill(LETTERBOX);
+        buf[(oy + dh) * ww..].fill(LETTERBOX);
+        for row in buf[oy * ww..(oy + dh) * ww].chunks_exact_mut(ww) {
+            row[..ox].fill(LETTERBOX);
+            row[ox + dw..].fill(LETTERBOX);
+        }
         for (dy, &(y0, y1)) in ys.iter().enumerate() {
             let out = &mut buf[(oy + dy) * ww + ox..(oy + dy) * ww + ox + dw];
+            // The flashes this row of panel pixels crosses, latest first.
+            let flashes: Vec<&Update> =
+                self.flashes.iter().rev().filter(|u| (u.rect.y..u.rect.bottom()).contains(&(y0 as i32))).collect();
             for (dx, &(x0, x1)) in xs.iter().enumerate() {
                 let n = ((y1 - y0) * (x1 - x0)) as u32;
                 let (mut r, mut gr, mut b) = if color {
@@ -440,7 +481,7 @@ impl Sim {
                     (g, g, g)
                 };
                 let p = Point::new(x0 as i32, y0 as i32);
-                if let Some(u) = self.flashes.iter().rev().find(|u| u.rect.contains(p)) {
+                if let Some(u) = flashes.iter().find(|u| u.rect.contains(p)) {
                     let (tr, tg, tb) = tint(u.mode);
                     r = (r * 6 + tr * 4) / 10;
                     gr = (gr * 6 + tg * 4) / 10;
@@ -449,13 +490,9 @@ impl Sim {
                 if self.asleep {
                     (r, gr, b) = (r / 4, gr / 4, b / 3 + 20);
                 }
-                // Without a frontlight, the paper looks like a dimly lit one.
-                let (dim, warm) = self
-                    .light
-                    .map_or((0.85, 0.0), |l| (0.75 + l.brightness as f32 / 96.0, l.warmth.unwrap_or(0) as f32 / 24.0));
                 r = (r as f32 * dim) as u32;
-                gr = (gr as f32 * dim * (1.0 - warm * 0.06)) as u32;
-                b = (b as f32 * dim * (1.0 - warm * 0.18)) as u32;
+                gr = (gr as f32 * dim_g) as u32;
+                b = (b as f32 * dim_b) as u32;
                 out[dx] = (r << 16) | (gr << 8) | b;
             }
         }
@@ -501,7 +538,7 @@ impl Sim {
         self.held = self.held.with_top(super::Edge::Left);
         log::info!("simulated device turned: held {:?}", self.held);
         if let Some(follower) = &mut self.follower {
-            for line in follower.code(motion::code_for(self.held), Some(UPRIGHT), Instant::now()) {
+            for line in follower.code(motion::code_for(self.held), || Some(UPRIGHT), Instant::now()) {
                 log::info!("{line}");
             }
         }
@@ -512,8 +549,15 @@ impl Sim {
             Key::Named(NamedKey::Escape) | Key::Character("q" | "Q") => self.events.push_back(Event::Quit),
             Key::Character("s" | "S") => {
                 self.asleep = !self.asleep;
+                self.ambient.set_asleep(self.asleep);
                 self.events.push_back(if self.asleep { Event::Sleep } else { Event::Wake });
                 self.dirty = true;
+            }
+            Key::Character("l" | "L") if self.ambient.sensor => {
+                // The reader sends the new room at once (`take`); pushing it
+                // here too would be two readings, confirming it at once.
+                let (lux, name) = self.ambient.cycle_room();
+                log::info!("simulated room: {name} ({lux} lux)");
             }
             Key::Character("p" | "P") => {
                 let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../screenshots");
@@ -528,11 +572,15 @@ impl Sim {
                     Err(e) => log::error!("couldn't save a screenshot: {e:#}"),
                 }
             }
+            Key::Character("k" | "K") => self.events.push_back(Event::Screenshot),
             Key::Character("v" | "V") => {
                 self.visualize = !self.visualize;
                 log::info!("refresh visualisation {}", if self.visualize { "on" } else { "off" });
             }
             Key::Character("r" | "R") if self.sensor => self.turn_device(),
+            Key::Character("t" | "T") if self.frame_tap => {
+                self.events.push_back(Event::Key { action: KeyAction::PageNext, from: KeyFrom::FrameTap });
+            }
             Key::Character("c" | "C") if self.color => {
                 self.kaleido = !self.kaleido;
                 log::info!("Kaleido 3 preview {}", if self.kaleido { "on" } else { "off" });
@@ -606,7 +654,7 @@ impl ApplicationHandler for Sim {
                 };
                 if let Some(key) = page {
                     if !event.repeat {
-                        self.events.push_back(Event::Key { action: key, button: true });
+                        self.events.push_back(Event::Key { action: key, from: KeyFrom::Button });
                     }
                     return;
                 }

@@ -10,7 +10,7 @@ impl Lookup {
     pub(super) fn title(&self, d: &Dictionary) -> String {
         if self.catalog.iter().filter(|o| o.name == d.name).count() > 1 {
             let source = self.sources.get(d.source).map_or_else(String::new, Source::label);
-            format!("{} · {source}", d.name)
+            format!("{} · {}", crate::gfx::isolate_bidi(&d.name), crate::gfx::isolate_bidi(&source))
         } else {
             d.name.clone()
         }
@@ -34,7 +34,7 @@ impl Lookup {
         let step = text.paginate_styled_step(pages);
         self.layout_timing.1 += started.elapsed();
         if let Err(e) = step {
-            self.layout_error = Some(format!("Couldn't lay out this text: {e}"));
+            self.layout_error = Some(self.l10n.fmt("lookup-layout-error", &[("error", e.to_string().into())]));
             self.pages = None;
             self.pager.set(0, 1);
             self.pager.incomplete = false;
@@ -60,18 +60,19 @@ impl Lookup {
         let mut parts = Vec::new();
         match self.matches.iter().position(|m| Some(&m.dictionary) == self.selected.as_ref()) {
             Some(i) => parts.push(format!("{} / {n}", i + 1)),
-            None if n > 0 || self.complete => parts.push(format!("{n} found")),
+            None if n > 0 || self.complete => parts.push(self.l10n.count("lookup-found-count", n)),
             None => {}
         }
         if !self.complete {
-            parts.push(if self.preparing.is_some() { "Preparing…" } else { "Searching…" }.to_owned());
+            let key = if self.preparing.is_some() { "lookup-preparing" } else { "lookup-searching" };
+            parts.push(self.l10n.t(key).into_owned());
         }
         parts.join(" · ")
     }
     /// Finds the pressed word on the page drawn last, and looks it up if the
-    /// finger already lifted.
-    fn resolve_word(&mut self, cx: &mut DrawCx) {
-        let Some(press) = &mut self.word_press else { return };
+    /// finger already lifted; true when it looked one up.
+    fn resolve_word(&mut self, cx: &mut DrawCx) -> bool {
+        let Some(press) = &mut self.word_press else { return false };
         if press.hit.is_none() {
             let lexicon = self.worker.lexicon(&self.selection).filter(|lexicon| !lexicon.is_empty());
             press.hit = Some(self.pages.as_mut().and_then(|pages| {
@@ -89,9 +90,11 @@ impl Lookup {
             let hit = press.hit.take().flatten();
             self.word_press = None;
             if let Some(hit) = hit {
-                self.look_up_word(hit.query);
+                self.look_up_word(hit.query, hit.context);
+                return true;
             }
         }
+        false
     }
     /// The query (or "Look up word" while typing), then ⤢ and ×. Deeper in
     /// a chain: ← first, and the previous word beside the query.
@@ -99,17 +102,18 @@ impl Lookup {
         let t = cx.theme;
         let r = self.heading;
         if self.keyboard.visible {
-            let title = match self.tabs.current() {
-                Tab::Dictionary => "Look up word",
-                Tab::Wikipedia => "Search Wikipedia",
-                Tab::Translate => "Translate text",
+            let key = match self.tabs.current() {
+                Tab::Dictionary => "lookup-title-dictionary",
+                Tab::Wikipedia => "lookup-title-wikipedia",
+                Tab::Translate => "lookup-title-translate",
             };
-            cx.line(title, t.heading, r, HAlign::Left);
+            cx.line(&cx.l10n.t(key), t.heading, r, HAlign::Left);
         } else {
             // As much as may show.
             let start = |query: &str| one_line(&query.chars().take(QUERY_LIMIT).collect::<String>());
-            let words = start(&self.query);
-            let label = if words.is_empty() { "Look up a word" } else { words.as_str() };
+            let words = start(self.shown_query());
+            let empty_label = cx.l10n.t("lookup-empty-query");
+            let label = if words.is_empty() { empty_label.as_ref() } else { words.as_str() };
             let style = t.dictionary_headword;
             let gap = t.mm(1.5);
             // Beside the query: ✎ at the book's word, "← previous" deeper, or
@@ -117,7 +121,9 @@ impl Lookup {
             let crumb = match self.history.last() {
                 Some(v) => Some(format!("← {}", start(&v.query))),
                 // Characters, as Translate counts: not every script has spaces.
-                None => too_long(&self.query).then(|| format!("{} characters", self.query.trim().chars().count())),
+                None => {
+                    too_long(&self.query).then(|| cx.l10n.count("lookup-char-count", self.query.trim().chars().count()))
+                }
             };
             let crumb_style = t.small;
             let after = match &crumb {
@@ -166,38 +172,43 @@ impl Lookup {
             .catalog
             .iter()
             .find(|d| Some(&d.id) == self.selected.as_ref())
-            .map_or_else(|| "Dictionaries".into(), |d| self.title(d));
+            .map_or_else(|| cx.l10n.t("dicts-title").into_owned(), |d| self.title(d));
         self.switcher.draw(cx, &name, status);
     }
     fn draw_wikipedia_row(&self, cx: &mut DrawCx) {
         let found = self.tabs.wikipedia();
-        self.other_matches.draw(cx, "Other matches", &found.matches().len().saturating_sub(1).to_string());
+        self.other_matches.draw(
+            cx,
+            &cx.l10n.t("lookup-wiki-other-matches"),
+            &found.matches().len().saturating_sub(1).to_string(),
+        );
         if let Some(hits) = found.listing() {
             let style = cx.theme.small.gray(INK2);
-            let count = format!("{} {}", hits.len(), if hits.len() == 1 { "result" } else { "results" });
-            let full = format!("No exact match · {count}");
+            let count = cx.l10n.count("lookup-wiki-result-count", hits.len());
+            let full = cx.l10n.fmt("lookup-wiki-no-exact", &[("count", count.as_str().into())]);
             let fits = cx.text.width(&full, style) <= self.hit_count.w as f32;
             cx.line(if fits { &full } else { &count }, style, self.hit_count, HAlign::Left);
         }
-        self.edition.draw(cx, self.tabs.languages().wikipedia.name(), "");
+        let edition = crate::screens::format::language_label(self.tabs.languages().wikipedia.code(), cx.l10n);
+        self.edition.draw(cx, &edition, "");
     }
     fn draw_translate_row(&self, cx: &mut DrawCx) {
         let (t, row) = (cx.theme, self.translate_row);
         let languages = self.tabs.languages();
         let Some(target) = languages.target else {
-            return cx.line("Translate into which language?", t.button, row, HAlign::Left);
+            return cx.line(&cx.l10n.t("lookup-translate-into-which"), t.button, row, HAlign::Left);
         };
         let (from, into) = (self.source.rect(), self.target.rect());
-        let mut source = self.tabs.translate().source_label(languages);
+        let mut source = self.tabs.translate().source_label(languages, cx.l10n);
         // Beside the service button "Auto (Portuguese)" may not fit: the
         // detected language is in the source list too.
         let room = from.w - 2 * t.mm(2.2) - t.icon_small - t.mm(1.0);
         if languages.source.is_none() && cx.text.width(&source, t.button) > room as f32 {
-            source = "Auto".into();
+            source = cx.l10n.t("lookup-translate-auto").into_owned();
         }
         self.source.draw(cx, &source, "");
         cx.line("→", t.body, Rect::new(from.right(), row.y, into.x - from.right(), row.h), HAlign::Center);
-        self.target.draw(cx, language_name(target), "");
+        self.target.draw(cx, &crate::screens::format::language_label(target, cx.l10n), "");
         self.service.draw(cx, languages.provider.short_name(), "");
     }
     /// Lays out the first page. A definition that fits one page uses the
@@ -222,9 +233,9 @@ impl Lookup {
         let (mut result, mut bytes);
         loop {
             let blocks = if self.on_dictionary() {
-                content(&self.state, self.pending, too_long(&self.query), &self.warnings, self.forms_hint(), t)
+                content(&self.state, self.pending, too_long(&self.query), &self.warnings, self.forms_hint(), t, cx.l10n)
             } else {
-                self.tabs.content(t)
+                self.tabs.content(t, cx.l10n)
             };
             bytes =
                 blocks.iter().map(|b| if let StyledBlock::Paragraph(p) = b { p.text.len() } else { 0 }).sum::<usize>();
@@ -270,7 +281,7 @@ impl Lookup {
                 self.pages = Some(pages);
             }
             Err(e) => {
-                self.layout_error = Some(format!("Couldn't lay out this text: {e}"));
+                self.layout_error = Some(cx.l10n.fmt("lookup-layout-error", &[("error", e.to_string().into())]));
                 self.paged = false;
                 self.pager.set(0, 1);
                 self.pager.incomplete = false;
@@ -289,15 +300,29 @@ impl Lookup {
         let t = cx.theme;
         self.place(t);
         // On the page the finger touched, before a reply replaces it.
-        self.resolve_word(cx);
-        self.place(t);
+        if self.resolve_word(cx) {
+            self.place(t);
+        }
         self.sheet.draw(cx);
         // Drawing the cached book page takes long enough that a warm lookup
         // may finish while the sheet chrome is drawn. Consume it before
         // laying out content so the first update can contain the definition.
-        self.take_reply(t, true);
-        // The reply may change which rows show.
-        self.place(t);
+        // The reply, or a request it repeated, may change which rows show.
+        let request = self.request;
+        if self.take_reply(t, true) || self.request != request {
+            self.place(t);
+        }
+        // Lay out before drawing any control: content too long for the
+        // compact card grows it (`paginate`), and every control must stand
+        // where the grown card puts it. The taller card covers the compact
+        // one, so its panel is drawn again over the first.
+        if self.picker.is_none() && self.chooser.is_none() {
+            let before = self.sheet.rect();
+            self.paginate(cx);
+            if self.sheet.rect() != before {
+                self.sheet.draw(cx);
+            }
+        }
         let status = self.status();
         log::debug!("dictionary status draw: {status}, set {}", self.active_set);
         self.draw_header(cx);
@@ -341,7 +366,6 @@ impl Lookup {
         if self.manage_shown() {
             self.manage.draw(cx);
         }
-        self.paginate(cx);
         if let Some(pages) = &mut self.pages {
             let started = std::time::Instant::now();
             // Keep accents, italic overhangs and descenders in the controls' gap.

@@ -28,11 +28,12 @@ don't link paths inside it from public files.
 
 | Path | What |
 |---|---|
-| `crates/verso` | The app (`desktop` or `kindle` feature): `app.rs`, `screens/`, `ui/`, `gfx/`, `document/`, `store/`, `platform/`, `transfer/`, `update/` |
+| `crates/verso` | The app (`desktop`, `kindle` or `kobo` feature): `app.rs`, `screens/`, `ui/`, `gfx/`, `document/`, `store/`, `platform/`, `transfer/`, `update/` |
 | `crates/crengine-sys` | Builds and binds crengine; `CRENGINE_FIXES` in `build.rs` patches a copy |
 | `crates/fbink-sys`, `crates/hunspell-sys` | FBInk bindings; Hunspell with a safe stemming wrapper |
 | `crates/verso-update` | Release manifests, signatures, the `verso-release` packaging tool |
 | `crates/verso-dict` | The dictionary index format, prebuilt index adoption, and the pack builder (`vdict-build`) |
+| `crates/verso/locales` | Interface text: `en.ftl` and translations (Fluent); `TRANSLATING.md` at the top for translators |
 | `crates/verso-wordforms`, `crates/verso-mdns` | Word-form packs (`vwf-build`); the mDNS responder |
 | `third_party/` | Git submodules. Never edit; fix at build time instead |
 | `dist/` | Launcher (`verso.sh`), KUAL entry, release components, `dictionaries/packs.toml` (the dictionary packs) |
@@ -47,12 +48,13 @@ don't link paths inside it from public files.
 | `cargo test` / `cargo test -p verso <filter>` | Full suite (seconds) / targeted tests |
 | `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` | Lint and format checks |
 | `cargo kindle-build` | Release build for the Kindle (armv7, cargo-zigbuild) |
+| `cargo kobo-build` | Release build for the Kobo (in progress; output in `target/…/kobo/`) |
 | `scripts/deploy.sh [--no-run]` | Build, install on the Kindle, run through the launcher, stream the log |
 | `scripts/kindle-awake.sh on\|off\|status` | Keep the Kindle from sleeping during device work |
 | `scripts/kindle-screenshot.sh [out]` | PNG of the Kindle's screen (read-only) |
 | `scripts/test-launcher.sh` | Launcher update and rollback tests with fake Kindle commands |
-| `scripts/test-package.sh`, `scripts/test-release.sh` | Package from existing Kindle builds (licenses, ELF guard); `release.sh`'s pre-release guard |
-| `scripts/package.sh` / `scripts/sign-release.sh` | Build a release / sign it (the user signs: the key has a password) |
+| `scripts/test-package.sh`, `scripts/test-release.sh` | Package from existing Kindle and Kobo builds (licenses, ELF guard); `release.sh`'s pre-release guard and the release asset names |
+| `scripts/package.sh [--kobo]` / `scripts/sign-release.sh` | Build a release / sign it, Kobo's too if packaged (the user signs: the key has a password) |
 
 ## Rules that break things
 
@@ -77,6 +79,14 @@ don't link paths inside it from public files.
 - **Fonts.** Every font in the configured folders must register, or every cached
   `.cr3` is invalidated.
 - **The launcher owns the Kindle UI.** Rust never signals Amazon's processes.
+- **Interface text** lives in `crates/verso/locales/*.ftl`. Change only
+  `en.ftl` with the code: other languages may lag and show English, so never
+  block on them or machine-translate new text into them. Two exceptions: a
+  translation PR's review pass before merge fills its missing messages and
+  fixes it, and a translation that fails a check (a removed ID, text that no
+  longer fits) gets that message fixed. A message whose
+  meaning changes gets a new ID; typo and punctuation fixes edit in place. A
+  removed message is deleted from every locale file.
 
 ## On the Kindle
 
@@ -172,6 +182,17 @@ changed, and move the plan to `notes/archive/` (listed in its `README.md`).
   skills to the main checkout's and fills `third_party/` from it without the
   network. `notes/` there is the shared one; commit to it with `git -C notes`
   as usual. Removal refuses a worktree with uncommitted changes.
+
+## Worker agents
+
+Worker agents (OpenCode, Command Code) run through the user-level `delegate`
+skill; in this repository:
+
+- Read-only OpenCode workers use the `verso-readonly` agent
+  (`--agent verso-readonly`), kept in `~/.config/opencode/agents/` with a
+  copy in `notes/skills/bug-hunt/opencode-agents/`.
+- A worker that needs its own checkout gets a worktree from
+  `scripts/worktree-create.sh` (see Worktrees), never `git worktree add`.
 
 ## Working with the user
 

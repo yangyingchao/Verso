@@ -1,6 +1,7 @@
 //! Selection and lookup glue: `selection_context`, `selected_rect`,
 //! `handle_cover`, `selection_released` and `open_passage_actions` for the
-//! selection; `lookup` opens the card, with `dictionary_service`,
+//! selection; `lookup` opens the card and `fit_selection` resizes the
+//! selection to its match, with `dictionary_service`,
 //! `dictionary_selection`, `online_languages` and `save_choice`.
 use super::*;
 
@@ -22,12 +23,11 @@ impl Reader {
         let selection = self.dictionary_selection(&self.store.book(&self.id));
         worker.lexicon(&selection).filter(|lexicon| !lexicon.is_empty())
     }
-    /// Saves something chosen in the lookup card with the book.
-    pub(super) fn save_choice(&mut self, choose: impl FnOnce(&mut crate::store::BookState)) -> anyhow::Result<()> {
-        self.flush_position()?;
-        let mut state = self.store.book_to_edit(&self.id)?;
-        choose(&mut state);
-        self.store.save_book(&self.id, &state)
+    /// Saves something chosen in the lookup card with the book, through the
+    /// position FIFO like every write about it, and waits so a failure can
+    /// be shown and the next card reads it back.
+    pub(super) fn save_choice(&mut self, choice: crate::store::position::Choice) -> anyhow::Result<()> {
+        self.persistence.save_choice(choice)
     }
     /// The overlay drawn over the selection, which hides the handles of lines
     /// under it.
@@ -69,16 +69,29 @@ impl Reader {
         let state = self.store.book(&self.id);
         let selection = self.dictionary_selection(&state);
         let languages = self.online_languages(&state, &settings);
-        let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages);
+        let tabs = Tabs::new(tab, self.store.online(), self.worker.waker(), languages, cx.l10n);
         let offer = self.store.updates().offer("wordforms-ru");
-        let mut lookup = Lookup::new(query, service, cx.theme, self.screen, word, selection, tabs)
-            .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
-            .with_forms_offer(offer, cx.theme);
+        // A long-pressed word (not a drag) comes with the units around it.
+        let context = self.selection.selected.as_ref().and_then(|s| s.context.as_ref()).map(Into::into);
+        let mut lookup =
+            Lookup::in_context(query, context, service, cx.theme, self.screen, word, selection, tabs, cx.l10n)
+                .with_keyboard_layouts(&settings.keyboard_layouts, cx.theme)
+                .with_forms_offer(offer, cx.theme);
         if settings.dictionary_expanded {
             lookup = lookup.expanded(cx.theme);
         }
         self.overlay = Overlay::Lookup(Box::new(lookup));
         cx.redraw();
+    }
+    /// Resizes the book's selection to the span the card's shown dictionary
+    /// matched, which may be longer or shorter than the long-pressed word.
+    pub(super) fn fit_selection(&mut self) {
+        let Overlay::Lookup(lookup) = &self.overlay else { return };
+        if let Some(units) = lookup.book_units()
+            && let Some(context) = self.selection_context()
+        {
+            self.selection.fit(units, context, &self.worker);
+        }
     }
     pub(super) fn selection_released(&mut self, cx: &mut EventCx) {
         if let Some(text) = self.selection.take_released() {
@@ -97,13 +110,13 @@ impl Reader {
     pub(super) fn open_passage_actions(&mut self, cx: &mut EventCx) {
         let passage = self.selected_rect().unwrap_or_else(|| Rect::centered(self.screen.center(), 0, 0));
         let text = self.selection.selected.as_ref().map_or("", |s| s.text.as_str());
-        let bar = SelectionActions::new(cx.theme, self.screen, passage, text);
+        let bar = SelectionActions::new(cx.theme, self.screen, passage, text, cx.l10n);
         self.overlay = Overlay::SelectionActions(Box::new(bar));
         cx.redraw();
     }
     /// The page text can be selected on; PDFs have no selection (or lookup).
     pub(super) fn selection_context(&self) -> Option<SelectionRequest> {
-        if self.laying_out || self.layout_at.is_some() || self.pdf.is_some() {
+        if self.layout.busy() || self.pdf.is_some() {
             return None;
         }
         self.shown.as_ref().filter(|p| p.generation == self.cache.generation).map(|p| SelectionRequest {

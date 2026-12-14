@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use crate::geom::Rect;
 use crate::gfx::{Canvas, HAlign, IconRenderer, TextRenderer};
+use crate::platform::ambient::{Follower, Reading, Start};
 use crate::platform::{
-    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, LightRange, Orientation, RefreshMode, SleepRefusal,
-    TextInput, TurnDirection, Update,
+    Battery, DarkRefresh, DeviceInfo, Frontlight, KeyAction, KeyFrom, LightRange, Orientation, RefreshMode,
+    SleepRefusal, StartupLight, TextInput, TurnDirection, Update,
 };
 use crate::screens::prompts::{ExitChoice, ExitPrompt};
 use crate::screens::top_drawer::{DrawerWorker, TopDrawer};
@@ -29,6 +30,7 @@ use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toast;
 
 mod drawer;
+mod screenshot;
 pub use drawer::Services;
 
 const DARK_SWITCH_WAIT: Duration = Duration::from_millis(500);
@@ -74,6 +76,9 @@ pub struct App {
     toast_rect: Rect,
     /// The current touch started on the toast.
     toast_touch: bool,
+    /// The countdown whose pill that touch started on: a finish that replaces
+    /// the pill before the lift mustn't turn the cancel into a dismiss.
+    toast_touch_countdown: Option<Instant>,
     /// Refreshes asked for regardless of what changed.
     forced: Vec<Update>,
     /// Areas last refreshed with `Fast` (black and white only). They get a
@@ -82,6 +87,10 @@ pub struct App {
     /// The canvas a screen keeps (`keeps_canvas`) was drawn over by an
     /// overlay or the sleep screen, so it no longer shows the kept frame.
     kept_dirty: bool,
+    /// A screen opened or closed since the last frame (`Settings::screen_flash`).
+    screen_changed: bool,
+    /// Screen changes since the last large flash, outside the reader.
+    screen_changes: u32,
     touch_down: bool,
     needs_redraw: bool,
     asleep: bool,
@@ -94,8 +103,28 @@ pub struct App {
     stop_ssh_on_exit: bool,
     pub frontlight: Option<Frontlight>,
     light_request: Option<Frontlight>,
+    /// The drawer changed the light since it opened: closing it saves the
+    /// level where the store keeps it (`Store::keeps_light`).
+    light_changed: bool,
     /// The light sliders' top step on this model.
     light_range: LightRange,
+    /// Auto brightness is on (`Settings::auto_brightness`, off by default):
+    /// the platform follows the sensor and this follower turns readings
+    /// into levels. A brightness drag turns it off.
+    auto_brightness: bool,
+    /// Auto brightness switched on or off, for the platform.
+    auto_brightness_request: Option<bool>,
+    /// Turns lux readings into levels while auto brightness is on.
+    follower: Follower,
+    /// Summary log window: readings since the last `ambient:` summary.
+    ambient_seen: u32,
+    ambient_lux_min: u32,
+    ambient_lux_max: u32,
+    ambient_last_summary: Option<Instant>,
+    /// When auto brightness last changed the level, so a powerd reading
+    /// taken while that write was in flight isn't read as another
+    /// controller.
+    ambient_changed_at: Option<Instant>,
     pub battery: Option<Battery>,
     usb_prompt: Option<Box<dyn Screen>>,
     usb_connected: bool,
@@ -117,6 +146,10 @@ pub struct App {
     orientation_request: Option<Orientation>,
     /// A saved interface font to apply; see `prepare_rebuild`.
     ui_font_request: Option<Option<crate::store::UiFont>>,
+    /// A saved language to show; see `prepare_rebuild`.
+    language_request: bool,
+    /// The language the screens were built in (`Store::l10n` when they were).
+    l10n: crate::i18n::L10n,
     /// Auto-rotate's latest turn, waiting while a finger is down or a book
     /// is being laid out.
     turn: Option<Orientation>,
@@ -127,18 +160,29 @@ pub struct App {
     /// The quick-settings drawer while it's open, over the top screen and
     /// under the prompts and toasts.
     drawer: Option<TopDrawer>,
-    /// Switches Wi-Fi and SSH for the drawer; made when it first opens and
-    /// kept, so a switch finishes (and its result is kept) after it closes.
-    net: Option<DrawerWorker>,
+    /// Switches Wi-Fi, Bluetooth and SSH for the Top Drawer and Settings →
+    /// Wi-Fi & transfer; made on first use and kept, so a switch finishes
+    /// (and its result is kept) after either screen closes.
+    net: Option<std::sync::Arc<DrawerWorker>>,
     /// `NetState::finished` when the claimed SSH name was last checked.
     net_seen: u64,
     /// The drawer's Sleep tile, for the platform (`take_sleep_request`).
     sleep_request: bool,
+    /// The area the drawer covered when its Sleep tile asked: a refusal
+    /// returns to the screen and flashes it.
+    sleep_drawer: Option<Rect>,
     /// A problem report the drawer's Report tile is building.
     report: Option<crate::report::Building>,
     /// The drawer's Sync tile sent *Sync now* and waits for the answer
     /// with this id.
     syncing: Option<u64>,
+    /// `screenshot()` asked: the next drawn frame copies the canvas (after
+    /// a dark-mode switch, if one holds frames back).
+    screenshot_pending: bool,
+    /// The save of the last copy, on its own thread.
+    screenshot: Option<screenshot::Saving>,
+    /// A delayed capture (the Screenshot tile's tap) fires at this time.
+    screenshot_due: Option<Instant>,
 }
 
 impl App {
@@ -154,9 +198,12 @@ impl App {
             toast: None,
             toast_rect: Rect::default(),
             toast_touch: false,
+            toast_touch_countdown: None,
             forced: Vec::new(),
             fast_debt: Vec::new(),
             kept_dirty: false,
+            screen_changed: false,
+            screen_changes: 0,
             touch_down: false,
             needs_redraw: true,
             asleep: false,
@@ -167,7 +214,16 @@ impl App {
             stop_ssh_on_exit: false,
             frontlight: None,
             light_request: None,
+            light_changed: false,
             light_range: LightRange::default(),
+            auto_brightness: false,
+            auto_brightness_request: None,
+            follower: Follower::default(),
+            ambient_seen: 0,
+            ambient_lux_min: 0,
+            ambient_lux_max: 0,
+            ambient_last_summary: None,
+            ambient_changed_at: None,
             battery: None,
             usb_prompt: None,
             usb_connected: false,
@@ -181,6 +237,8 @@ impl App {
             orientation: Orientation::Portrait,
             orientation_request: None,
             ui_font_request: None,
+            language_request: false,
+            l10n: crate::i18n::L10n::default(),
             turn: None,
             relayout_blocked: false,
             services: None,
@@ -188,13 +246,18 @@ impl App {
             net: None,
             net_seen: 0,
             sleep_request: false,
+            sleep_drawer: None,
             report: None,
             syncing: None,
+            screenshot_pending: false,
+            screenshot: None,
+            screenshot_due: None,
         }
     }
 
     /// Gives the app what the Top Drawer needs. Without it the drawer stays closed.
     pub fn set_services(&mut self, services: Services) {
+        self.l10n = services.store.l10n();
         self.services = Some(services);
     }
 
@@ -234,20 +297,11 @@ impl App {
     /// Tells every screen about a saved dark mode switch, and shows it once
     /// the top one has re-rendered.
     fn switch_dark(&mut self, dark: bool) {
-        let mut cx = EventCx {
-            theme: &self.theme,
-            screen: self.canvas.bounds(),
-            now: Instant::now(),
-            battery: self.battery,
-            toast: &mut self.toast,
-            forced: &mut self.forced,
-            needs_redraw: &mut self.needs_redraw,
-            swipe: &mut self.swipe,
-            dark,
-        };
-        for screen in &mut self.stack {
-            screen.set_dark(dark, &mut cx);
-        }
+        self.with_event_cx(dark, |cx, stack| {
+            for screen in stack {
+                screen.set_dark(dark, cx);
+            }
+        });
         if self.stack.last().is_some_and(|s| s.waiting_for_dark()) {
             self.dark_pending = Some((dark, Instant::now() + DARK_SWITCH_WAIT));
         } else {
@@ -306,15 +360,28 @@ impl App {
             return None;
         }
         (self.orientation_request, self.turn) = (None, None);
+        // The new screens read the saved language (see `prepare_rebuild`).
+        self.take_language();
         Some((orientation, state))
     }
 
-    /// Saves the screens and applies a saved interface font (a screen
-    /// returned `Action::UiFont`), with what they showed so `rebuild` can
-    /// build the same in the new font. A failed save leaves it pending like
-    /// `prepare_orientation`.
+    /// Saves the screens and applies a saved interface font or language (a
+    /// screen returned `Action::UiFont` or `Action::Language`), with what
+    /// they showed so `rebuild` can build the same in the new font or
+    /// language. A failed save leaves it pending like `prepare_orientation`.
+    ///
+    /// This is the only place the shown language changes: screens take it
+    /// when they're built and never re-sync it. A language change waits
+    /// while the exit prompt or a notice is up (they aren't rebuilt), and
+    /// drops a toast already shown in the old language.
     pub fn prepare_rebuild(&mut self) -> Option<RelayoutState> {
-        if self.relayout_blocked || self.ui_font_request.is_none() {
+        let saved = self.services.as_ref().map_or(self.l10n, |s| s.store.l10n());
+        if self.language_request && saved == self.l10n {
+            // Switched back before the rebuild, or saved again unchanged.
+            self.language_request = false;
+        }
+        let language_waits = self.language_request && (self.exit_prompt.is_some() || !self.notices.is_empty());
+        if self.relayout_blocked || language_waits || (self.ui_font_request.is_none() && !self.language_request) {
             return None;
         }
         let state = self.relayout_state();
@@ -322,9 +389,27 @@ impl App {
             self.relayout_blocked = true;
             return None;
         }
-        let font = self.ui_font_request.take()?;
-        self.set_ui_font(font.as_ref());
+        if let Some(font) = self.ui_font_request.take() {
+            self.set_ui_font(font.as_ref());
+        }
+        self.take_language();
         Some(state)
+    }
+
+    /// Shows the saved language from here on, for the screens about to be
+    /// built in it; a toast in the old language goes.
+    fn take_language(&mut self) {
+        if !std::mem::take(&mut self.language_request) {
+            return;
+        }
+        if let Some(services) = &self.services {
+            let saved = services.store.l10n();
+            if saved != self.l10n {
+                log::info!("interface language: {}", saved.code());
+                self.l10n = saved;
+                self.toast = None;
+            }
+        }
     }
 
     /// A held auto-rotate turn may happen now. The exit prompt and notices
@@ -349,7 +434,7 @@ impl App {
         });
         if let Err(e) = saved {
             log::error!("saving auto-rotate: {e:#}");
-            self.toast = Some(Toast::new("Couldn't save auto-rotate", None, Instant::now()));
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-auto-rotate-failed"), None, Instant::now()));
             self.needs_redraw = true;
             return false;
         }
@@ -426,7 +511,7 @@ impl App {
             self.commit_dark_switch(dark);
         }
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
-        self.close_drawer();
+        self.drop_drawer();
         for s in &mut self.stack {
             if let Err(e) = s.on_quit() {
                 log::error!("before turning the screen: {e:#}");
@@ -482,7 +567,7 @@ impl App {
         assert!(!self.stack.is_empty(), "relayout needs at least one screen");
         if self.usb_prompt.is_some() {
             self.usb_prompt =
-                Some(Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds())));
+                Some(Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n)));
         }
         self.toast_touch = false;
         self.touch_down = false;
@@ -576,7 +661,7 @@ impl App {
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         self.toast = None;
         self.toast_touch = false;
-        self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh));
+        self.exit_prompt = Some(ExitPrompt::new(&self.theme, self.canvas.bounds(), ssh, self.l10n));
         self.needs_redraw = true;
     }
 
@@ -597,12 +682,14 @@ impl App {
             return Vec::new();
         }
         self.needs_redraw = false;
+        let screenshot = std::mem::take(&mut self.screenshot_pending);
 
         let mut forced = std::mem::take(&mut self.forced);
         if !self.touch_down {
             forced.extend(self.fast_debt.drain(..).map(|rect| Update { rect, mode: RefreshMode::Ui }));
         }
         let bounds = self.canvas.bounds();
+        self.pace_screen_flash(&mut forced, bounds);
         let keeps = self.stack.last().is_some_and(|s| s.keeps_canvas());
         let overlays = self.drawer.is_some()
             || !self.notices.is_empty()
@@ -612,7 +699,11 @@ impl App {
         // Nothing draws over a kept canvas, so diffing it would find nothing:
         // only forced refreshes (a pressed cover's cleanup) go out.
         if keeps && !overlays && !self.kept_dirty {
-            let updates = damage::plan(&damage::Tiles::clean(bounds), bounds, &[], RefreshMode::Ui, &forced);
+            // The kept canvas is the frame on screen; drawing would blank it.
+            if screenshot {
+                self.start_screenshot(screenshot::Shot::of(&self.canvas));
+            }
+            let updates = damage::plan_forced(bounds, &forced);
             self.remember_fast_debt(&updates);
             log::trace!("frame: canvas kept, {} update(s)", updates.len());
             return updates;
@@ -643,8 +734,11 @@ impl App {
         }
         self.kept_dirty = keeps && overlays;
         let mut hints = Vec::new();
+        self.text.trim_glyphs();
+        let shot;
         {
-            let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, &mut hints);
+            let mut cx =
+                DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, &self.theme, self.l10n, &mut hints);
             cx.battery = self.battery;
             if let Some(screen) = self.stack.last_mut() {
                 screen.draw(&mut cx);
@@ -661,9 +755,15 @@ impl App {
             if let Some(prompt) = &self.exit_prompt {
                 prompt.draw(&mut cx);
             }
+            // Before the toast layer, so this frame's toast isn't in the shot.
+            // A kept canvas under an overlay can still hold an earlier toast.
+            shot = screenshot.then(|| screenshot::Shot::of(cx.canvas));
             if let Some(toast) = &self.toast {
                 self.toast_rect = toast.draw(&mut cx);
             }
+        }
+        if let Some(shot) = shot {
+            self.start_screenshot(shot);
         }
         let drawn = draw_started.elapsed();
 
@@ -676,21 +776,49 @@ impl App {
             self.diff.mark_canvas_as_baseline();
             vec![Update { rect: bounds, mode: strongest }]
         } else {
-            // Pixels covered by a forced flash (Clean or Full) will be sent to the panel
-            // with the strongest mode anyway: tile diffing neither reads them
-            // (most of a grid-only library frame's diff time) nor emits a
+            // Pixels covered by a forced refresh of Ui or stronger (a List
+            // page, a flash, `Fast` debt) go out at that mode anyway, since
+            // DrawCx::hint only emits Fast or Ui: tile diffing neither reads
+            // them (most of a library frame's diff time), nor binarizes a
+            // `Fast` hint's grays there that would go out at Ui, nor emits a
             // redundant Ui update along unaligned edges of the forced rect.
-            let flashed: Vec<Rect> = forced.iter().filter(|u| u.mode >= RefreshMode::Clean).map(|u| u.rect).collect();
-            let mut tiles = self.diff.changed_outside(&self.canvas, &flashed);
-            self.diff.binarize_fast(&mut self.canvas, &mut tiles, &hints, RefreshMode::Ui);
-            let updates = damage::plan(&tiles, bounds, &hints, RefreshMode::Ui, &forced);
-            self.diff.commit(&self.canvas, &tiles);
-            updates
+            let skipped: Vec<Rect> = forced.iter().filter(|u| u.mode >= RefreshMode::Ui).map(|u| u.rect).collect();
+            self.diff.present(&mut self.canvas, &skipped, &hints, RefreshMode::Ui, &forced)
         };
         let diffed = sync_time + diff_started.elapsed();
         self.remember_fast_debt(&updates);
         log::trace!("frame: drawn in {drawn:?}, diffed in {diffed:?}, {} update(s)", updates.len());
         updates
+    }
+
+    /// Counts a screen opened or closed, or a list's page shown without a
+    /// flash, and flashes the whole screen on every `screen_flash`th
+    /// (`Settings::screen_flash`; 0 never). A frame that already flashes
+    /// most of the screen (library covers, a wake) starts the count over.
+    /// The reader keeps its own count (`Screen::paces_flashes`).
+    fn pace_screen_flash(&mut self, forced: &mut Vec<Update>, bounds: Rect) {
+        let page = self.stack.last_mut().is_some_and(|s| s.take_page_change());
+        let changed = std::mem::take(&mut self.screen_changed) || page;
+        let area = |r: Rect| i64::from(r.w) * i64::from(r.h);
+        if forced.iter().any(|u| u.mode >= RefreshMode::Clean && 2 * area(u.rect) >= area(bounds)) {
+            self.screen_changes = 0;
+            return;
+        }
+        if !changed || self.stack.last().is_some_and(|s| s.paces_flashes()) {
+            return;
+        }
+        let every = self.services.as_ref().map_or(0, |s| s.store.settings().screen_flash);
+        if every == 0 {
+            return;
+        }
+        self.screen_changes += 1;
+        if self.screen_changes >= every {
+            self.screen_changes = 0;
+            // As `refresh_all(Full)`: the flash covers every queued refresh.
+            forced.clear();
+            self.fast_debt.clear();
+            forced.push(Update { rect: bounds, mode: RefreshMode::Full });
+        }
     }
 
     /// `Fast` updates leave debt that gets a `Ui` pass once the finger lifts.
@@ -730,6 +858,7 @@ impl App {
         if matches!(g, Gesture::Down(_)) {
             self.touch_down = true;
             self.toast_touch = self.toast.is_some() && self.toast_rect.contains(g.pos());
+            self.toast_touch_countdown = self.screenshot_due.filter(|_| self.toast_touch && self.shows_countdown());
         } else if g.ends_touch() {
             self.touch_down = false;
             self.relayout_blocked = false;
@@ -754,11 +883,8 @@ impl App {
             return;
         }
         if let Some(mut prompt) = self.usb_prompt.take() {
-            let mut action = Action::None;
-            self.with_screen(|_, cx| {
-                action = prompt.on_gesture(g, cx);
-                Action::None
-            });
+            let dark = self.dark_mode();
+            let action = self.with_event_cx(dark, |cx, _stack| prompt.on_gesture(g, cx));
             match action {
                 Action::Exit => self.ask_exit(true),
                 Action::Pop => self.needs_redraw = true,
@@ -781,6 +907,11 @@ impl App {
             if g.ends_touch() {
                 self.toast_touch = false;
                 if matches!(g, Gesture::Tap(_)) {
+                    // Only a press on the countdown's own toast cancels it;
+                    // another toast is just dismissed.
+                    if self.toast_touch_countdown.is_some() && self.toast_touch_countdown == self.screenshot_due {
+                        self.screenshot_due = None;
+                    }
                     self.toast = None;
                     self.needs_redraw = true;
                 }
@@ -793,10 +924,10 @@ impl App {
         self.with_screen(|screen, cx| screen.on_gesture(g, cx));
     }
 
-    /// A page-turn button (`button`: the device's own, not a remote's).
-    /// Prompts, notices and the Top Drawer ignore it; the screen below them
-    /// decides what it means.
-    pub fn on_key(&mut self, key: KeyAction, button: bool) {
+    /// A page key, from the device's own buttons, a remote or a frame
+    /// double-tap. Prompts, notices and the Top Drawer ignore it; the screen
+    /// below them decides what it means.
+    pub fn on_key(&mut self, key: KeyAction, from: KeyFrom) {
         if self.asleep
             || self.exit_prompt.is_some()
             || self.usb_prompt.is_some()
@@ -806,8 +937,13 @@ impl App {
         {
             return;
         }
-        let swap = button && self.services.as_ref().is_some_and(|s| s.store.settings().swap_page_buttons);
-        let key = if swap { key.reversed() } else { key };
+        let settings = self.services.as_ref().map(|s| s.store.settings());
+        let setting = |pick: fn(&crate::store::Settings) -> bool| settings.as_ref().is_some_and(pick);
+        let key = match from {
+            KeyFrom::Button if setting(|s| s.swap_page_buttons) => key.reversed(),
+            KeyFrom::FrameTap if !setting(|s| s.double_tap_turn) => return,
+            _ => key,
+        };
         self.with_screen(|screen, cx| screen.on_key(key, cx));
     }
 
@@ -853,7 +989,7 @@ impl App {
         let idle = self.stack.last().filter(|s| s.has_idle_work()).map(|_| Instant::now());
         let drawer = self.drawer.as_ref().and_then(TopDrawer::deadline);
         let dark = self.dark_pending.map(|(_, due)| due);
-        [screen, idle, drawer, self.toast.as_ref().map(|t| t.until), self.wake_cleanup, dark]
+        [screen, idle, drawer, self.toast.as_ref().map(|t| t.until), self.wake_cleanup, dark, self.screenshot_due]
             .into_iter()
             .flatten()
             .min()
@@ -880,6 +1016,11 @@ impl App {
             self.forced.push(Update { rect, mode: RefreshMode::Ui });
             self.needs_redraw = true;
         }
+        // Fire before the toast expires, so the shot frame has neither
+        // toast nor drawer.
+        if self.screenshot_due.is_some_and(|due| now >= due) {
+            self.screenshot();
+        }
         if self.toast.as_ref().is_some_and(|t| now >= t.until) {
             self.toast = None;
             self.needs_redraw = true;
@@ -898,8 +1039,10 @@ impl App {
     pub fn busy(&self) -> bool {
         self.dark_pending.is_some()
             || self.report.is_some()
+            || self.screenshot.is_some()
+            || self.screenshot_due.is_some()
             || self.stack.last().is_some_and(|s| s.busy())
-            || self.net.as_ref().is_some_and(DrawerWorker::busy)
+            || self.net.as_ref().is_some_and(|n| n.busy())
     }
 
     pub fn has_pending_work(&self) -> bool {
@@ -920,6 +1063,7 @@ impl App {
         }
         self.sync_drawer();
         self.finish_report();
+        self.finish_screenshot();
         self.finish_sync();
         self.with_screen(|screen, cx| {
             screen.on_background(cx);
@@ -955,7 +1099,7 @@ impl App {
             && let Err(e) = crate::platform::ssh::stop()
         {
             log::error!("stopping SSH on exit: {e:#}");
-            self.refuse_exit("Couldn't stop SSH. Try again or choose Exit.".into());
+            self.refuse_exit(self.l10n.t("exit-stop-ssh-failed").into_owned());
             return false;
         }
         true
@@ -1005,6 +1149,171 @@ impl App {
         self.auto_rotate_request.take()
     }
 
+    /// Auto brightness switched on or off, for the platform (`main.rs`).
+    pub fn auto_brightness_request(&mut self) -> Option<bool> {
+        self.auto_brightness_request.take()
+    }
+
+    /// Auto brightness at startup (the platform was told already, before the
+    /// sensor probe lands; the backend gates on it). No save, no request:
+    /// startup passes the saved value.
+    pub fn set_auto_brightness(&mut self, on: bool) {
+        self.auto_brightness = on;
+        if on {
+            self.follower.reset(Start::On);
+            self.ambient_seen = 0;
+        }
+    }
+
+    /// The drawer's Auto button: save the choice, restart the follower (the
+    /// first reading applies at once), and tell the platform. A failed save
+    /// puts the button back, like the drawer's other two-state tiles.
+    pub(super) fn set_auto_brightness_from_drawer(&mut self, on: bool) {
+        log::info!("auto brightness {} (Auto button)", if on { "on" } else { "off" });
+        self.auto_brightness = on;
+        self.auto_brightness_request = Some(on);
+        if on {
+            self.follower.reset(Start::On);
+            self.ambient_seen = 0;
+        }
+        let saved = self
+            .services
+            .as_ref()
+            .map_or(Ok(()), |services| services.store.update_settings(|s| s.auto_brightness = on).map(|_| ()));
+        if let Err(e) = saved {
+            log::error!("saving auto brightness: {e:#}");
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-auto-brightness-failed"), None, Instant::now()));
+            self.needs_redraw = true;
+            if let Some(drawer) = &mut self.drawer {
+                drawer.set_auto_brightness(!on);
+            }
+            // Keep the app's state where the button now is; the platform was
+            // told `on`, so tell it back. (The follower keeps following as
+            // before, so no reset.)
+            self.auto_brightness = !on;
+            self.auto_brightness_request = Some(!on);
+        }
+    }
+
+    /// Whether auto brightness is on.
+    #[cfg(test)]
+    pub fn auto_brightness(&self) -> bool {
+        self.auto_brightness
+    }
+
+    /// Turns auto brightness off after a brightness drag: the setting is
+    /// saved, the platform told, and the button turned off in the open
+    /// drawer. (Warmth-only drags never reach here: they carry the current
+    /// brightness.)
+    fn switch_auto_brightness_off(&mut self) {
+        if !self.auto_brightness {
+            return;
+        }
+        log::info!("auto brightness off (brightness moved by hand)");
+        self.auto_brightness = false;
+        self.auto_brightness_request = Some(false);
+        if let Some(drawer) = &mut self.drawer
+            && drawer.set_auto_brightness(false)
+        {
+            self.needs_redraw = true;
+        }
+        // The next summary window starts with the next reading.
+        self.ambient_seen = 0;
+        if let Some(services) = &self.services
+            && let Err(e) = services.store.update_settings(|s| s.auto_brightness = false)
+        {
+            log::error!("saving auto brightness: {e:#}");
+            self.toast = Some(Toast::new(self.l10n.t("toast-save-auto-brightness-failed"), None, Instant::now()));
+            self.needs_redraw = true;
+        }
+    }
+
+    /// One ambient light reading: while auto brightness is on and the Kindle
+    /// is awake, the follower turns it into a level. A new level sets
+    /// `app.frontlight` (warmth kept), asks for it, and moves an open
+    /// drawer's Light slider. Asleep, off, without a frontlight reading, or
+    /// while the Light slider is held (pressed, even without moving) it does
+    /// nothing: a reading then would change the light but not the slider,
+    /// and releasing would report the old value, turning auto off and
+    /// restoring the old level. (A queued reading after sleep is dropped
+    /// here, and the light writer was reset at sleep.)
+    pub fn on_ambient(&mut self, lux: u32) {
+        let Some(light) = self.frontlight else { return };
+        if self.asleep || !self.auto_brightness {
+            return;
+        }
+        if self.drawer.as_ref().is_some_and(|drawer| drawer.light_dragging()) {
+            return;
+        }
+        let now = Instant::now();
+        self.ambient_seen += 1;
+        if self.ambient_seen == 1 {
+            self.ambient_lux_min = lux;
+            self.ambient_lux_max = lux;
+        } else {
+            self.ambient_lux_min = self.ambient_lux_min.min(lux);
+            self.ambient_lux_max = self.ambient_lux_max.max(lux);
+        }
+        let previous = light.brightness;
+        let reply = self.follower.reading(lux, light.brightness, self.light_range, now);
+        if let Reading::Change(next) = reply {
+            let next_light = Frontlight { brightness: next, warmth: light.warmth };
+            self.frontlight = Some(next_light);
+            self.light_request = Some(next_light);
+            self.light_changed = true;
+            self.ambient_changed_at = Some(now);
+            let bucket = self.follower.bucket().map_or("?", |b| b.name());
+            log::info!("ambient: lux={lux} bucket={bucket} level={previous}→{next}");
+            if self.drawer.as_mut().is_some_and(|drawer| drawer.set_light_level(next)) {
+                self.needs_redraw = true;
+            }
+        }
+        self.ambient_summary(now);
+    }
+
+    /// powerd's light level, read by the ambient reader once a minute while
+    /// auto brightness is on. A level other than the one Verso set means
+    /// something else moved the light (Amazon's `flAuto`, which the
+    /// launcher pauses, or another tool): logged only, for problem reports.
+    /// Skipped within
+    /// 10 s of Verso's own change, whose write may still be in flight.
+    pub fn on_light_level(&mut self, level: u8) {
+        let Some(light) = self.frontlight else { return };
+        if self.asleep || !self.auto_brightness || light.brightness == level {
+            return;
+        }
+        let now = Instant::now();
+        if self.ambient_changed_at.is_some_and(|at| now.duration_since(at) < Duration::from_secs(10)) {
+            return;
+        }
+        if self.drawer.as_ref().is_some_and(|drawer| drawer.light_dragging()) {
+            return;
+        }
+        log::warn!("ambient: powerd's light is at {level}, not Verso's {}: something else moved it", light.brightness);
+    }
+
+    /// Once a minute while auto brightness is on, one `ambient:` summary line
+    /// (`ambient: 12 readings, lux 40–75, bucket dim, level 8`), so a
+    /// tester's report shows the samples without a write every 5 s.
+    fn ambient_summary(&mut self, now: Instant) {
+        if !self.auto_brightness || self.ambient_seen == 0 {
+            return;
+        }
+        if self.ambient_last_summary.is_some_and(|last| now.duration_since(last) < Duration::from_secs(60)) {
+            return;
+        }
+        let bucket = self.follower.bucket().map_or("?", |b| b.name());
+        let level = self.frontlight.map_or(0, |l| l.brightness);
+        log::info!(
+            "ambient: {} readings, lux {}–{}, bucket {bucket}, level {level}",
+            self.ambient_seen,
+            self.ambient_lux_min,
+            self.ambient_lux_max
+        );
+        self.ambient_seen = 0;
+        self.ambient_last_summary = Some(now);
+    }
+
     /// True once after the Sleep tile: the platform should put the device
     /// to sleep (`Platform::request_sleep`).
     pub fn take_sleep_request(&mut self) -> bool {
@@ -1015,10 +1324,15 @@ impl App {
     pub fn on_sleep_refused(&mut self, why: SleepRefusal) {
         let downloading = self.services.as_ref().is_some_and(|s| s.store.updates().keeping_awake());
         let message = match why {
-            SleepRefusal::KeptAwake if downloading => "Can't sleep while an update downloads",
-            SleepRefusal::KeptAwake => "Can't sleep while Keep awake is on",
-            SleepRefusal::Failed => "Couldn't put the Kindle to sleep",
+            SleepRefusal::KeptAwake if downloading => self.l10n.t("sleep-refused-downloading").into_owned(),
+            SleepRefusal::KeptAwake => self.l10n.t("sleep-refused-kept-awake").into_owned(),
+            SleepRefusal::Failed => {
+                self.l10n.fmt("sleep-refused-failed", &[("device", crate::platform::device_name().into())])
+            }
         };
+        if let Some(area) = self.sleep_drawer.take() {
+            self.flash_drawer_area(area);
+        }
         self.toast = Some(Toast::new(message, None, Instant::now()));
         self.needs_redraw = true;
     }
@@ -1029,10 +1343,10 @@ impl App {
         let Some(result) = self.report.as_ref().and_then(crate::report::Building::finished) else { return };
         self.report = None;
         let message = match result {
-            Ok(filename) => format!("Report saved: {filename}"),
+            Ok(filename) => self.l10n.fmt("report-saved", &[("name", filename.into())]),
             Err(e) => {
                 log::error!("creating problem report: {e:#}");
-                "Couldn't create problem report".to_owned()
+                self.l10n.t("report-failed").into_owned()
             }
         };
         self.toast = Some(Toast::new(message, None, Instant::now()));
@@ -1042,7 +1356,13 @@ impl App {
     pub fn on_sleep(&mut self) {
         // Cancel captures before dropping raw touch state, including overlays.
         self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
-        self.close_drawer();
+        self.drop_drawer();
+        self.sleep_drawer = None;
+        // The requested frame never drew; the wake frame is a different screen.
+        self.screenshot_pending = false;
+        // `end_countdown` drops the pill too: `Instant` doesn't advance across
+        // suspend, so it would otherwise linger after waking.
+        self.end_countdown();
         if let Some((dark, _)) = self.dark_pending.take() {
             self.canvas.set_dark(dark);
         }
@@ -1063,10 +1383,10 @@ impl App {
     /// screen to Amazon's sleep screen showed Amazon's UI for a moment,
     /// which looked like Verso had crashed.
     pub fn draw_sleep_screen(&mut self) {
-        // The cover stays portrait, like Amazon's sleep screen, and stands
-        // up the way the device is held: unturned on a portrait canvas, and a
-        // quarter turn on a landscape one, which the display stands upright
-        // on the panel (`Landscape`) or upside down (`LandscapeFlipped`).
+        // The cover stays portrait, like Amazon's sleep screen. On a portrait
+        // canvas it stands up the way the device is held (upside down on the
+        // panel in `PortraitFlipped`); on a landscape one it is turned back
+        // against the canvas's quarter turn, so it stands upright on the panel.
         let (cover_w, cover_h) = self.orientation.screen_size(self.canvas.width(), self.canvas.height());
         let art = self.stack.iter_mut().rev().find_map(|s| s.sleep_art(cover_w, cover_h));
         let bounds = self.canvas.bounds();
@@ -1080,13 +1400,20 @@ impl App {
                     SleepBackground::White => self.canvas.fill(0xff ^ flip),
                     SleepBackground::Black => self.canvas.fill(flip),
                 }
-                let picture = if self.orientation.is_landscape() { picture.rotate90() } else { picture };
+                let picture = match self.orientation {
+                    Orientation::Landscape => picture.rotate90(),
+                    Orientation::LandscapeFlipped => picture.rotate270(),
+                    Orientation::Portrait | Orientation::PortraitFlipped => picture,
+                };
                 picture.draw(&mut self.canvas, bounds);
             }
             Some(SleepArt::Cover(cover)) => {
                 self.canvas.fill(PAPER);
-                // Canvas pixel (x, y) shows cover pixel (y, w - 1 - x).
-                let cover = if self.orientation.is_landscape() { cover.rotate90() } else { cover };
+                let cover = match self.orientation {
+                    Orientation::Landscape => cover.rotate90(),
+                    Orientation::LandscapeFlipped => cover.rotate270(),
+                    Orientation::Portrait | Orientation::PortraitFlipped => cover,
+                };
                 cover.blit(&mut self.canvas, bounds);
             }
             Some(SleepArt::Title { title, authors }) => {
@@ -1122,25 +1449,51 @@ impl App {
         let top = bounds.y + (bounds.h - title_h - gap - authors_h).max(0) / 2;
         let x = bounds.x + (bounds.w - w) / 2;
         let mut hints = Vec::new();
-        let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, &mut hints);
+        let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, self.l10n, &mut hints);
         cx.paragraph(title, title_style, Rect::new(x, top, w, title_h), HAlign::Center);
         if !authors.is_empty() {
             cx.paragraph(authors, authors_style, Rect::new(x, top + title_h + gap, w, authors_h), HAlign::Center);
         }
     }
 
+    fn update_prelayout(&mut self) {
+        for screen in &mut self.stack {
+            screen.update_prelayout(self.battery);
+        }
+    }
+
+    /// Keeps the reading for the next frame, and redraws only when something
+    /// on screen shows it: a frame that changes nothing still copies the
+    /// diff baseline.
     pub fn set_battery(&mut self, battery: Option<Battery>) {
         if self.battery != battery {
+            let charging_changed = self.battery.map(|b| b.charging) != battery.map(|b| b.charging);
             self.battery = battery;
-            self.needs_redraw = true;
+            if charging_changed {
+                self.update_prelayout();
+            }
+            if self.drawer.is_some() || self.stack.last().is_none_or(|s| s.shows_live_battery()) {
+                self.needs_redraw = true;
+            }
         }
     }
 
     /// Delivers an asynchronous startup frontlight reading without overwriting
-    /// a value already set by the user.
-    pub fn set_initial_frontlight(&mut self, light: Option<Frontlight>) {
+    /// a value already set by the user. The reading also says whether the
+    /// device has an ambient light sensor, recorded in the store either way.
+    pub fn set_initial_frontlight(&mut self, reading: StartupLight) {
+        if reading.sensor
+            && let Some(services) = &self.services
+        {
+            services.store.set_has_light_sensor();
+            // A drawer opened before the probe landed gets its Auto button.
+            if let Some(drawer) = self.drawer.take() {
+                self.drawer = Some(drawer.with_auto_brightness(&self.theme, Some(self.auto_brightness)));
+                self.needs_redraw = true;
+            }
+        }
         if self.frontlight.is_none()
-            && let Some(light) = light
+            && let Some(light) = reading.light
         {
             self.frontlight = Some(light);
             if let Some(drawer) = &mut self.drawer
@@ -1163,7 +1516,8 @@ impl App {
             self.on_gesture(Gesture::Cancel(crate::geom::Point::default()));
         }
         self.usb_prompt = connected.then(|| {
-            Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds())) as Box<dyn Screen>
+            Box::new(crate::screens::prompts::UsbPrompt::new(&self.theme, self.canvas.bounds(), self.l10n))
+                as Box<dyn Screen>
         });
         self.needs_redraw = true;
         true
@@ -1176,6 +1530,9 @@ impl App {
     }
 
     pub fn on_wake(&mut self) {
+        // Auto brightness starts again: the first real reading applies at
+        // once, and a stale 0 just after waking is skipped by the follower.
+        self.follower.reset(Start::Wake);
         self.asleep = false;
         let now = Instant::now();
         for s in &mut self.stack {
@@ -1209,12 +1566,74 @@ impl App {
         }
     }
 
-    fn with_screen(&mut self, f: impl FnOnce(&mut dyn Screen, &mut EventCx) -> Action) {
+    /// Help's guide row (`Action::OpenUserGuide`): Settings pops back to
+    /// the Books screen at the stack's bottom. When the guide is already
+    /// the open book it just comes back on top; otherwise Books leaves the
+    /// book open under Settings and opens the guide, and a book that
+    /// wouldn't save keeps Settings where it is.
+    fn open_user_guide(&mut self) {
+        if self.stack.len() < 2 {
+            return;
+        }
+        let guide_open = self.relayout_state().open_book.as_deref() == Some(crate::guide::ID);
+        if !guide_open {
+            // The Books screen at the stack's bottom leaves its book and
+            // opens the guide; a book that wouldn't save keeps Settings.
+            let dark = self.dark_mode();
+            if !self.with_event_cx(dark, |cx, stack| stack[0].open_user_guide(cx)) {
+                return;
+            }
+        }
+        self.stack.truncate(1);
+        self.with_screen(|screen, cx| {
+            screen.on_return(cx);
+            Action::None
+        });
+        self.needs_redraw = true;
+    }
+
+    /// A catalogue sheet's *Open* (`Action::OpenBook`): pop back to the
+    /// Books screen at the stack's bottom and open the book there, the
+    /// normal way. Books hasn't applied the worker's snapshot with the
+    /// download yet, so the carried `Book` is what opens. When the book
+    /// can't open (it's gone, or its saved state couldn't be read), the
+    /// catalogue comes back on top with the gone message, and its sheet
+    /// offers *Download* again.
+    fn open_downloaded(&mut self, book: crate::library::Book) {
+        if self.stack.len() < 2 {
+            return;
+        }
+        // The catalogue stays under Books while it tries, so a failure
+        // leaves the stack as it was (its sheet still open).
         let dark = self.dark_mode();
-        let Some(screen) = self.stack.last_mut() else { return };
+        let opened = self.with_event_cx(dark, |cx, stack| stack[0].open_book(&book, cx));
+        if opened {
+            self.stack.truncate(1);
+            self.with_screen(|screen, cx| {
+                screen.on_return(cx);
+                Action::None
+            });
+            self.needs_redraw = true;
+        } else {
+            // Books couldn't open it (its toast already explains why,
+            // where it has one): back on the catalogue, say it's gone so
+            // the sheet's *Download* again is the way on.
+            if self.toast.is_none() {
+                let message = self.l10n.t("catalog-book-gone").into_owned();
+                self.toast = Some(crate::ui::widgets::Toast::new(message, None, Instant::now()));
+            }
+            self.needs_redraw = true;
+        }
+    }
+
+    /// Runs `f` with a fresh `EventCx` for `dark` and the screen stack, so
+    /// a closure can reach a stack screen while holding the context (the
+    /// fields the context borrows are disjoint from the stack).
+    fn with_event_cx<R>(&mut self, dark: bool, f: impl FnOnce(&mut EventCx, &mut Vec<Box<dyn Screen>>) -> R) -> R {
         let mut cx = EventCx {
             theme: &self.theme,
             screen: self.canvas.bounds(),
+            l10n: self.l10n,
             now: Instant::now(),
             battery: self.battery,
             toast: &mut self.toast,
@@ -1223,8 +1642,15 @@ impl App {
             swipe: &mut self.swipe,
             dark,
         };
-        let action = f(screen.as_mut(), &mut cx);
-        self.apply(action);
+        f(&mut cx, &mut self.stack)
+    }
+
+    fn with_screen(&mut self, f: impl FnOnce(&mut dyn Screen, &mut EventCx) -> Action) {
+        let dark = self.dark_mode();
+        let action = self.with_event_cx(dark, |cx, stack| stack.last_mut().map(|screen| f(screen.as_mut(), cx)));
+        if let Some(action) = action {
+            self.apply(action);
+        }
     }
 
     fn apply(&mut self, action: Action) {
@@ -1234,11 +1660,13 @@ impl App {
                 self.cover_top();
                 self.stack.push(screen);
                 self.needs_redraw = true;
+                self.screen_changed = true;
             }
             Action::PushAll(screens) => {
                 self.cover_top();
                 self.stack.extend(screens);
                 self.needs_redraw = true;
+                self.screen_changed = true;
             }
             Action::Pop => {
                 self.needs_redraw = true;
@@ -1246,6 +1674,7 @@ impl App {
                     self.request_exit();
                 } else {
                     self.stack.pop();
+                    self.screen_changed = true;
                     self.with_screen(|screen, cx| {
                         screen.on_return(cx);
                         Action::None
@@ -1260,18 +1689,23 @@ impl App {
             }
             Action::Orientation(o) => self.lock_orientation(o),
             Action::DarkMode(dark) => self.switch_dark(dark),
-            Action::DarkRefresh(dark) => {
-                self.dark_refresh_request = Some(dark);
-                if self.dark_mode() {
-                    self.refresh_all(RefreshMode::Full);
-                }
-            }
+            // Only the waveforms change, from the next frame: the pixels on
+            // screen stay right, so nothing flashes.
+            Action::DarkRefresh(dark) => self.dark_refresh_request = Some(dark),
+            Action::PrelayoutChanged => self.update_prelayout(),
             Action::AutoRotate(mode) => self.auto_rotate_changed(mode),
             Action::UiFont(font) => {
                 self.relayout_blocked = false;
                 self.ui_font_request = Some(font);
             }
+            Action::Language => {
+                self.relayout_blocked = false;
+                self.language_request = true;
+            }
             Action::OpenTopDrawer => self.open_drawer(),
+            Action::OpenSettings(page) => self.open_settings(page),
+            Action::OpenUserGuide => self.open_user_guide(),
+            Action::OpenBook(book) => self.open_downloaded(*book),
             Action::Brightness(delta) => {
                 if let Some(light) = self.frontlight {
                     let top = self.light_range.brightness as i16;

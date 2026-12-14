@@ -13,11 +13,13 @@
 mod api;
 mod auth;
 mod books;
+mod catalogs;
 mod device;
 mod dictionaries;
 mod files;
 pub(crate) mod http;
 mod progress_sync;
+mod screenshots;
 mod server;
 mod translate;
 mod upload;
@@ -36,12 +38,14 @@ use crate::store::Store;
 use api::{Api, Context};
 use auth::Auth;
 use books::Books;
+use catalogs::Catalogs;
 use dictionaries::Dictionaries;
 use files::Files;
 use progress_sync::ProgressSync;
+use screenshots::Screenshots;
 use server::{Server, Timeouts};
 use translate::Translate;
-use upload::{ActivitySink, Space};
+use upload::ActivitySink;
 
 pub use device::Device;
 #[cfg(test)]
@@ -101,7 +105,17 @@ pub enum Activity {
     Received { name: String, folder: String },
     Deleted { name: String },
     Dictionary { name: String },
-    Setting { label: String },
+    Setting(SettingChange),
+}
+
+/// A setting the web app changed, for the activity list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingChange {
+    SyncLogin,
+    DeepLKeySaved,
+    DeepLKeyRemoved,
+    TranslateProvider(crate::store::TranslateProvider),
+    Catalogs,
 }
 
 /// What the screen shows.
@@ -113,7 +127,10 @@ pub struct Snapshot {
     pub hostname: Option<String>,
     /// The port in the addresses shown (80 on the Kindle).
     pub port: u16,
-    pub code: String,
+    /// The code to show, or `None` when none is required this session.
+    pub code: Option<String>,
+    /// Too many wrong codes: no browser can sign in until a new start.
+    pub locked: bool,
     pub activity: Vec<Activity>,
 }
 
@@ -133,9 +150,13 @@ impl Snapshot {
     }
 
     /// What the QR code holds: the IP, and the code in the fragment, which
-    /// browsers don't send to the server.
+    /// browsers don't send to the server (omitted when no code is required).
     pub fn qr_url(&self) -> Option<String> {
-        Some(format!("{}/#code={}", self.ip_url()?, self.code))
+        let base = self.ip_url()?;
+        Some(match &self.code {
+            Some(code) => format!("{base}/#code={code}"),
+            None => format!("{base}/"),
+        })
     }
 }
 
@@ -149,6 +170,9 @@ pub struct Session {
     /// The name to advertise (`Settings::hostname`).
     label: String,
     developer: bool,
+    /// Whether this session asks for the code (`Settings::transfer_code`),
+    /// captured at start like `developer`.
+    require_code: bool,
     /// The last code shown: a new start never shows the same one.
     last_code: String,
     /// Set when any dictionary is installed or deleted during this session, so
@@ -255,6 +279,7 @@ impl Session {
         waker: Waker,
         label: String,
         developer: bool,
+        require_code: bool,
     ) -> Self {
         let initial_activity: Vec<(u64, Activity)> =
             device.activity.iter().cloned().enumerate().map(|(i, a)| (i as u64 + 1, a)).collect();
@@ -286,6 +311,7 @@ impl Session {
             waker,
             label,
             developer,
+            require_code,
             last_code: String::new(),
             dictionaries_changed: Arc::new(AtomicBool::new(false)),
             library_changed: Arc::new(AtomicBool::new(false)),
@@ -295,18 +321,24 @@ impl Session {
     }
 
     fn spawn(&mut self) {
-        let code = match &self.device.code {
-            Some(code) => code.clone(),
-            None => loop {
-                let code = auth::random_code();
-                if code != self.last_code {
-                    break code;
-                }
-            },
+        let auth = if self.require_code {
+            let code = match &self.device.code {
+                Some(code) => code.clone(),
+                None => loop {
+                    let code = auth::random_code();
+                    if code != self.last_code {
+                        break code;
+                    }
+                },
+            };
+            self.last_code = code.clone();
+            Auth::with_code(code)
+        } else {
+            Auth::open()
         };
-        self.last_code = code.clone();
         // Made before locking: it reads the names, which takes the lock.
-        let api = Arc::new(Api::new(Auth::with_code(code), self.context()));
+        let store = self.store.clone();
+        let api = Arc::new(Api::new(auth, self.context()).with_l10n(move || store.l10n()));
         {
             let mut state = self.shared.lock();
             state.stop = false;
@@ -324,8 +356,9 @@ impl Session {
             (self.device.clone(), self.shared.clone(), self.waker.clone(), self.label.clone());
         let data = self.store.root();
         let thread = std::thread::Builder::new().name("transfer".into()).spawn(move || {
-            // Off the UI thread: a scan of Verso's data folder.
+            // Off the UI thread: scans of Verso's data folder.
             books::sweep_scratch(&data);
+            dictionaries::sweep_staging(&data);
             run(&device, &shared, &waker, &label);
             // Given back here, not by `stop` on the UI thread: stopping the
             // server joins its connections, and the firewall and responder
@@ -377,22 +410,20 @@ impl Session {
             }
         };
         let activity: Arc<dyn ActivitySink> = Arc::new(SessionActivity { shared: weak, waker: self.waker.clone() });
-        // One for all three tabs, so their uploads see each other's.
-        let space = Space::new(self.device.free_space.clone());
-        let books = Books::new(self.store.clone(), self.library.clone(), space.clone(), activity.clone());
-        let dictionaries =
-            Dictionaries::new(self.store.clone(), space.clone(), activity.clone(), self.dictionaries_changed.clone());
+        let books = Books::new(self.store.clone(), self.library.clone(), activity.clone());
+        let dictionaries = Dictionaries::new(self.store.clone(), activity.clone(), self.dictionaries_changed.clone());
+        let screenshots = Screenshots::new(self.store.clone(), activity.clone());
         let files = Files::new(
             self.device.files_root.clone(),
             self.store.clone(),
-            space,
             activity.clone(),
             self.developer,
             self.library_changed.clone(),
             self.dictionaries_changed.clone(),
         );
         let translate = Translate::new(self.store.clone(), activity.clone());
-        let progress_sync = ProgressSync::new(self.store.clone(), activity);
+        let progress_sync = ProgressSync::new(self.store.clone(), activity.clone());
+        let catalogs = Catalogs::new(self.store.clone(), activity);
         Context {
             port: self.device.listen.port(),
             names: Box::new(names),
@@ -401,20 +432,23 @@ impl Session {
             books: Some(books),
             dictionaries: Some(dictionaries),
             files: Some(files),
+            screenshots: Some(screenshots),
             translate: Some(translate),
             progress_sync: Some(progress_sync),
+            catalogs: Some(catalogs),
         }
     }
 
     pub fn snapshot(&self) -> Snapshot {
         let state = self.shared.lock();
-        let code = state.api.as_ref().map(|api| api.code().0).unwrap_or_default();
+        let code = state.api.as_ref().and_then(|api| api.code().0);
         Snapshot {
             phase: state.phase,
             address: state.address,
             hostname: state.hostname.clone(),
             port: self.device.display_port.unwrap_or(self.device.listen.port()),
             code,
+            locked: state.api.as_ref().is_some_and(|api| api.locked()),
             activity: state.activity.iter().map(|(_, a)| a.clone()).collect(),
         }
     }

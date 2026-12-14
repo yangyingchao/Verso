@@ -1,5 +1,6 @@
 //! The Files tab API: a plain
-//! browser of the Kindle's storage (`/mnt/us`) with guardrails. Every path is
+//! browser of the device's storage (`/mnt/us`, `/mnt/onboard`) with
+//! guardrails, by the device's path table (`Layout`). Every path is
 //! classified on the server, ignoring ASCII case, both as given and after
 //! following symlinks, and the stricter class wins. Names the classes depend
 //! on must be spelled the way their folder lists them (`check_spelling`), so
@@ -20,8 +21,8 @@ use serde_json::{Value, json};
 
 use super::Activity;
 use super::http::{BUFFER, Body, Request, Response, STALL, Stop};
-use super::server;
-use super::upload::{ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_json, receive, write_error};
+use super::upload::{ActivitySink, UploadGuard, err, intake_error, read_json, receive, write_error};
+use crate::library::intake::{self, Reservation};
 use crate::library::{collections, files as names};
 use crate::store::Store;
 
@@ -33,7 +34,12 @@ const SYSTEM: [&str; 7] = ["libkh", "mrpackages", "system", ".active_content_san
 
 /// Folders whose contents are user content but which Verso needs in place:
 /// files go in and out, but they can't be renamed, moved or deleted.
-const PINNED: [&[&str]; 3] = [&["verso", "data", "dictionaries"], &["verso", "data", "exports"], &["verso", "sleep"]];
+const PINNED: [&[&str]; 4] = [
+    &["verso", "data", "dictionaries"],
+    &["verso", "data", "exports"],
+    &["verso", "data", "screenshots"],
+    &["verso", "sleep"],
+];
 
 /// KOReader's folders: deleting one (or a library folder) asks twice in the
 /// page, and the server wants `confirm=2`.
@@ -42,17 +48,15 @@ const KOREADER: [&[&str]; 2] = [&["koreader"], &["extensions", "koreader"]];
 /// Common jailbreak tools and their KUAL entries: shown, but read only
 /// outside developer mode, so a stray delete or upload can't break the
 /// jailbreak the user needs to run Verso at all. Lowercase.
-const JAILBREAK: [&[&str]; 6] =
-    [&["extensions", "kual"], &["extensions", "mrinstaller"], &["usbnet"], &["linkss"], &["linkfonts"], &["python3"]];
-
-/// The part file uploads write to: `.verso-upload.part`, or
-/// `.verso-upload.2.part` and so on while several go to one folder.
-pub(super) const UPLOAD_PART: &str = ".verso-upload";
-
-/// A part file older than this was left by an upload that never finished
-/// (a crash or power loss). A running upload writes at least every `STALL`.
-const STALE_PART: Duration = Duration::from_secs(10 * 60);
-const _: () = assert!(STALE_PART.as_secs() > 4 * STALL.as_secs());
+const JAILBREAK: [&[&str]; 7] = [
+    &["extensions", "kual"],
+    &["extensions", "mrinstaller"],
+    &["kmc"],
+    &["usbnet"],
+    &["linkss"],
+    &["linkfonts"],
+    &["python3"],
+];
 
 /// Stop counting a folder's contents for the delete question after this many
 /// entries.
@@ -122,35 +126,103 @@ fn under(rel: &[String], pattern: &[&str]) -> bool {
     rel.len() >= pattern.len() && rel.iter().zip(pattern).all(|(a, b)| a == b)
 }
 
+/// Kobo system folders at the top of the storage: Nickel's database and
+/// settings (`.kobo` holds `wpa_supplicant.conf` with the Wi-Fi passwords),
+/// its cover cache, and `lost+found`. Lowercase.
+const KOBO_SYSTEM: [&str; 3] = [".kobo", ".kobo-images", "lost+found"];
+
+/// Which device's path table classifies the storage. The Kobo keeps Verso in
+/// `.adds/verso`, where its folder takes the Kindle `verso`'s rules;
+/// everything else in `.adds` (NickelMenu, KFMon, KOReader, Verso's entries
+/// in the first two) is read only outside developer mode, as the Kindle's
+/// jailbreak tools are, because Nickel's launchers run it as root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Kindle,
+    Kobo,
+}
+
+impl Layout {
+    /// The build's: the simulator browses a Kindle-like folder.
+    pub fn current() -> Layout {
+        if cfg!(feature = "kobo") { Layout::Kobo } else { Layout::Kindle }
+    }
+
+    /// The folders above Verso's own: none on the Kindle, `.adds` on the Kobo.
+    fn adds(self) -> &'static [&'static str] {
+        match self {
+            Layout::Kindle => &[],
+            Layout::Kobo => &[".adds"],
+        }
+    }
+
+    /// `rel` from Verso's folder on, starting with `verso`, if it is in there.
+    fn in_verso(self, rel: &[String]) -> Option<&[String]> {
+        let adds = self.adds();
+        (under(rel, adds) && rel.get(adds.len()).is_some_and(|c| c == "verso")).then(|| &rel[adds.len()..])
+    }
+
+    /// A path given from Verso's folder on (`verso/sleep`), from the root.
+    fn verso_path(self, path: &str) -> String {
+        self.adds().iter().map(|a| format!("{a}/")).collect::<String>() + path
+    }
+
+    /// KOReader's folders: deleting one asks twice.
+    fn koreader(self) -> &'static [&'static [&'static str]] {
+        match self {
+            Layout::Kindle => &KOREADER,
+            Layout::Kobo => &[&[".adds", "koreader"]],
+        }
+    }
+}
+
 /// The class of a path given as its components under the storage root,
 /// compared ignoring ASCII case.
-pub fn classify(rel: &[String]) -> Class {
+pub fn classify(layout: Layout, rel: &[String]) -> Class {
     let rel = lower(rel);
     let Some(first) = rel.first() else { return Class::User };
-    if SYSTEM.contains(&first.as_str()) {
-        return Class::System;
+    match layout {
+        Layout::Kindle => {
+            if SYSTEM.contains(&first.as_str()) {
+                return Class::System;
+            }
+            if under(&rel, &["extensions", "verso"])
+                || under(&rel, &["documents", "verso.sh"])
+                || JAILBREAK.iter().any(|p| under(&rel, p))
+                || (rel.len() == 2 && rel[0] == "documents" && rel[1].starts_with("kual") && rel[1].ends_with(".azw2"))
+            {
+                return Class::App;
+            }
+        }
+        Layout::Kobo => {
+            if KOBO_SYSTEM.contains(&first.as_str()) {
+                return Class::System;
+            }
+            if first == ".adds" && layout.in_verso(&rel).is_none() {
+                return Class::App;
+            }
+        }
     }
-    if under(&rel, &["extensions", "verso"])
-        || under(&rel, &["documents", "verso.sh"])
-        || JAILBREAK.iter().any(|p| under(&rel, p))
-        || (rel.len() == 2 && rel[0] == "documents" && rel[1].starts_with("kual") && rel[1].ends_with(".azw2"))
-    {
-        return Class::App;
+    match layout.in_verso(&rel) {
+        Some(verso) => classify_verso(verso),
+        None => Class::User,
     }
-    if first != "verso" {
+}
+
+/// The class of a path in Verso's folder, given from that folder on
+/// (`verso/data/settings.json`).
+fn classify_verso(rel: &[String]) -> Class {
+    if PINNED.iter().any(|p| under(rel, p)) {
         return Class::User;
     }
-    if PINNED.iter().any(|p| under(&rel, p)) {
-        return Class::User;
-    }
-    if under(&rel, &["verso", "cache"])
-        || ["covers", "cre", "dictionary-cache"].iter().any(|c| under(&rel, &["verso", "data", c]))
+    if under(rel, &["verso", "cache"])
+        || ["covers", "cre", "dictionary-cache"].iter().any(|c| under(rel, &["verso", "data", c]))
     {
         return Class::Cache;
     }
-    if under(&rel, &["verso", "data", "books"])
-        || under(&rel, &["verso", "data", "annotations"])
-        || under(&rel, &["verso", "data", "stats"])
+    if under(rel, &["verso", "data", "books"])
+        || under(rel, &["verso", "data", "annotations"])
+        || under(rel, &["verso", "data", "stats"])
         || (rel.len() == 3 && rel[1] == "data" && rel[2].ends_with(".json"))
     {
         return Class::LiveData;
@@ -158,41 +230,78 @@ pub fn classify(rel: &[String]) -> Class {
     Class::App
 }
 
+/// Verso's files that hold credentials in plain text: catalogue passwords
+/// (`catalogs.json`), the DeepL key and the sync key (`settings.json`).
+/// Their own APIs never hand them back, so Files doesn't either.
+const SECRETS: [&[&str]; 2] = [&["verso", "data", "catalogs.json"], &["verso", "data", "settings.json"]];
+
+/// Whether `rel` is one of `SECRETS`, compared ignoring ASCII case.
+fn is_secret(layout: Layout, rel: &[String]) -> bool {
+    let rel = lower(rel);
+    layout.in_verso(&rel).is_some_and(|verso| SECRETS.iter().any(|s| is(verso, s)))
+}
+
 /// Whether `rel` is, or holds, a path that must stay: Verso's folder, its
-/// KUAL extension, `documents` (which holds `Verso.sh`), the jailbreak and
+/// launcher entries (the KUAL extension and `documents`, which holds
+/// `Verso.sh`, on the Kindle; NickelMenu's and KFMon's on the Kobo), the
 /// system folders, the pinned folders (and `verso/data`, which holds them) and
 /// the root. Classes depend only on paths, so comparing against these
 /// locations checks everything inside a folder without walking it.
-fn holds_protected(rel: &[String]) -> bool {
+fn holds_protected(layout: Layout, rel: &[String]) -> bool {
     let rel = lower(rel);
     let prefix_of = |loc: &[&str]| rel.len() <= loc.len() && rel.iter().zip(loc).all(|(a, b)| a == b);
-    rel.is_empty()
-        || prefix_of(&["verso"])
-        || prefix_of(&["extensions", "verso"])
-        || prefix_of(&["documents"])
-        || SYSTEM.iter().any(|s| prefix_of(&[s]))
-        || PINNED.iter().any(|p| prefix_of(p))
+    let adds = layout.adds();
+    let in_verso = |p: &[&str]| prefix_of(&[adds, p].concat());
+    let launchers = match layout {
+        Layout::Kindle => {
+            prefix_of(&["extensions", "verso"]) || prefix_of(&["documents"]) || SYSTEM.iter().any(|s| prefix_of(&[s]))
+        }
+        Layout::Kobo => {
+            prefix_of(&[".adds", "nm", "verso"])
+                || prefix_of(&[".adds", "kfmon", "config", "verso.ini"])
+                || KOBO_SYSTEM.iter().any(|s| prefix_of(&[s]))
+        }
+    };
+    rel.is_empty() || launchers || in_verso(&["verso"]) || PINNED.iter().any(|p| in_verso(p))
 }
 
 /// How many leading parts of `rel` decide its class by their spelling: the
 /// storage root's names (`verso`, `extensions`, `documents`, the system
 /// folders), the names in `extensions` and `documents`, and in `verso` the
 /// next two (`verso/data/settings.json`, `verso/data/covers`): developers may
-/// write app files, so `verso/data./settings.json` must not pass as one.
-/// Deeper names and names elsewhere don't change classes.
-fn spelling_checked(rel: &[String]) -> usize {
-    let checked = match rel.first() {
-        Some(first) if first.eq_ignore_ascii_case("extensions") || first.eq_ignore_ascii_case("documents") => 2,
-        Some(first) if first.eq_ignore_ascii_case("verso") => 3,
+/// write app files, so `verso/data./settings.json` must not pass as one. On
+/// the Kobo, `.adds` and the next three (`.adds/verso/data/settings.json`,
+/// `.adds/kfmon/config/verso.ini`). Deeper names and names elsewhere don't
+/// change classes.
+fn spelling_checked(layout: Layout, rel: &[String]) -> usize {
+    let checked = match (layout, rel.first()) {
+        (Layout::Kindle, Some(first))
+            if first.eq_ignore_ascii_case("extensions") || first.eq_ignore_ascii_case("documents") =>
+        {
+            2
+        }
+        (Layout::Kindle, Some(first)) if first.eq_ignore_ascii_case("verso") => 3,
+        (Layout::Kobo, Some(first)) if first.eq_ignore_ascii_case(".adds") => 4,
         _ => 1,
     };
     checked.min(rel.len())
 }
 
-/// The names a folder lists.
-fn list_names(dir: &Path) -> io::Result<Vec<String>> {
-    fs::read_dir(dir)?.map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned())).collect()
+/// Whether `name` in `dir` reaches an entry that `dir` (as `list` reads
+/// it) doesn't list under that spelling, ASCII case aside: a FAT short name
+/// or a name with trailing dots. See `Files::alias`. (In `library::intake`,
+/// shared with book destinations.)
+pub(super) fn unlisted_alias(list: fn(&Path) -> io::Result<Vec<String>>, dir: &Path, name: &str) -> io::Result<bool> {
+    intake::unlisted_alias(list, dir, name)
 }
+
+/// The names a folder lists.
+pub(super) fn list_names(dir: &Path) -> io::Result<Vec<String>> {
+    intake::list_names(dir)
+}
+
+/// The part file uploads write to, in `library::intake`.
+pub(super) use crate::library::intake::UPLOAD_PART;
 
 /// The shared name rules (`library::files::check_name`), plus no `.`, `..`,
 /// or reserved internal upload-part names.
@@ -201,7 +310,7 @@ fn check_name(name: &str) -> Result<&str, Response> {
     if name.is_empty() {
         return Err(err(400, "Enter a name."));
     }
-    if name == "." || name == ".." || is_upload_part(name) {
+    if name == "." || name == ".." || intake::is_upload_part(name) {
         return Err(err(400, "That name isn't allowed."));
     }
     names::check_name(name).map_err(|e| err(400, &format!("{e:#}.")))?;
@@ -237,6 +346,8 @@ struct Target {
     path: PathBuf,
     canon: PathBuf,
     class: Class,
+    /// The path table it was classified by.
+    layout: Layout,
     /// The path itself is a symlink.
     link: bool,
     /// What it is, following symlinks.
@@ -247,7 +358,9 @@ struct Target {
 impl Target {
     /// Can be renamed, moved or deleted.
     fn movable(&self, developer: bool) -> bool {
-        self.class.writable(developer) && !holds_protected(&self.rel) && !holds_protected(&self.canon_rel)
+        self.class.writable(developer)
+            && !holds_protected(self.layout, &self.rel)
+            && !holds_protected(self.layout, &self.canon_rel)
     }
 
     fn name(&self) -> &str {
@@ -259,9 +372,10 @@ impl Target {
 pub struct Files {
     root: PathBuf,
     store: Store,
-    space: Space,
     activity: Arc<dyn ActivitySink>,
     developer: bool,
+    /// Which path table classifies the storage.
+    layout: Layout,
     /// Set when a change may have touched a library folder: Done rescans.
     library_changed: Arc<AtomicBool>,
     /// Set when a change may have touched a dictionary folder.
@@ -274,15 +388,14 @@ impl Files {
     pub fn new(
         root: PathBuf,
         store: Store,
-        space: Space,
         activity: Arc<dyn ActivitySink>,
         developer: bool,
         library_changed: Arc<AtomicBool>,
         dictionaries_changed: Arc<AtomicBool>,
     ) -> Self {
-        Self { root, store, space, activity, developer, library_changed, dictionaries_changed, list: list_names }
+        let layout = Layout::current();
+        Self { root, store, activity, developer, layout, library_changed, dictionaries_changed, list: list_names }
     }
-
     /// Lists folders with `list` instead of reading them.
     #[cfg(test)]
     pub(super) fn listing_with(mut self, list: fn(&Path) -> io::Result<Vec<String>>) -> Self {
@@ -296,17 +409,10 @@ impl Files {
     /// `extensions`); exFAT also folds case beyond ASCII. A name that is
     /// neither listed nor there is a new one.
     fn alias(&self, dir: &Path, name: &str) -> Result<bool, Response> {
-        let names = (self.list)(dir).map_err(|e| {
+        unlisted_alias(self.list, dir, name).map_err(|e| {
             log::warn!("web app: listing {}: {e}", dir.display());
             err(500, "Couldn't read that.")
-        })?;
-        if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
-            return Ok(false);
-        }
-        match fs::symlink_metadata(dir.join(name)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            _ => Ok(true),
-        }
+        })
     }
 
     /// Refuses a path (`rel` under `base`) whose class-deciding parts
@@ -318,7 +424,7 @@ impl Files {
     /// a different inode number per name.
     fn check_spelling(&self, base: &Path, rel: &[String]) -> Result<(), Response> {
         let mut dir = base.to_path_buf();
-        for name in &rel[..spelling_checked(rel)] {
+        for name in &rel[..spelling_checked(self.layout, rel)] {
             if self.alias(&dir, name)? {
                 log::info!("web app: refusing a name in {}: not spelled as listed", dir.display());
                 return Err(err(400, "Use the name as the folder lists it."));
@@ -334,7 +440,7 @@ impl Files {
         let checked = |rel: &[String]| {
             let mut rel = rel.to_vec();
             rel.push(name.to_owned());
-            spelling_checked(&rel) == rel.len()
+            spelling_checked(self.layout, &rel) == rel.len()
         };
         if (checked(&folder.rel) || checked(&folder.canon_rel)) && self.alias(&folder.canon, name)? {
             return Err(err(409, "Something with that name is already there."));
@@ -345,7 +451,7 @@ impl Files {
     fn canon_root(&self) -> Result<PathBuf, Response> {
         fs::canonicalize(&self.root).map_err(|e| {
             log::warn!("web app: opening {}: {e}", self.root.display());
-            err(500, "Couldn't open the Kindle's storage.")
+            err(500, &format!("Couldn't open the {}'s storage.", crate::platform::device_name()))
         })
     }
 
@@ -371,7 +477,7 @@ impl Files {
         // A broken link has nowhere to go: treated as missing.
         let canon = fs::canonicalize(&path).map_err(|_| err(404, "That no longer exists."))?;
         let Ok(inside) = canon.strip_prefix(canon_root) else {
-            return Err(err(403, "That is outside the Kindle's storage."));
+            return Err(err(403, &format!("That is outside the {}'s storage.", crate::platform::device_name())));
         };
         let canon_rel: Vec<String> =
             inside.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
@@ -379,12 +485,22 @@ impl Files {
         if canon_rel != rel {
             self.check_spelling(canon_root, &canon_rel)?;
         }
-        let class = classify(&rel).stricter(classify(&canon_rel));
+        let class = classify(self.layout, &rel).stricter(classify(self.layout, &canon_rel));
         if !class.visible(self.developer) {
             return Err(err(404, "That no longer exists."));
         }
         let meta = fs::metadata(&canon).map_err(|_| err(404, "That no longer exists."))?;
-        Ok(Target { rel, canon_rel, path, canon, class, link, dir: meta.is_dir(), len: meta.len() })
+        Ok(Target {
+            rel,
+            canon_rel,
+            path,
+            canon,
+            class,
+            layout: self.layout,
+            link,
+            dir: meta.is_dir(),
+            len: meta.len(),
+        })
     }
 
     /// An existing folder that new things may go in.
@@ -404,9 +520,22 @@ impl Files {
         let with = |rel: &[String]| {
             let mut rel = rel.to_vec();
             rel.push(name.to_owned());
-            classify(&rel)
+            classify(folder.layout, &rel)
         };
         with(&folder.rel).stricter(with(&folder.canon_rel))
+    }
+
+    /// `folder` and a new `name` in it, checked: the name's class must
+    /// allow writing (`read_only` is that refusal's error) and no entry
+    /// may hide under the name's other spellings. Returns the folder and
+    /// the name's class.
+    fn writable_child(&self, folder: Target, name: &str, read_only: &str) -> Result<(Target, Class), Response> {
+        let class = Self::child_class(&folder, name);
+        if !class.writable(self.developer) {
+            return Err(err(403, read_only));
+        }
+        self.check_new_name(&folder, name)?;
+        Ok((folder, class))
     }
 
     fn library_roots(&self) -> Vec<PathBuf> {
@@ -491,13 +620,13 @@ impl Files {
         }
         let (rel, canon_rel) = (lower(&target.rel), lower(&target.canon_rel));
         let at = |p: &[&str]| is(&rel, p) || is(&canon_rel, p);
-        if KOREADER.iter().any(|p| at(p)) {
+        if target.layout.koreader().iter().any(|p| at(p)) {
             needs.push("koreader");
         }
         if library_roots.iter().any(|r| r.starts_with(&target.canon)) {
             needs.push("library");
         }
-        if at(&["documents"]) {
+        if target.layout == Layout::Kindle && at(&["documents"]) {
             needs.push("documents");
         }
         needs
@@ -556,14 +685,14 @@ impl Files {
                 log::info!("web app: skipping a name that isn't UTF-8 in {}", folder.path.display());
                 continue;
             };
-            if name.starts_with('.') && !hidden && !is_upload_part(&name) {
+            if name.starts_with('.') && !hidden && !intake::is_upload_part(&name) {
                 continue;
             }
             // Not followed: a link's own date, and everything else needs.
             let Ok(meta) = entry.metadata() else { continue };
-            if is_upload_part(&name) {
+            if intake::is_upload_part(&name) {
                 if folder.class.writable(self.developer) && meta.is_file() {
-                    remove_stale_part(&folder.canon.join(&name), &meta);
+                    remove_stale_part_file(&folder.canon.join(&name), &meta);
                 }
                 continue;
             }
@@ -587,7 +716,7 @@ impl Files {
             entries.push((child.dir, child.name().to_lowercase(), value));
         }
         entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let mut crumbs = vec![json!({ "name": crate::platform::DEVICE_NAME, "path": "" })];
+        let mut crumbs = vec![json!({ "name": crate::platform::device_name(), "path": "" })];
         for i in 0..folder.rel.len() {
             crumbs.push(json!({ "name": folder.rel[i], "path": join(&folder.rel[..=i]) }));
         }
@@ -612,7 +741,7 @@ impl Files {
         let name = rel.last()?.clone();
         let mut canon_rel = folder.canon_rel.clone();
         canon_rel.push(name.clone());
-        let class = classify(&rel).stricter(classify(&canon_rel));
+        let class = classify(self.layout, &rel).stricter(classify(self.layout, &canon_rel));
         if !class.visible(self.developer) {
             return None;
         }
@@ -622,13 +751,14 @@ impl Files {
             rel,
             canon_rel,
             class,
+            layout: self.layout,
             link: false,
             dir: meta.is_dir(),
             len: meta.len(),
         })
     }
 
-    /// Books · Fonts · Dictionaries · Exports · Sleep pictures · Reports ·
+    /// Books · Fonts · Dictionaries · Exports · Screenshots · Sleep pictures · Reports ·
     /// Everything, where they exist.
     fn shortcuts(&self, canon_root: &Path, library_roots: &[PathBuf]) -> Vec<Value> {
         let mut out = Vec::new();
@@ -636,21 +766,23 @@ impl Files {
             let rel = r.strip_prefix(canon_root).ok()?;
             Some(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>())
         });
+        let l10n = self.store.l10n();
         if let Some(books) = books {
-            out.push(json!({ "label": "Books", "path": join(&books) }));
+            out.push(json!({ "label": l10n.t("web-files-shortcut-books"), "path": join(&books) }));
         }
         for (label, path) in [
-            ("Fonts", "fonts"),
-            ("Dictionaries", "verso/data/dictionaries"),
-            ("Exports", "verso/data/exports"),
-            ("Sleep pictures", "verso/sleep"),
-            ("Reports", "verso/reports"),
+            ("web-files-shortcut-fonts", "fonts".to_owned()),
+            ("web-files-shortcut-dictionaries", self.layout.verso_path("verso/data/dictionaries")),
+            ("web-files-shortcut-exports", self.layout.verso_path("verso/data/exports")),
+            ("web-files-shortcut-screenshots", self.layout.verso_path("verso/data/screenshots")),
+            ("web-files-shortcut-sleep", self.layout.verso_path("verso/sleep")),
+            ("web-files-shortcut-reports", self.layout.verso_path("verso/reports")),
         ] {
-            if self.root.join(path).is_dir() {
-                out.push(json!({ "label": label, "path": path }));
+            if self.root.join(&path).is_dir() {
+                out.push(json!({ "label": l10n.t(label), "path": path }));
             }
         }
-        out.push(json!({ "label": "Everything", "path": "" }));
+        out.push(json!({ "label": l10n.t("web-files-shortcut-everything"), "path": "" }));
         out
     }
 
@@ -664,7 +796,11 @@ impl Files {
         if target.dir {
             return err(400, "Folders can't be downloaded.");
         }
-        match open_regular(&target.canon) {
+        // Checked on the resolved path too, so a link to one is refused.
+        if is_secret(self.layout, &target.rel) || is_secret(self.layout, &target.canon_rel) {
+            return err(403, "This file holds passwords and can't be downloaded.");
+        }
+        match open_regular(&target.canon, true) {
             // The length of the file that was opened, even if it was replaced since.
             Ok(Some((file, len))) => Response::file(file, len, target.name()),
             Ok(None) => err(400, "Only regular files can be downloaded."),
@@ -734,10 +870,7 @@ impl Files {
         };
         let name = check_name(name)?.to_owned();
         let folder = self.writable_folder(&join(parent))?;
-        if !Self::child_class(&folder, &name).writable(self.developer) {
-            return Err(err(403, "This folder is read-only."));
-        }
-        self.check_new_name(&folder, &name)?;
+        let (folder, _) = self.writable_child(folder, &name, "This folder is read-only.")?;
         let target = folder.canon.join(&name);
         match fs::symlink_metadata(&target) {
             Ok(meta) if meta.is_dir() => return Err(err(409, "A folder with that name is already there.")),
@@ -747,7 +880,7 @@ impl Files {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(write_error("Couldn't check the name", e)),
         }
-        let reserved = self.space.reserve(&folder.canon, size)?;
+        let reserved = self.store.space().reserve(&folder.canon, size).map_err(intake_error)?;
         Ok((folder, name, target, reserved))
     }
 
@@ -777,7 +910,7 @@ impl Files {
         let guard = UploadGuard::start(&*self.activity, name.clone());
         // A hidden part name: it never shows up in a listing, and a 255-byte
         // name still fits. One left by a crash is removed by a later listing.
-        let mut part = match create_part(&folder.canon, UPLOAD_PART) {
+        let mut part = match intake::create_part(&folder.canon, UPLOAD_PART) {
             Ok(part) => part,
             Err(e) => return write_error("Couldn't start saving the file", e),
         };
@@ -802,7 +935,7 @@ impl Files {
         }
         self.wrote(&[Self::child_class(&folder, &name)]);
         self.changed(self.affects(&[&target]));
-        let folder_name = folder.rel.last().cloned().unwrap_or_else(|| crate::platform::DEVICE_NAME.into());
+        let folder_name = folder.rel.last().cloned().unwrap_or_else(|| crate::platform::device_name().into());
         guard.finish(Activity::Received { name: name.clone(), folder: folder_name });
         log::info!("web app: received {} (files)", target.display());
         let mut rel = folder.rel.clone();
@@ -832,13 +965,10 @@ impl Files {
             Ok(folder) => folder,
             Err(response) => return response,
         };
-        let class = Self::child_class(&folder, &name);
-        if !class.writable(self.developer) {
-            return err(403, "This folder is read-only.");
-        }
-        if let Err(response) = self.check_new_name(&folder, &name) {
-            return response;
-        }
+        let (folder, class) = match self.writable_child(folder, &name, "This folder is read-only.") {
+            Ok(child) => child,
+            Err(response) => return response,
+        };
         let target = folder.canon.join(&name);
         match fs::create_dir(&target) {
             Ok(()) => {}
@@ -856,15 +986,21 @@ impl Files {
     fn movable(&self, raw: &str) -> Result<Target, Response> {
         let target = self.existing(raw)?;
         if target.rel.is_empty() {
-            return Err(err(403, "The Kindle's storage itself can't be changed."));
+            return Err(err(
+                403,
+                &format!("The {}'s storage itself can't be changed.", crate::platform::device_name()),
+            ));
         }
         if !target.movable(self.developer) {
             return Err(err(
                 403,
-                if target.class.writable(self.developer) {
-                    "Verso and the Kindle need this folder; it can't be renamed, moved or deleted."
+                &if target.class.writable(self.developer) {
+                    format!(
+                        "Verso and the {} need this folder; it can't be renamed, moved or deleted.",
+                        crate::platform::device_name()
+                    )
                 } else {
-                    "This is read-only."
+                    "This is read-only.".to_owned()
                 },
             ));
         }
@@ -898,17 +1034,15 @@ impl Files {
         if name == source.name() {
             return Response::json(200, &self.entry_json(&source, &self.library_roots()));
         }
-        let class = Self::child_class(&parent, &name);
-        if !class.writable(self.developer) {
-            return err(403, "That name belongs to Verso or the Kindle.");
-        }
-        if let Err(response) = self.check_new_name(&parent, &name) {
-            return response;
-        }
+        let read_only = format!("That name belongs to Verso or the {}.", crate::platform::device_name());
+        let (parent, class) = match self.writable_child(parent, &name, &read_only) {
+            Ok(child) => child,
+            Err(response) => return response,
+        };
         let from = parent.canon.join(source.name());
         let to = parent.canon.join(&name);
         if name.to_lowercase() != source.name().to_lowercase() {
-            return self.finish_move(&from, &to, &parent.rel, &name, [source.class, class], server::rename_noreplace);
+            return self.finish_move(&from, &to, &parent.rel, &name, [source.class, class], intake::rename_noreplace);
         }
         // Only the letter case changes: refused only if storage that tells
         // case apart has both names.
@@ -953,16 +1087,13 @@ impl Files {
             return err(400, "A folder can't be moved inside itself.");
         }
         let name = source.name().to_owned();
-        let class = Self::child_class(&destination, &name);
-        if !class.writable(self.developer) {
-            return err(403, "That folder is read-only.");
-        }
-        if let Err(response) = self.check_new_name(&destination, &name) {
-            return response;
-        }
+        let (destination, class) = match self.writable_child(destination, &name, "That folder is read-only.") {
+            Ok(child) => child,
+            Err(response) => return response,
+        };
         let from = parent.canon.join(&name);
         let to = destination.canon.join(&name);
-        self.finish_move(&from, &to, &destination.rel, &name, [source.class, class], server::rename_noreplace)
+        self.finish_move(&from, &to, &destination.rel, &name, [source.class, class], intake::rename_noreplace)
     }
 
     /// Renames `from` to `to` with `rename`; `classes` are the source's
@@ -1078,12 +1209,12 @@ fn remove_tree(root: &Path, stop: &Stop) -> io::Result<()> {
 /// Storage that doesn't tell case apart (the Kindle's) finds `to` taken by
 /// `from` itself, so the name changes through a temporary one.
 fn recase(from: &Path, to: &Path) -> io::Result<()> {
-    match server::rename_noreplace(from, to) {
+    match intake::rename_noreplace(from, to) {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         done => return done,
     }
     let step = from.with_file_name(".verso-rename");
-    server::rename_noreplace(from, &step)?;
+    intake::rename_noreplace(from, &step)?;
     fs::rename(&step, to).inspect_err(|_| {
         let _ = fs::rename(&step, from);
     })
@@ -1095,27 +1226,13 @@ struct Affects {
     dictionaries: bool,
 }
 
-/// Removes the stale part files (see `STALE_PART`) a crashed upload left in `dir`.
-pub(super) fn sweep_stale_parts(dir: &Path) {
-    let Ok(read) = fs::read_dir(dir) else { return };
-    for entry in read.flatten() {
-        let Ok(name) = entry.file_name().into_string() else { continue };
-        if !is_upload_part(&name) {
-            continue;
-        }
-        if let Ok(meta) = entry.metadata()
-            && meta.is_file()
-        {
-            remove_stale_part(&entry.path(), &meta);
-        }
-    }
-}
-
 /// Opens `path` without blocking on FIFOs or other special files, and verifies
 /// the opened descriptor is a regular file. `Ok(None)` means it is not regular.
-pub(super) fn open_regular(path: &Path) -> io::Result<Option<(File, u64)>> {
+/// Without `follow_links`, a link as the last component fails with `ELOOP`.
+pub(super) fn open_regular(path: &Path, follow_links: bool) -> io::Result<Option<(File, u64)>> {
     use std::os::unix::fs::OpenOptionsExt;
-    let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    let flags = if follow_links { libc::O_NONBLOCK } else { libc::O_NONBLOCK | libc::O_NOFOLLOW };
+    let file = fs::OpenOptions::new().read(true).custom_flags(flags).open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Ok(None);
@@ -1123,30 +1240,25 @@ pub(super) fn open_regular(path: &Path) -> io::Result<Option<(File, u64)>> {
     Ok(Some((file, meta.len())))
 }
 
-/// An upload's part file: `.verso-upload.part` or `.verso-upload.<n>.part`.
-fn is_upload_part(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower
-        .strip_prefix(UPLOAD_PART)
-        .and_then(|rest| rest.strip_suffix(".part"))
-        .is_some_and(|n| n.is_empty() || n.strip_prefix('.').is_some_and(|n| n.parse::<u32>().is_ok()))
-}
-
-/// Removes a part file that no upload has written to for `STALE_PART`: it was
-/// left by a crash or power loss, and it's hidden, so nobody would see it
-/// taking space. One this process is writing stays, whatever its date.
-fn remove_stale_part(path: &Path, meta: &fs::Metadata) {
+/// Removes a part file that no upload has written to for a long time,
+/// logging it; one this process is writing stays, whatever its date.
+fn remove_stale_part_file(path: &Path, meta: &fs::Metadata) {
     let age = meta.modified().ok().and_then(|t| SystemTime::now().duration_since(t).ok());
-    if age.is_none_or(|age| age < STALE_PART) {
+    if age.is_none_or(|age| age < STALE_PART_AGE) {
         return;
     }
-    match server::remove_stale_part(path) {
+    match intake::remove_stale_part(path) {
         Ok(true) => log::info!("web app: removed an unfinished upload, {}", path.display()),
         Ok(false) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => log::warn!("web app: removing {}: {e}", path.display()),
     }
 }
+
+/// How long a part file may go unwritten before a listing removes it. A
+/// running upload writes at least every `STALL`.
+const STALE_PART_AGE: Duration = Duration::from_secs(10 * 60);
+const _: () = assert!(STALE_PART_AGE.as_secs() > 4 * STALL.as_secs());
 
 /// A file of that name is there: the page offers to replace it.
 fn conflict(message: &str) -> Response {
@@ -1159,7 +1271,7 @@ fn read_input<T: serde::de::DeserializeOwned>(body: &mut Body<'_>) -> Result<T, 
 
 /// The simulator's Files root (VERSO_SIM_FILES, or a folder in the temporary
 /// folder), never `/`. A new one gets a small Kindle-like layout.
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 pub fn simulator_root() -> PathBuf {
     if let Some(root) = std::env::var_os("VERSO_SIM_FILES") {
         return PathBuf::from(root);

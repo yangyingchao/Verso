@@ -252,6 +252,9 @@ fn fill_rounded_rect_matches_full_tiny_skia_pixel_for_pixel() {
         (1272, 1696, Rect::new(-4, -70, 1280, 245), 35.0, 255),
         (1272, 1696, Rect::new(-70, 896, 1412, 870), 35.0, 255),
         (1272, 1696, Rect::new(59, 200, 1154, 1300), 35.0, 240),
+        (1272, 1696, Rect::new(59, 609, 1154, 118), 59.0, 34), // Settings pill (Segmented, Stepper)
+        (1272, 1696, Rect::new(-30, 609, 600, 117), 58.5, 34), // clipped pill, odd height
+        (1272, 1696, Rect::new(30, 1200, 110, 150), 18.0, 68), // keyboard key
     ];
     for (i, &(w, h, rect, radius, gray)) in cases.iter().enumerate() {
         let page: Vec<u8> = (0..w as usize * h as usize).map(|k| ((k * 37 + i * 13) % 256) as u8).collect();
@@ -459,6 +462,22 @@ fn blend_mask_is_clipped() {
 }
 
 #[test]
+fn colour_glyphs_blend_their_alpha_like_a_mask() {
+    // A 5x3 RGBA glyph whose colour channels differ from its alpha, placed
+    // partly off a clipped canvas.
+    let rgba: Vec<u8> = (0..15u8).flat_map(|i| [200, 10, 90, i * 17]).collect();
+    let alpha: Vec<u8> = rgba.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
+    for mode in [ColorMode::Gray8, ColorMode::Color32] {
+        let (mut from_rgba, mut from_mask) = (Canvas::with_mode(6, 4, mode), Canvas::with_mode(6, 4, mode));
+        let clip = Rect::new(0, 0, 5, 4);
+        from_rgba.blend_rgba_alpha(-1, 1, 5, 3, &rgba, 40, clip);
+        from_mask.blend_mask(-1, 1, 5, 3, &alpha, 40, clip);
+        assert!(from_rgba.raw() == from_mask.raw(), "{mode:?}");
+        assert!(from_rgba.raw() != Canvas::with_mode(6, 4, mode).raw(), "{mode:?}: something was drawn");
+    }
+}
+
+#[test]
 fn color_values_and_luma() {
     assert_eq!(Color::gray(77), Color::rgb(77, 77, 77));
     assert_eq!(Color::gray(200).to_luma(), 200);
@@ -643,6 +662,11 @@ fn copy_raw_copies_the_stored_bytes() {
     c.copy_raw(Rect::new(2, 0, 5, 5), &mut out);
     assert_eq!(&out[8..16], &[1, 2, 3, 255, 255, 255, 255, 255]);
     assert!(out[..8].iter().all(|&v| v == 0));
+    // Whole rows (clipped to the canvas) go as one run.
+    let mut out = vec![0u8; 4 * 2 * 4];
+    c.copy_raw(Rect::new(-1, 1, 9, 3), &mut out);
+    assert!(out[..16].iter().all(|&v| v == 0));
+    assert!(out[16..].iter().all(|&v| v == 255));
 }
 
 #[test]
@@ -699,16 +723,18 @@ fn oriented_rgba_copy_matches_pixel_rule_across_bands_for_gray_and_rgba() {
             let (pw, ph) = o.screen_size(w as u32, h as u32);
             let (pw, ph) = (pw as usize, ph as usize);
             let stride = pw + pad;
-            for invert in [false, true] {
+            for (invert, swap_rb) in [(false, false), (true, false), (false, true), (true, true)] {
                 let flip = if invert { 0xff } else { 0 };
                 for rect in rects {
-                    let what = format!("({w}x{h}, pad={pad}) {o:?} invert={invert} {rect:?}");
+                    let what = format!("({w}x{h}, pad={pad}) {o:?} invert={invert} swap_rb={swap_rb} {rect:?}");
                     let expected_changed = panel_rect(o, w, h, rect);
                     let mut out_rgba = vec![9u8; ph * stride * 4];
-                    let changed = color.copy_rgba_oriented(rect, o, &mut out_rgba, stride, &mut scratch, invert, false);
+                    let changed =
+                        color.copy_rgba_oriented(rect, o, &mut out_rgba, stride, &mut scratch, invert, swap_rb);
                     assert_eq!(changed, expected_changed, "{what}");
                     let mut out_gray = vec![9u8; ph * stride * 4];
-                    let changed = gray.copy_rgba_oriented(rect, o, &mut out_gray, stride, &mut scratch, invert, false);
+                    let changed =
+                        gray.copy_rgba_oriented(rect, o, &mut out_gray, stride, &mut scratch, invert, swap_rb);
                     assert_eq!(changed, expected_changed, "{what}");
 
                     let mut want_rgba = vec![9u8; ph * stride * 4];
@@ -720,7 +746,8 @@ fn oriented_rgba_copy_matches_pixel_rule_across_bands_for_gray_and_rgba() {
                             }
                             let at = panel_index(o, w, h, stride, x, y) * 4;
                             let s = &rgba_pixels[(y * w + x) * 4..];
-                            want_rgba[at..at + 4].copy_from_slice(&[s[0] ^ flip, s[1] ^ flip, s[2] ^ flip, 255]);
+                            let (r, b) = if swap_rb { (s[2], s[0]) } else { (s[0], s[2]) };
+                            want_rgba[at..at + 4].copy_from_slice(&[r ^ flip, s[1] ^ flip, b ^ flip, 255]);
                             let g = gray_pixels[y * w + x] ^ flip;
                             want_gray[at..at + 4].copy_from_slice(&[g, g, g, 255]);
                         }

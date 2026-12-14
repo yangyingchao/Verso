@@ -6,7 +6,8 @@
 //! unless a hold came back. The manual switch (the drawer tile, Settings) is
 //! a hold of its own until `sleep`, which also turns Wi-Fi off at once: holds
 //! taken before a sleep no longer count, so nothing brings Wi-Fi back after
-//! the wake until a new hold. With Automatic mode off, `set_manual` switches
+//! the wake until a new hold. Where the radio says so (`off_in_sleep`, the
+//! Kobo), `sleep` turns Wi-Fi off with Automatic mode off too. With Automatic mode off, `set_manual` switches
 //! straight through, and a hold turns Wi-Fi on only when it was off, and
 //! back off without a grace once the last hold is dropped (Wi-Fi transfer).
 //! `keep` holds for what runs until stopped (the SSH server), taken again
@@ -38,7 +39,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 
 use super::Link;
-use crate::platform::Waker;
+use crate::platform::{NetError, Waker};
 
 /// How long Wi-Fi stays on after the last hold is dropped, so a second
 /// lookup doesn't wait for a reconnect.
@@ -55,10 +56,12 @@ const RESTORE_ON_EXIT: Duration = Duration::from_secs(12);
 /// How long a feature waits for Wi-Fi to join a network (`Hold::wait_connected`).
 /// Joining took 5–9 s on the PW6.
 pub const CONNECT_WAIT: Duration = Duration::from_secs(45);
-/// How long `wait_connected` gives the default route to follow the address: a
-/// request sent between the two fails with "network unreachable" (seen on the
-/// PW6). A network without a gateway never gets one.
-const ROUTE_WAIT: Duration = Duration::from_secs(3);
+/// How long after joining `wait_connected` waits for the default route to
+/// follow the address: a request sent between the two fails with "network
+/// unreachable". On the PW6 after a wake the route came more than 3 s after
+/// the address. A network without a gateway never gets one, so past this
+/// window the wait ends at once.
+pub(super) const ROUTE_WAIT: Duration = Duration::from_secs(15);
 const ROUTE_POLL: Duration = Duration::from_millis(100);
 
 /// What the keeper switches: the device (`DeviceRadio`), or a fake in tests.
@@ -75,6 +78,11 @@ pub trait Radio: Send + Sync {
     /// Turns Bluetooth back on after an off. Can take tens of seconds;
     /// `asked` is called once the switch on was sent.
     fn restore_bluetooth(&self, asked: &dyn Fn());
+    /// Wi-Fi must be off in sleep whatever the mode (a Kobo, where nothing
+    /// else turns it off before the suspend), not only in Automatic mode.
+    fn off_in_sleep(&self) -> bool {
+        false
+    }
     /// Airplane mode's switch (`wirelessEnable`) and Wi-Fi's (`wifid enable`),
     /// for the restore marker.
     fn switches(&self) -> Result<(bool, bool)> {
@@ -151,6 +159,8 @@ pub(super) struct Core {
     off_failed: bool,
     wifi: Option<bool>,
     link: Option<Link>,
+    /// When a reading first found the link connected; None while it isn't.
+    connected_since: Option<Instant>,
     read_once: bool,
     last_read: Option<Instant>,
     /// A reading was asked for.
@@ -174,9 +184,12 @@ pub(super) struct Core {
     /// Automatic mode: Wi-Fi joined a network for a hold, since `take_joined`.
     joined: bool,
     /// Failures of switches the reader asked for, to show as toasts.
-    pub(super) errors: Vec<&'static str>,
+    pub(super) errors: Vec<NetError>,
     /// Automatic mode was turned off: the restore marker goes.
     forget_launch_state: bool,
+    /// `Radio::off_in_sleep`: a sleep turns Wi-Fi off with Automatic mode
+    /// off too.
+    pub(super) off_in_sleep: bool,
     quit: bool,
 }
 
@@ -194,6 +207,7 @@ impl Core {
             off_failed: false,
             wifi: None,
             link: None,
+            connected_since: None,
             read_once: false,
             last_read: None,
             refresh: true,
@@ -208,6 +222,7 @@ impl Core {
             joined: false,
             errors: Vec::new(),
             forget_launch_state: false,
+            off_in_sleep: false,
             quit: false,
         }
     }
@@ -295,11 +310,11 @@ impl Core {
                 self.turned_on = true;
                 self.off_at = Some(now + GRACE);
                 if !std::mem::replace(&mut self.off_failed, true) {
-                    self.errors.push("Couldn't turn Wi-Fi off");
+                    self.errors.push(NetError::WifiOff);
                 }
             }
             if asked {
-                self.errors.push(if on { "Couldn't turn Wi-Fi on" } else { "Couldn't turn Wi-Fi off" });
+                self.errors.push(if on { NetError::WifiOn } else { NetError::WifiOff });
             }
         }
     }
@@ -308,6 +323,11 @@ impl Core {
         let was = self.connected();
         (self.wifi, self.link) = (wifi, link);
         self.joined |= !was && self.connected() && self.wanted();
+        self.connected_since = match (was, self.connected()) {
+            (_, false) => None,
+            (false, true) => Some(now),
+            (true, true) => self.connected_since.or(Some(now)),
+        };
         self.read_once = true;
         self.last_read = Some(now);
     }
@@ -361,6 +381,15 @@ impl Core {
 
     pub(super) fn sleep(&mut self, now: Instant) {
         if !self.auto {
+            if self.off_in_sleep {
+                // As the reader's switch would, so holds from before the
+                // sleep don't turn it back on.
+                self.epoch += 1;
+                self.turned_on = false;
+                if self.wifi != Some(false) {
+                    self.request = Some(false);
+                }
+            }
             return;
         }
         self.manual = false;
@@ -470,13 +499,10 @@ pub struct Keeper {
 
 impl Keeper {
     pub fn new(radio: Arc<dyn Radio>, auto: bool) -> Self {
-        let shared = Shared {
-            core: Mutex::new(Core::new(auto)),
-            changed: Condvar::new(),
-            radio,
-            waker: Mutex::new(None),
-            marker: None,
-        };
+        let mut core = Core::new(auto);
+        core.off_in_sleep = radio.off_in_sleep();
+        let shared =
+            Shared { core: Mutex::new(core), changed: Condvar::new(), radio, waker: Mutex::new(None), marker: None };
         Self {
             shared: Arc::new(shared),
             auto_available: true,
@@ -566,6 +592,15 @@ impl Keeper {
         self.shared.lock().held()
     }
 
+    /// Moves the moment Wi-Fi joined `ago` into the past. On a machine up
+    /// for less than `ago` there is no such moment: None ends the route
+    /// wait just the same.
+    #[cfg(test)]
+    pub fn joined_ago(&self, ago: Duration) {
+        let mut core = self.shared.lock();
+        core.connected_since = core.connected_since.and_then(|at| at.checked_sub(ago));
+    }
+
     /// The reader's switch: the manual hold in Automatic mode, otherwise
     /// straight through.
     pub fn set_manual(&self, on: bool) {
@@ -573,8 +608,9 @@ impl Keeper {
         self.change(|core, now| core.set_manual(on, now));
     }
 
-    /// The Kindle is going to sleep: in Automatic mode, Wi-Fi goes off now,
-    /// and only holds taken after this keep it on again.
+    /// The device is going to sleep: in Automatic mode (and on a Kobo in
+    /// any mode), Wi-Fi goes off now, and only holds taken after this keep
+    /// it on again.
     pub fn sleep(&self) {
         self.change(|core, now| core.sleep(now));
     }
@@ -587,7 +623,7 @@ impl Keeper {
     }
 
     /// Failures of switches the reader asked for, since the last call.
-    pub fn take_errors(&self) -> Vec<&'static str> {
+    pub fn take_errors(&self) -> Vec<NetError> {
         std::mem::take(&mut self.shared.lock().errors)
     }
 
@@ -669,14 +705,27 @@ impl Hold {
     }
 
     /// Blocks until Wi-Fi has joined a network and, if the network has one,
-    /// its default route is there. Off the UI thread only.
+    /// its default route is there: up to [`ROUTE_WAIT`] after joining, then
+    /// it counts as a network without a gateway. `TimedOut` when `timeout`
+    /// ends first, so callers waiting in slices keep waiting. Off the UI
+    /// thread only.
     pub fn wait_connected(&self, timeout: Duration) -> Result<(), Wait> {
+        let deadline = Instant::now() + timeout;
         self.wait(timeout, Core::connected)?;
-        let deadline = Instant::now() + ROUTE_WAIT;
-        while !self.shared.radio.has_default_route() && Instant::now() < deadline {
-            std::thread::sleep(ROUTE_POLL);
+        loop {
+            if self.shared.radio.has_default_route() {
+                return Ok(());
+            }
+            let now = Instant::now();
+            let joined = self.shared.lock().connected_since;
+            if joined.is_none_or(|at| now >= at + ROUTE_WAIT) {
+                return Ok(());
+            }
+            if now >= deadline {
+                return Err(Wait::TimedOut);
+            }
+            std::thread::sleep(ROUTE_POLL.min(deadline - now));
         }
-        Ok(())
     }
 
     fn wait(&self, timeout: Duration, reached: impl Fn(&Core) -> bool) -> Result<(), Wait> {

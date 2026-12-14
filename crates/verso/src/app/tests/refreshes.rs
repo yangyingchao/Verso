@@ -111,6 +111,49 @@ fn back_to_back_full_screen_frames_defer_baseline_until_partial_frame() {
     assert!((0..app.canvas.width() as i32).all(|x| px(&app, Point::new(x, center.y)) == PAPER));
 }
 
+/// A forced `Ui` refresh (a List page, `Fast` debt) sends its pixels at
+/// `Ui` anyway: they are neither diffed nor binarized under a `Fast` hint
+/// (`BusyDots`), while a change outside it still diffs.
+#[test]
+fn forced_ui_areas_are_not_diffed_or_binarized() {
+    struct Busy {
+        shade: Rc<Cell<u8>>,
+        dot: Rc<Cell<bool>>,
+    }
+    impl Screen for Busy {
+        fn draw(&mut self, cx: &mut DrawCx) {
+            cx.fill(Rect::new(30, 30, 70, 70), self.shade.get());
+            if self.dot.get() {
+                cx.fill(Rect::new(300, 300, 4, 4), 0x44);
+            }
+            cx.hint(cx.bounds(), RefreshMode::Fast);
+        }
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+    }
+    let (shade, dot) = (Rc::new(Cell::new(PAPER)), Rc::new(Cell::new(false)));
+    let info =
+        DeviceInfo { name: "test".into(), width: 600, height: 800, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
+    let mut app = App::new(&info, Theme::for_dpi(150), Box::new(Busy { shade: shade.clone(), dot: dot.clone() }));
+    app.frame();
+    let area = Rect::new(30, 30, 70, 70);
+    shade.set(0x88);
+    dot.set(true);
+    app.forced.push(Update { rect: area, mode: RefreshMode::Ui });
+    app.needs_redraw = true;
+    assert_eq!(
+        app.frame(),
+        vec![
+            Update { rect: Rect::new(288, 288, 16, 16), mode: RefreshMode::Fast },
+            Update { rect: area, mode: RefreshMode::Ui }
+        ]
+    );
+    let px = |app: &App, x: usize, y: usize| app.canvas.raw()[y * 600 + x];
+    assert_eq!((px(&app, 60, 60), px(&app, 301, 301)), (0x88, 0), "grays kept only under the forced Ui");
+    assert!(!app.diff.changed(&app.canvas).any(), "the skipped area is the baseline");
+}
+
 #[test]
 fn non_visual_on_tick_does_not_schedule_a_redraw() {
     let ticks = Rc::new(Cell::new(0));
@@ -224,8 +267,66 @@ fn stack_changes_invalidate_without_a_screen_request() {
     assert!(!app.frame().is_empty());
 }
 
+/// `screen_flash` flashes the whole screen on every Nth screen change: a
+/// push, a pop or a list's page. A screen that paces its own flashes (the
+/// reader) doesn't count, and a large flash of its own starts the count over.
 #[test]
-fn dark_refresh_action_queues_platform_update_and_flashes_only_when_dark() {
+fn screen_changes_flash_every_screen_flash() {
+    struct Paged {
+        shade: u8,
+        paces: bool,
+        page: Rc<Cell<bool>>,
+    }
+    impl Screen for Paged {
+        fn draw(&mut self, cx: &mut DrawCx) {
+            cx.canvas.fill(self.shade);
+        }
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+        fn paces_flashes(&self) -> bool {
+            self.paces
+        }
+        fn take_page_change(&mut self) -> bool {
+            self.page.take()
+        }
+    }
+    let mut d = super::drawer_app(false, false);
+    let page = Rc::new(Cell::new(false));
+    let screen = |shade, paces| Box::new(Paged { shade, paces, page: page.clone() });
+    let full = |app: &mut App| app.frame().iter().any(|u| u.mode == RefreshMode::Full && u.rect == app.canvas.bounds());
+    let change = |app: &mut App, action: Action| {
+        app.apply(action);
+        full(app)
+    };
+    // Off by default.
+    assert!(!change(&mut d.app, Action::Push(screen(200, false))));
+    assert!(!change(&mut d.app, Action::Pop));
+
+    d.store.update_settings(|s| s.screen_flash = 3).unwrap();
+    assert!(!change(&mut d.app, Action::Push(screen(200, false))));
+    page.set(true);
+    d.app.needs_redraw = true;
+    assert!(!full(&mut d.app), "a list's page counts as the second");
+    assert!(change(&mut d.app, Action::OpenSettings(None)), "the third flashes; Settings counts like any push");
+
+    // A large flash (library covers) starts the count over.
+    assert!(!change(&mut d.app, Action::Push(screen(180, false))));
+    assert!(!change(&mut d.app, Action::Pop));
+    d.app.forced.push(Update { rect: Rect::new(0, 100, 600, 600), mode: RefreshMode::Clean });
+    assert!(!change(&mut d.app, Action::Push(screen(160, false))));
+    assert!(!change(&mut d.app, Action::Pop));
+    assert!(!change(&mut d.app, Action::Push(screen(140, false))));
+    assert!(change(&mut d.app, Action::Push(screen(120, false))));
+
+    // The reader paces its own: changes onto it don't count.
+    for shade in [100, 90, 80] {
+        assert!(!change(&mut d.app, Action::Push(screen(shade, true))));
+    }
+}
+
+#[test]
+fn dark_refresh_action_queues_platform_update_without_flashing() {
     struct VariantScreen(DarkRefresh);
     impl Screen for VariantScreen {
         fn draw(&mut self, _: &mut DrawCx) {}
@@ -242,12 +343,12 @@ fn dark_refresh_action_queues_platform_update_and_flashes_only_when_dark() {
     tap(&mut app, Point::new(100, 100));
     assert_eq!(app.dark_refresh_request(), Some(full));
     assert_eq!(app.dark_refresh_request(), None);
-    assert!(app.frame().is_empty(), "light mode does not flash when switching dark refresh settings");
+    assert!(app.frame().is_empty(), "nor in light mode");
 
     app.set_dark(true);
     let driver = DarkRefresh { pictures: crate::platform::DarkPictures::Full, ..full };
     app.stack[0] = Box::new(VariantScreen(driver));
     tap(&mut app, Point::new(100, 100));
     assert_eq!(app.dark_refresh_request(), Some(driver));
-    assert_eq!(app.frame(), vec![Update { rect: Rect::new(0, 0, 600, 800), mode: RefreshMode::Full }]);
+    assert!(app.frame().is_empty(), "the next frame takes the new waveforms; nothing flashes");
 }

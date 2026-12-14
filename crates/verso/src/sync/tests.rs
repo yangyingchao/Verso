@@ -10,15 +10,27 @@ fn remote(timestamp: u64, device_id: &str, position: Option<&str>, percent: Opti
         device: "Phone".into(),
         device_id: device_id.into(),
         timestamp,
+        ..Default::default()
     }
 }
 fn seen(timestamp: u64, position: Option<&str>) -> Seen {
-    Seen { timestamp, device_id: "PHONE".into(), position: position.map(|p| Position(p.into())) }
+    Seen { timestamp, device_id: "PHONE".into(), position: position.map(|p| Position(p.into())), ..Default::default() }
+}
+
+/// Read under a file name key, logged in as "A".
+fn named(remote: Remote, key: &str) -> Remote {
+    remote.read_under(Matching::Filename, &Key(key.into()), "A")
+}
+fn named_seen(timestamp: u64, key: &str) -> Seen {
+    Seen::of(&named(remote(timestamp, "PHONE", None, None), key))
 }
 
 #[test]
-fn partial_md5_matches_koreader() -> anyhow::Result<()> {
+fn book_keys_match_koreader() -> anyhow::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // KOReader's Filename key for this name, as a kosync server stored it.
+    let named = Path::new("/mnt/us/documents/Heart in Winter, The - Kevin Barry (269).epub");
+    assert_eq!(kosync::filename_md5(named)?.0, "f4f9f043531f8d9ce4964c10e20be969");
     // `partial_md5_checksum` from KOReader's sidecar for this book. The
     // file is in the private testbooks/, so other checkouts skip it.
     let real = root.join("../../testbooks/kun-myths-ru.epub");
@@ -46,31 +58,62 @@ fn partial_md5_matches_koreader() -> anyhow::Result<()> {
 }
 
 #[test]
-fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<()> {
+fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty_but_an_unreadable_one_fails() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = State::path(dir.path());
-    let mut state = State::load(&path);
+    let book = dir.path().join("b1.epub");
+    std::fs::write(&book, "a book")?;
+    let mut state = State::load(&path)?;
     assert_eq!(state.device_id.len(), 32, "a new device id");
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
     let key = |k: &str| Ok(Key(k.into()));
-    assert_eq!(state.key("b1", &stamp, || key("first"))?.0, "first");
-    assert_eq!(state.key("b1", &stamp, || panic!("cached"))?.0, "first");
+    let (contents, filename) = (Matching::Contents, Matching::Filename);
+    assert_eq!(state.key("b1", &book, &stamp, contents, || key("first"))?.0.0, "first");
+    assert_eq!(state.key("b1", &book, &stamp, contents, || panic!("cached"))?.0.0, "first");
     state.pushed.insert("b1".into(), 77);
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 5000, at: 9 });
     state.refuse("b1", remote(300, "PHONE", Some("/a"), Some(0.5)), "login");
     state.save(&path)?;
 
-    let mut loaded = State::load(&path);
+    let mut loaded = State::load(&path)?;
     assert_eq!(loaded, state, "round trip, device id included");
     // A changed file gets a new key; a failed one leaves the cache alone.
     let changed = Stamp { modified_secs: 2, ..stamp.clone() };
-    assert!(loaded.key("b1", &changed, || Err(std::io::ErrorKind::NotFound.into())).is_err());
-    assert_eq!(loaded.key("b1", &changed, || key("second"))?.0, "second");
-    assert_eq!(loaded.key("b1", &changed, || panic!("cached"))?.0, "second");
+    assert!(loaded.key("b1", &book, &changed, contents, || Err(std::io::ErrorKind::NotFound.into())).is_err());
+    assert_eq!(loaded.key("b1", &book, &changed, contents, || key("second"))?.0.0, "second");
+    assert_eq!(loaded.key("b1", &book, &changed, contents, || panic!("cached"))?.0.0, "second");
+    // Keys follow the matching; a file name one is computed every time (a
+    // renamed file keeps its stamp).
+    assert_eq!(loaded.known_key("b1", filename), None);
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("name"))?.0.0, "name");
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("renamed"))?.0.0, "renamed");
+    assert_eq!(
+        (loaded.known_key("b1", contents), loaded.known_key("b1", filename)),
+        (None, Some(Key("renamed".into())))
+    );
+    // A file name key holds while its file is there.
+    std::fs::rename(&book, dir.path().join("moved.epub"))?;
+    assert_eq!(loaded.known_key("b1", filename), None);
+    // A new key forgets what was sent and refused under the old one.
+    loaded.pushed.insert("b1".into(), 77);
+    loaded.refuse("b1", remote(400, "PHONE", Some("/a"), Some(0.5)), "login");
+    // The same key for the same file changes nothing, so nothing is saved.
+    assert_eq!(loaded.key("b1", &book, &changed, filename, || key("renamed"))?, (Key("renamed".into()), false));
+    assert!(loaded.pushed.contains_key("b1") && loaded.refused.contains_key("b1"), "same key");
+    loaded.key("b1", &book, &changed, filename, || key("moved"))?;
+    assert!(loaded.pushed.is_empty() && loaded.refused.is_empty());
+    // A key saved before the matching was a choice is a file contents one.
+    let stamp_json = serde_json::to_value(&stamp)?;
+    std::fs::write(
+        &path,
+        serde_json::json!({"device_id": "ABC", "keys": {"b1": {"stamp": stamp_json, "key": "k"}}}).to_string(),
+    )?;
+    let mut old = State::load(&path)?;
+    assert_eq!(old.key("b1", &book, &stamp, contents, || panic!("cached"))?.0.0, "k");
 
     // A file from before `refused` loads.
     std::fs::write(&path, r#"{"device_id":"ABC","pushed":{"b1":5}}"#)?;
-    let old = State::load(&path);
+    let old = State::load(&path)?;
     assert_eq!((old.device_id.as_str(), old.pushed.get("b1"), old.refused.len()), ("ABC", Some(&5), 0));
     // An older file with `refused_login` and no `backfilled` maps `refused_login`
     // into `login`, keeps `refused`, and defaults `backfilled` to `false`.
@@ -82,24 +125,29 @@ fn state_caches_keys_by_stamp_and_a_broken_file_loads_empty() -> anyhow::Result<
         "refused_login": "old-login",
     });
     std::fs::write(&path, legacy.to_string())?;
-    let migrated = State::load(&path);
+    let migrated = State::load(&path)?;
     assert_eq!(migrated.login, "old-login");
     assert_eq!(migrated.refused.len(), 1);
     assert!(!migrated.backfilled);
     // A remembered record that doesn't parse goes alone.
     let json = serde_json::json!({"device_id": "ABC", "pushed": {"b1": 5}, "refused": {"b1": refused, "b2": {"timestamp": "x"}}});
     std::fs::write(&path, json.to_string())?;
-    let partly = State::load(&path);
+    let partly = State::load(&path)?;
     assert_eq!(
         (partly.pushed.get("b1"), partly.refused.keys().map(String::as_str).collect::<Vec<_>>()),
         (Some(&5), vec!["b1"])
     );
 
     std::fs::write(&path, r#"{"device_id":"ABC","pending":{"b1":7}}"#)?;
-    let broken = State::load(&path);
+    let broken = State::load(&path)?;
     assert!(broken.pending.is_empty() && broken.pushed.is_empty());
     assert_eq!(broken.device_id.len(), 32);
     assert_ne!(broken.device_id, state.device_id);
+    assert!(dir.path().join(format!("{}.bad", super::state::FILE)).exists(), "set aside");
+
+    // One that can't be read isn't taken for empty.
+    std::fs::create_dir(&path)?;
+    assert!(State::load(&path).is_err());
     Ok(())
 }
 
@@ -111,7 +159,7 @@ fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending
     assert_eq!(state.login, "login-a");
     // Same login never clears or reports a change.
     let stamp = Stamp { size: 10, modified_secs: 1, modified_nanos: 0 };
-    state.key("b1", &stamp, || Ok(Key("k1".into())))?;
+    state.key("b1", Path::new("b1.epub"), &stamp, Matching::Contents, || Ok(Key("k1".into())))?;
     state.pending.insert("b1".into(), Local { position: Position("/p".into()), progress: 100, at: 1 });
     state.pushed.insert("b1".into(), 50);
     state.refuse("b2", remote(200, "PHONE", Some("/a"), None), "login-a");
@@ -127,7 +175,7 @@ fn for_login_scopes_pushed_refused_and_backfilled_while_keeping_keys_and_pending
     assert!(state.pushed.is_empty());
     assert!(state.refused.is_empty());
     assert!(!state.backfilled);
-    assert_eq!(state.known_key("b1"), Some(Key("k1".into())));
+    assert_eq!(state.known_key("b1", Matching::Contents), Some(Key("k1".into())));
     assert!(state.pending.contains_key("b1"));
 
     // Returns true even when only `backfilled` was set.
@@ -177,11 +225,61 @@ fn offer_follows_koreaders_rules() {
         ("newer than both", remote(101, "PHONE", at("/a"), None), Some(seen(100, at("/z"))), 100, Some(9), Show),
         // 3. Moved since it was offered; a percentage alone can't say.
         ("same position", remote(200, "PHONE", at("/a"), None), Some(seen(100, at("/a"))), 0, Some(9), Nothing),
+        (
+            "returned after our push",
+            remote(200, "PHONE", at("/a"), None),
+            Some(seen(100, at("/a"))),
+            150,
+            Some(9),
+            Show,
+        ),
         ("percentage only", remote(200, "PHONE", None, Some(0.6)), Some(seen(100, None)), 0, Some(9), Show),
         // 4. On another page, else recorded without asking.
         ("same page", remote(100, "PHONE", at("/a"), None), None, 0, Some(3), Record),
         ("not in the book", remote(100, "PHONE", at("/a"), None), None, 0, None, Record),
         ("ours, same page", remote(100, "KINDLE", at("/a"), None), None, 0, Some(3), Nothing),
+        // Seen under another key (a renamed file, the other matching): not this record.
+        (
+            "seen under another name",
+            named(remote(100, "PHONE", at("/a"), None), "x"),
+            Some(named_seen(200, "y")),
+            0,
+            Some(9),
+            Show,
+        ),
+        (
+            "seen under this name",
+            named(remote(100, "PHONE", at("/a"), None), "x"),
+            Some(named_seen(200, "x")),
+            0,
+            Some(9),
+            Nothing,
+        ),
+        // Seen under another server or account: not this record.
+        (
+            "seen under another login",
+            remote(100, "PHONE", at("/a"), None).read_under(Matching::Filename, &Key("x".into()), "B"),
+            Some(named_seen(200, "x")),
+            0,
+            Some(9),
+            Show,
+        ),
+        (
+            "seen before logins",
+            named(remote(100, "PHONE", at("/a"), None), "x"),
+            Some(Seen { login: None, ..named_seen(200, "x") }),
+            0,
+            Some(9),
+            Nothing,
+        ),
+        (
+            "seen before names",
+            named(remote(100, "PHONE", at("/a"), None), "x"),
+            Some(seen(200, None)),
+            0,
+            Some(9),
+            Show,
+        ),
     ];
     for (name, remote, seen, pushed, page, want) in cases {
         assert_eq!(offer(&remote, "KINDLE", seen.as_ref(), pushed, 3, page), want, "{name}");
@@ -195,10 +293,18 @@ fn push_never_overwrites_a_newer_position_from_another_device() {
         ("nothing there", None, None, 0, true),
         ("an empty record", Some(remote(500, "PHONE", None, None)), None, 0, true),
         ("ours, however new", Some(remote(500, "KINDLE", at, None)), None, 0, true),
-        ("newer, from the phone", Some(remote(500, "PHONE", at, None)), Some(seen(400, at)), 450, false),
+        ("same position re-sent", Some(remote(500, "PHONE", at, None)), Some(seen(400, at)), 400, true),
+        ("returned after our push", Some(remote(500, "PHONE", at, None)), Some(seen(400, at)), 450, false),
         ("as old as our push", Some(remote(450, "PHONE", at, None)), None, 450, true),
         ("seen (Stay here)", Some(remote(500, "PHONE", at, None)), Some(seen(500, at)), 450, true),
         ("percentage only, newer", Some(remote(500, "PHONE", None, Some(0.4))), None, 0, false),
+        (
+            "seen under another name",
+            Some(named(remote(500, "PHONE", at, None), "x")),
+            Some(named_seen(500, "y")),
+            0,
+            false,
+        ),
     ];
     for (name, remote, seen, pushed, want) in cases {
         assert_eq!(may_push(remote.as_ref(), "KINDLE", seen.as_ref(), pushed), want, "{name}");
@@ -206,15 +312,79 @@ fn push_never_overwrites_a_newer_position_from_another_device() {
 }
 
 #[test]
+fn book_details_follow_the_preset_across_restarts() -> anyhow::Result<()> {
+    let mut config = Config::default();
+    let presets = [Preset::BookOrbit, Preset::Koreader, Preset::CrossPoint, Preset::Other];
+    for preset in presets {
+        config.preset = preset;
+        assert_eq!(config.send_details(), preset == Preset::CrossPoint);
+        config.set_send_details(!config.send_details());
+    }
+    let mut saved: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
+    for preset in presets {
+        saved.preset = preset;
+        assert_eq!(saved.send_details(), preset == Preset::Other);
+    }
+    Ok(())
+}
+
+#[test]
+fn legacy_book_details_apply_only_to_the_saved_preset() -> anyhow::Result<()> {
+    let mut config: Config = serde_json::from_str(r#"{"send_details":{"book_orbit":true,"koreader":true}}"#)?;
+    for preset in [Preset::BookOrbit, Preset::Koreader] {
+        config.preset = preset;
+        assert!(!config.send_details());
+    }
+    let mut config: Config = serde_json::from_str(r#"{"preset":"other","send_details":true}"#)?;
+    assert!(config.send_details());
+    config.preset = Preset::BookOrbit;
+    assert!(!config.send_details());
+    let config: Config = serde_json::from_str(r#"{"preset":"crosspoint","send_details":false}"#)?;
+    assert!(!config.send_details());
+    Ok(())
+}
+
+/// A v0.4.0 CrossPoint setup (Other at the hosted address, no
+/// `send_details`) moves to the preset once, with book details on; a newer
+/// config, another address or another preset stays.
+#[test]
+fn old_crosspoint_setups_move_to_the_preset() -> anyhow::Result<()> {
+    for (json, moves) in [
+        (r#"{"preset":"other","address":"https://sync.crosspointreader.com"}"#, true),
+        (r#"{"preset":"other","address":" HTTPS://Sync.CrossPointReader.com/ "}"#, true),
+        (r#"{"preset":"other","address":"http://sync.crosspointreader.com"}"#, true),
+        (r#"{"preset":"other","address":"https://sync.crosspointreader.com/kosync"}"#, false),
+        (r#"{"preset":"other","address":"https://sync.crosspointreader.com.evil"}"#, false),
+        (r#"{"preset":"other","address":"https://sync.example.org"}"#, false),
+        (r#"{"preset":"book_orbit","address":"https://sync.crosspointreader.com"}"#, false),
+        (
+            r#"{"preset":"other","address":"https://sync.crosspointreader.com","send_details":{"crosspoint":true,"other":false}}"#,
+            false,
+        ),
+    ] {
+        let config: Config = serde_json::from_str(json)?;
+        assert_eq!(config.preset == Preset::CrossPoint, moves, "{json}");
+        if moves {
+            assert!(config.send_details(), "{json}");
+            let saved: Config = serde_json::from_str(&serde_json::to_string(&config)?)?;
+            assert_eq!(saved, config, "{json}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn config_reads_field_by_field() -> anyhow::Result<()> {
     let read = |json: &str| serde_json::from_str::<Config>(json);
     let full = r#"{"on":true,"check":"manual","send":"automatic","check_on_open":false,"check_on_wake":true,
-        "send_every":15,"wifi":"battery_30","preset":"other","address":"http://pc:3000","username":"me","key":"k"}"#;
+        "send_every":15,"wifi":"battery_30","preset":"other","address":"http://pc:3000","username":"me","key":"k",
+        "matching":"filename","send_details":{"crosspoint":true,"other":true}}"#;
     let config = read(full)?;
     assert_eq!(
         (config.on, config.check, config.check_on_open, config.send_every, config.wifi, config.username.as_str()),
         (true, Direction::Manual, false, 15, WifiRule::Battery30, "me")
     );
+    assert!(config.send_details());
     assert_eq!(serde_json::to_value(&config)?, serde_json::from_str::<serde_json::Value>(full)?);
     // A newer build's value resets only itself, as does an interval not
     // offered; anything but an object is the default. The old `mode` is
@@ -229,5 +399,56 @@ fn config_reads_field_by_field() -> anyhow::Result<()> {
         (false, Direction::Automatic, 5, WifiRule::Battery20)
     );
     assert_eq!(read(r#""on""#)?, Config::default());
+    // File contents keeps the fingerprint saved before matching existed.
+    let login = Config { username: "me".into(), key: "k".into(), ..Config::default() }.login();
+    assert_eq!(login.fingerprint(), "328811e6792308e236e6fc2c07c04d25");
+    assert_ne!(Login { matching: Matching::Filename, ..login.clone() }.fingerprint(), login.fingerprint());
+    Ok(())
+}
+
+/// The log's login label tells logins apart without naming the address or
+/// username, and reads the same address typed differently as one.
+#[test]
+fn login_log_label_hides_the_login_and_tells_logins_apart() -> anyhow::Result<()> {
+    let config = |address: &str, username: &str| Config {
+        preset: Preset::Other,
+        address: address.into(),
+        username: username.into(),
+        key: "k".into(),
+        ..Config::default()
+    };
+    let label = config("https://sync.example.org", "reader").login().log_label("device-a");
+    assert!(label.starts_with("Other server ") && !label.contains("example") && !label.contains("reader"), "{label}");
+    // The login part also covers the password and the address as typed.
+    let server = |label: &str| label.split(" login ").next().unwrap().to_owned();
+    assert_eq!(server(&label), server(&config("HTTPS://sync.example.org/", "reader").login().log_label("device-a")));
+    assert_ne!(label, config("https://sync.example.org", "reader2").login().log_label("device-a"));
+    assert_ne!(label, config("https://other.example.org", "reader").login().log_label("device-a"));
+    // Salted with this device's id: same salt, same label; another device's
+    // log can't be searched offline for a guessed password or username.
+    assert_eq!(label, config("https://sync.example.org", "reader").login().log_label("device-a"));
+    assert_ne!(label, config("https://sync.example.org", "reader").login().log_label("device-b"));
+    // A typed address adds its shape: never the host or an unknown path part
+    // (Kavita's path holds an API key).
+    assert!(label.ends_with(" address https domain"), "{label}");
+    for (address, shape) in [
+        ("https://sync.example.org", "https domain"),
+        (" HTTPS://Sync.Example.org:8443/api/koreader/0123secretkey/ ", "https domain:8443/api/koreader/*/"),
+        ("sync.example.org/users/auth", "no-scheme domain/users/auth"),
+        ("http://192.168.1.20:7200", "http lan-ip:7200"),
+        ("https://203.0.113.7", "https public-ip"),
+        ("http://[fd00::1]:81/kosync", "http lan-ip:81/kosync"),
+        ("http://nas.local", "http mdns-name"),
+        ("http://nas:x/?k=secret", "http bare-name:bad-port with-query"),
+        ("https://user:pass@sync.example.org", "https domain with-userinfo"),
+        ("", "no-scheme no-host"),
+    ] {
+        assert_eq!(address_shape(address), shape, "{address}");
+    }
+    // The built-in CrossPoint server needs no address and reads back as itself.
+    let crosspoint = serde_json::from_str::<Config>(r#"{"preset":"crosspoint","username":"u","key":"k"}"#)?;
+    assert_eq!(crosspoint.preset, Preset::CrossPoint);
+    assert!(crosspoint.has_login());
+    assert_eq!(crate::sync::kosync::base(&crosspoint), crate::sync::kosync::CROSSPOINT_SERVER);
     Ok(())
 }

@@ -6,6 +6,12 @@
 //! across runs); `thread` serializes all engine work on `verso-book`;
 //! `prelayout` runs an interruptible child process at idle to warm `.cr3`
 //! layouts in crengine's disk cache.
+//!
+//! Page labels resolve through `PageNumbering`, built in one place
+//! (`Reader::page_numbering` / `notes_numbering`): publisher page list
+//! first, then generated pages (`StablePages`: one page per N characters,
+//! a division on text offsets, so no labels move with the layout), then
+//! screen pages. A point with no known offset shows no generated label.
 
 mod crengine;
 pub mod pdf;
@@ -18,6 +24,7 @@ use anyhow::Result;
 
 use crate::page_layout::{PageLayout, PageNumbers};
 use verso_dict::Lexicon;
+use crate::reader::hidden::Hidden;
 
 pub use crengine::{CreDocument, CreEngine};
 
@@ -28,6 +35,10 @@ pub struct PageInfo {
     pub progress: u32,
     pub offset: Option<u64>,
     pub has_images: bool,
+    /// A PDF page shown as a panel (Panels view on a comic).
+    pub panels: bool,
+    /// A PDF page shown as a Grid quarter (Grid view, Panels off).
+    pub grid: bool,
     pub links: Vec<(usize, crate::geom::Rect)>,
     /// Where each image is drawn; the index is the image's number for
     /// `CreDocument::image`.
@@ -86,6 +97,69 @@ impl TextShaping {
     pub const ALL: [TextShaping; 3] = [TextShaping::Full, TextShaping::Light, TextShaping::FreeType];
 }
 
+/// How the engine hints glyphs to the pixel grid. Hinting never moves text
+/// (crengine hints up and down only and measures widths from the outlines), so
+/// a change only redraws and isn't part of the pre-layout key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontHinting {
+    /// FreeType's autohinter.
+    #[default]
+    Automatic,
+    /// The instructions in the font file, where it has them.
+    FontsOwn,
+}
+
+/// Effective shaping for a book: promotes `Light` to `Full` when the book's
+/// language (or title when untagged) uses a script that needs contextual
+/// shaping (joining, reordering, stacking: Arabic, Hebrew, Indic, Thai and
+/// their kin), leaving explicit `Full` and `FreeType` choices unchanged.
+/// Scripts that `Light` sets well (Latin, CJK, Hangul, Armenian, Ethiopic…)
+/// stay `Light`, so their cached layouts stay valid and they lay out faster.
+pub fn effective_shaping(setting: TextShaping, language: &str, title: &str) -> TextShaping {
+    use unicode_script::{Script, UnicodeScript};
+    if setting != TextShaping::Light {
+        return setting;
+    }
+    let needs_full = |s: Script| {
+        matches!(
+            s,
+            Script::Arabic
+                | Script::Hebrew
+                | Script::Syriac
+                | Script::Thaana
+                | Script::Nko
+                | Script::Mongolian
+                | Script::Devanagari
+                | Script::Bengali
+                | Script::Gurmukhi
+                | Script::Gujarati
+                | Script::Oriya
+                | Script::Tamil
+                | Script::Telugu
+                | Script::Kannada
+                | Script::Malayalam
+                | Script::Sinhala
+                | Script::Thai
+                | Script::Lao
+                | Script::Khmer
+                | Script::Myanmar
+                | Script::Tibetan
+        )
+    };
+    if let Some(script) = crate::gfx::script_for_language(language) {
+        if needs_full(script) { TextShaping::Full } else { TextShaping::Light }
+    } else if title.chars().any(|c| needs_full(c.script())) {
+        TextShaping::Full
+    } else {
+        TextShaping::Light
+    }
+}
+
+/// `Typography::font` for the book's own fonts. A saved value, never
+/// translated: the font rows show `font-publisher` in its place.
+pub const PUBLISHER_FONT: &str = "Publisher font";
+
 /// An open book, laid out into pages for one screen size and typography.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -106,6 +180,9 @@ pub struct Typography {
     /// rollback ignores it, but an unknown value would reset all of
     /// `typography`.
     pub spaced_indent: bool,
+    /// With `Paragraphs::Spaced`, the gap after a paragraph in percent of an
+    /// em. A field of its own for the same reason as `spaced_indent`.
+    pub paragraph_spacing: i32,
     pub alignment: Alignment,
     pub hyphenate: bool,
     /// The book's own CSS (sizes, indents, colours); off uses only Verso's.
@@ -116,6 +193,14 @@ pub struct Typography {
     /// `PageLayout` and never written again.
     #[serde(rename = "margins", skip_serializing)]
     pub legacy_margins: Option<usize>,
+    /// Line spacing before beta.11: 0, 1 or 2 for 100, 120 or 140 percent.
+    /// Read once into `line_spacing` and never written again.
+    #[serde(rename = "spacing", skip_serializing)]
+    pub legacy_spacing: Option<usize>,
+    /// Justification before beta.12; false (left) becomes `Alignment::Left`.
+    /// Read once into `alignment` and never written again.
+    #[serde(rename = "justify", skip_serializing)]
+    pub legacy_justify: Option<bool>,
 }
 
 impl Default for Typography {
@@ -129,11 +214,14 @@ impl Default for Typography {
             word_spacing: 100,
             paragraphs: Paragraphs::Book,
             spaced_indent: false,
+            paragraph_spacing: 60,
             alignment: Alignment::Book,
             hyphenate: true,
             book_styles: true,
             book_margins: true,
             legacy_margins: None,
+            legacy_spacing: None,
+            legacy_justify: None,
         }
     }
 }
@@ -155,7 +243,7 @@ pub enum Paragraphs {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Alignment {
-    /// As the book's CSS says (justified by default via `epub.css`).
+    /// As the book's CSS says (justified by default via `epub.css` or `fb2.css`).
     #[default]
     Book,
     /// Ragged right (replaces `justify`, keeps `center` and `right`).
@@ -173,36 +261,60 @@ pub struct Steps {
     pub min: i32,
     pub max: i32,
     pub step: i32,
+    /// From this value up, steps of `coarse_step` instead.
+    pub coarse_from: i32,
+    pub coarse_step: i32,
 }
 impl Steps {
+    pub const fn new(min: i32, max: i32, step: i32) -> Self {
+        Self { min, max, step, coarse_from: max, coarse_step: step }
+    }
+    /// Steps of `step` from `from` up.
+    pub const fn coarse(self, from: i32, step: i32) -> Self {
+        Self { coarse_from: from, coarse_step: step, ..self }
+    }
     pub fn clamp(self, v: i32) -> i32 {
         v.clamp(self.min, self.max)
     }
     /// One step up (`more`) or down, within the range.
     pub fn next(self, v: i32, more: bool) -> i32 {
-        self.clamp(v + if more { self.step } else { -self.step })
+        let coarse = if more { v >= self.coarse_from } else { v > self.coarse_from };
+        let step = if coarse { self.coarse_step } else { self.step };
+        self.clamp(v + if more { step } else { -step })
     }
 }
 
 impl Typography {
-    pub const SIZE: Steps = Steps { min: 6, max: 24, step: 1 };
-    pub const WEIGHT: Steps = Steps { min: 300, max: 700, step: 25 };
-    /// Gamma 0.8 to 2.0 (crengine's table index 10 to 31).
-    pub const CONTRAST: Steps = Steps { min: -5, max: 16, step: 1 };
-    pub const LINE_SPACING: Steps = Steps { min: 90, max: 200, step: 5 };
-    pub const WORD_SPACING: Steps = Steps { min: 50, max: 200, step: 10 };
+    /// Points: 1 pt steps up to 24, then 2 pt steps for large print.
+    pub const SIZE: Steps = Steps::new(6, 48, 1).coarse(24, 2);
+    pub const WEIGHT: Steps = Steps::new(300, 700, 25);
+    /// Gamma 0.8 to 8.0 (crengine's table index 10 to 49). Past +16 a step jumps 6.
+    pub const CONTRAST: Steps = Steps::new(-5, 34, 1).coarse(16, 6);
+    pub const LINE_SPACING: Steps = Steps::new(90, 200, 5);
+    pub const WORD_SPACING: Steps = Steps::new(50, 200, 10);
+    pub const PARAGRAPH_SPACING: Steps = Steps::new(20, 200, 10);
 
     pub fn normalize(&mut self) {
-        self.size_pt = if self.size_pt.is_finite() { self.size_pt.clamp(6.0, 24.0) } else { 10.0 };
+        if let Some(spacing) = self.legacy_spacing.take() {
+            self.line_spacing = [100, 120, 140][spacing.min(2)];
+        }
+        if self.legacy_justify.take() == Some(false) {
+            self.alignment = Alignment::Left;
+        }
+        self.size_pt = self.clamped_size();
         self.weight = Self::WEIGHT.clamp(self.weight);
         self.contrast = Self::CONTRAST.clamp(self.contrast);
         self.line_spacing = Self::LINE_SPACING.clamp(self.line_spacing);
         self.word_spacing = Self::WORD_SPACING.clamp(self.word_spacing);
+        self.paragraph_spacing = Self::PARAGRAPH_SPACING.clamp(self.paragraph_spacing);
     }
     /// The engine's font size in pixels.
     pub fn font_px(&self, dpi: f32) -> i32 {
-        let size = if self.size_pt.is_finite() { self.size_pt.clamp(6.0, 24.0) } else { 10.0 };
-        (size * dpi / 72.0).round() as i32
+        (self.clamped_size() * dpi / 72.0).round() as i32
+    }
+    fn clamped_size(&self) -> f32 {
+        let (min, max) = (Self::SIZE.min as f32, Self::SIZE.max as f32);
+        if self.size_pt.is_finite() { self.size_pt.clamp(min, max) } else { 10.0 }
     }
 }
 
@@ -223,6 +335,9 @@ pub struct TextRange {
 pub struct Opening {
     pub range: TextRange,
     pub text: String,
+    /// Characters of text before the start, for generated page labels.
+    /// None until the book's text offsets have been collected, and for PDFs.
+    pub offset: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,6 +349,38 @@ pub struct Selection {
     pub start_page: usize,
     pub start_visible: bool,
     pub end_visible: bool,
+    /// Whether the character at the start, and the last one before the end,
+    /// were laid out right to left: each handle sits on its endpoint's logical edge.
+    pub start_rtl: bool,
+    pub end_rtl: bool,
+    /// What a long-press ([`SelectionQuery::Word`]) found around the selected
+    /// unit, for dictionary lookup to find a longer match; `None` for other
+    /// queries and documents without it.
+    pub context: Option<LookupContext>,
+    /// Characters of text before the selection's start, for generated page
+    /// labels on a new highlight. None until the book's text offsets have
+    /// been collected, and for PDFs.
+    pub offset: Option<u64>,
+}
+
+/// The units around a long-pressed word, in reading order within its
+/// paragraph: grapheme clusters in scripts written without spaces (Chinese,
+/// Japanese, Thai, Lao, Khmer, Burmese), where the selection is one cluster,
+/// and words in the same clause otherwise. Furigana are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookupContext {
+    /// The units' text: words joined by one space, clusters joined directly.
+    pub text: String,
+    pub units: Vec<ContextUnit>,
+    /// The selected unit's index.
+    pub anchor: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextUnit {
+    /// Its bytes in [`LookupContext::text`].
+    pub span: std::ops::Range<usize>,
+    pub range: TextRange,
 }
 
 /// The text under a highlight rectangle, for placing underlines and
@@ -299,6 +446,10 @@ pub struct SearchHit {
     /// A PDF hit's rectangles on its page, in points (`[x0, y0, x1, y1]`,
     /// one per line it spans). Empty for books.
     pub boxes: Vec<[f32; 4]>,
+    /// Characters of text before the match, for generated page labels.
+    /// None until the book's text offsets have been collected, and for
+    /// PDFs.
+    pub offset: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -325,6 +476,19 @@ pub struct TocEntry {
     pub level: usize,
     pub page: usize,
     pub position: Position,
+    /// Where the entry starts, in ten-thousandths of the book's height (the
+    /// units of `PageList::starts`); None when unknown.
+    pub y: Option<u16>,
+}
+
+/// The pages of a layout, for main page numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageList {
+    /// Where each page starts, in ten-thousandths of the book's height.
+    pub starts: Vec<u16>,
+    /// Each page's flow (0 main text, above 0 a non-linear flow); empty when
+    /// every page is main text.
+    pub flows: Vec<u16>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -333,12 +497,11 @@ pub struct PageMapEntry {
     pub page: usize,
 }
 
-/// Stable book page numbers: either from the publisher (EPUB page-list /
-/// pageMap / NCX pageList) or synthetic (~1024 chars per page), sorted by
-/// screen page.
+/// The publisher's page numbers (EPUB page-list / pageMap / NCX pageList),
+/// sorted by screen page. Empty when the book has none: everything that
+/// would show book pages shows screen pages then.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageMap {
-    pub publisher: bool,
     pub entries: Vec<PageMapEntry>,
 }
 
@@ -428,20 +591,128 @@ impl PageMap {
     }
 }
 
+/// Generated pages for a book with no publisher page list: one page per
+/// `chars` characters of its text, so a label is a division on a text
+/// offset and doesn't move with font, size, margins or spacing. The total
+/// counts all of the book's text, notes included, so leaving notes out of
+/// progress can't move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StablePages {
+    /// Characters of text before a page.
+    pub length: u64,
+    /// Characters per generated page.
+    pub chars: u32,
+}
+
+impl StablePages {
+    /// Total generated pages: `max(1, ceil(length / chars))`.
+    pub fn total(self) -> u64 {
+        let chars = u64::from(self.chars.max(1));
+        (self.length.div_ceil(chars)).max(1)
+    }
+
+    /// The generated page a point at text offset `offset` is on:
+    /// `offset / chars + 1`, clamped to the total.
+    pub fn page_at(self, offset: u64) -> u64 {
+        let chars = u64::from(self.chars.max(1));
+        (offset / chars + 1).min(self.total())
+    }
+
+    /// Point label for a point at `offset`: its generated page.
+    pub fn point_label(self, offset: u64) -> String {
+        self.page_at(offset).to_string()
+    }
+
+    /// Position label for a screen page starting at `offset`: `"N / total"`.
+    /// The book's last screen page (`last`) reads the total even before the
+    /// last generated page starts.
+    pub fn position_label(self, offset: u64, last: bool) -> String {
+        let total = self.total();
+        format!("{} / {total}", if last { total } else { self.page_at(offset) })
+    }
+}
+
+/// Whether a book with no publisher page list gets generated pages, screen
+/// pages, or neither yet. While the text map is unknown the book may still
+/// turn out to have generated pages, so labels wait blank instead of
+/// showing screen pages and then flipping when the map arrives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GeneratedPages {
+    /// Screen pages: a PDF, a book with no text, or a picture book.
+    #[default]
+    Screen,
+    /// The text map hasn't arrived yet.
+    Waiting,
+    /// Generated pages from the book's text length.
+    Generated(StablePages),
+}
+
 /// Page-number inputs shared by UI that formats page labels.
 #[derive(Clone, Copy)]
 pub struct PageNumbering<'a> {
     pub map: &'a PageMap,
     pub mode: PageNumbers,
+    /// Hidden pages: screen page numbers count main pages only, and a hidden
+    /// page shows its place in its run. `Hidden::none()` for raw numbers
+    /// (highlights and exports).
+    pub hidden: &'a Hidden,
+    /// Generated pages for a book with no publisher page list: screen
+    /// pages, the text map still to come, or generated pages.
+    pub stable: GeneratedPages,
 }
 
 impl PageNumbering<'_> {
-    pub fn point_label(self, screen_page: usize) -> Option<String> {
-        self.map.point_label(self.mode, screen_page)
+    pub fn uses_generated(self) -> bool {
+        self.mode == PageNumbers::Book && self.map.is_empty() && matches!(self.stable, GeneratedPages::Generated(_))
     }
 
-    pub fn position_label(self, screen_page: usize, screen_pages: usize) -> Option<String> {
-        self.map.position_label(self.mode, screen_page, screen_pages)
+    /// Screen pages: `Screen` mode.
+    fn screen_mode(self) -> bool {
+        self.mode == PageNumbers::Screen
+    }
+
+    /// `PageMap::point_label`, with main screen page numbers (`"[i]"` on a
+    /// hidden page). A generated page needs the point's text offset; a point
+    /// with none shows no label, as front matter before the first publisher
+    /// page already does. While the text map is outstanding there is no
+    /// label either; screen pages show where generated pages don't apply
+    /// (a PDF, a picture book, a book with no text), offset or not.
+    pub fn point_label(self, screen_page: usize, offset: Option<u64>) -> Option<String> {
+        if self.screen_mode() {
+            return Some(self.hidden.point_label(screen_page));
+        }
+        if !self.map.is_empty() {
+            return self.map.point_label(self.mode, screen_page);
+        }
+        match self.stable {
+            GeneratedPages::Screen => Some(self.hidden.point_label(screen_page)),
+            GeneratedPages::Waiting => None,
+            GeneratedPages::Generated(stable) => Some(stable.point_label(offset?)),
+        }
+    }
+
+    /// `PageMap::position_label`, with main screen page numbers and total
+    /// (`"[i / n]"` on a hidden page). On the book's last screen page a
+    /// generated label reads the total even before the last generated page
+    /// starts; pass the point's text offset where known.
+    pub fn position_label(self, screen_page: usize, offset: Option<u64>, screen_pages: usize) -> Option<String> {
+        if self.screen_mode() {
+            if screen_pages == 0 {
+                return None;
+            }
+            return Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages));
+        }
+        if !self.map.is_empty() {
+            return self.map.position_label(self.mode, screen_page, screen_pages);
+        }
+        if screen_pages == 0 {
+            return None;
+        }
+        match self.stable {
+            GeneratedPages::Screen => Some(self.hidden.label(screen_page.min(screen_pages - 1), screen_pages)),
+            GeneratedPages::Waiting => None,
+            GeneratedPages::Generated(stable) => Some(stable.position_label(offset?, screen_page + 1 >= screen_pages)),
+        }
     }
 }
 
@@ -486,7 +757,11 @@ fn clean_label(raw: &str) -> String {
     let mut out = String::new();
     let mut count = 0;
     let mut in_space = false;
-    for ch in strip_label_prefix(raw).chars() {
+    // Control characters are dropped before the prefix is stripped: dropping
+    // them after could join a new prefix ("Pa\0ge 12"), and cleaning twice
+    // (at build and at display) would then disagree.
+    let kept: String = bound_raw_label(raw).chars().filter(|&c| c.is_whitespace() || !c.is_control()).collect();
+    for ch in strip_label_prefix(&kept).chars() {
         if ch.is_whitespace() {
             in_space = !out.is_empty();
         } else if !ch.is_control() {
@@ -519,6 +794,8 @@ pub struct Metadata {
     pub authors: String,
     pub language: String,
     pub publisher_fonts: bool,
+    /// A comic's `Manga` in ComicInfo.xml; `None` for books and PDFs.
+    pub page_progression: Option<crate::library::PageProgression>,
 }
 
 #[derive(Clone, Debug)]
@@ -536,9 +813,32 @@ pub trait Document {
     fn page_info(&mut self) -> Result<PageInfo>;
     fn go_to_position(&mut self, position: &Position) -> Result<()>;
     /// Text offsets of `positions` (e.g. chapter starts) and the book's
-    /// text length. None when the book has no text.
+    /// text length — 0 for a book with no text, sent all the same so the
+    /// empty book is told apart from one whose map hasn't arrived. None
+    /// where offsets don't apply (e.g. PDF); such a book never gets a map.
     fn text_offsets(&mut self, positions: &[Position]) -> Option<(Vec<Option<u64>>, u64)>;
+    /// Merged, sorted `[start, end)` character-offset ranges of marked
+    /// non-linear blocks (footnotes, endnotes, `linear="no"` spine items).
+    /// Empty when the format has none (e.g. PDF).
+    fn hidden_ranges(&mut self) -> Vec<(u64, u64)> {
+        Vec::new()
+    }
+    /// Where each page of the current layout starts and its flow, in one
+    /// pass over the pages. Empty where the format has neither (e.g. PDF).
+    fn page_list(&mut self) -> PageList {
+        PageList::default()
+    }
+    /// Whether the engine recorded any non-linear flows for this document.
+    fn has_non_linear_flows(&mut self) -> bool {
+        false
+    }
     fn toc(&mut self) -> Result<Vec<TocEntry>>;
+    /// Works out the contents' pages for about `budget` (`restart` after a
+    /// layout); true once `toc()` reads them without more work.
+    fn resolve_toc(&mut self, _restart: bool, _budget: std::time::Duration) -> Result<bool> {
+        Ok(true)
+    }
+    /// The publisher's page map; empty when the book has none.
     fn page_map(&mut self) -> PageMap {
         PageMap::default()
     }
@@ -578,15 +878,16 @@ impl Paths {
     /// (colon-separated), VERSO_FONT_FACE and VERSO_CACHE.
     pub fn for_device() -> Self {
         let device = crate::platform::storage::paths();
+        let font_dirs = match std::env::var("VERSO_FONT_DIRS") {
+            Ok(v) => v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect(),
+            Err(_) => with_font_packs(&device.font_dirs, device.font_packs.as_deref()),
+        };
         let mut p = Self {
             engine_data: device.engine_data.clone(),
             cache: Some(device.cache.clone()),
-            font_dirs: with_font_packs(&device.font_dirs, device.font_packs.as_deref()),
+            font_dirs,
             font_face: "Literata".into(),
         };
-        if let Ok(v) = std::env::var("VERSO_FONT_DIRS") {
-            p.font_dirs = v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect();
-        }
         if let Ok(v) = std::env::var("VERSO_FONT_FACE") {
             p.font_face = v;
         }

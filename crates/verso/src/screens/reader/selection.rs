@@ -9,6 +9,13 @@ use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::{gesture::Gesture, widget::DrawCx};
 
+/// A selection's range, text and anchor from before `fit` changed them.
+struct Fitted {
+    range: TextRange,
+    text: String,
+    anchor: Option<TextRange>,
+}
+
 #[derive(Default)]
 pub(super) struct SelectionState {
     pub selected: Option<Selection>,
@@ -21,8 +28,16 @@ pub(super) struct SelectionState {
     captured: bool,
     dragging: bool,
     moved: bool,
+    /// A handle was dragged or the selection extended since it was seeded:
+    /// an untouched Adjust saves nothing, whatever form crengine rewrote
+    /// the seeded range into.
+    pub(super) edited: bool,
     offset: Point,
     released: bool,
+    /// The `Geometry` request that resizes a long-pressed word to a
+    /// dictionary match (`fit`): its reply keeps the text and context. With
+    /// it, the range, text and anchor to restore if the engine finds nothing.
+    fitting: Option<(u64, Fitted)>,
 }
 
 impl SelectionState {
@@ -34,11 +49,22 @@ impl SelectionState {
         self.anchor = None;
         self.queued = None;
         self.dragging = false;
+        self.edited = false;
         self.released = false;
     }
 
     pub fn busy(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// A selection is shown, asked for, or still under the finger.
+    pub fn active(&self) -> bool {
+        self.selected.is_some() || self.busy() || self.dragging
+    }
+
+    /// The current touch is the selection's, as one that dismissed it is.
+    pub fn owns_touch(&self) -> bool {
+        self.captured
     }
 
     pub fn take_released(&mut self) -> Option<String> {
@@ -73,6 +99,53 @@ impl SelectionState {
             self.needs_quote = false;
             self.request(context, SelectionQuery::Range(range), worker);
         }
+    }
+    /// Resizes a long-pressed word's selection to `units` of its lookup
+    /// context, the span the dictionary shown matched: the range and text at
+    /// once, the rectangles when the engine replies. Not while a request is
+    /// in flight or a touch holds the selection; true when it asked.
+    pub fn fit(&mut self, units: std::ops::Range<usize>, context: SelectionRequest, worker: &Worker) -> bool {
+        if self.busy() || self.captured || self.extending {
+            return false;
+        }
+        let Some(selection) = &mut self.selected else { return false };
+        let Some(lookup) = &selection.context else { return false };
+        let (Some(first), Some(last)) =
+            (lookup.units.get(units.start), units.end.checked_sub(1).and_then(|i| lookup.units.get(i)))
+        else {
+            return false;
+        };
+        let range = TextRange { start: first.range.start.clone(), end: last.range.end.clone() };
+        if range == selection.range {
+            return false;
+        }
+        let Some(text) = lookup.text.get(first.span.start..last.span.end) else { return false };
+        let previous = Fitted {
+            range: std::mem::replace(&mut selection.range, range.clone()),
+            text: std::mem::replace(&mut selection.text, text.to_owned()),
+            anchor: self.anchor.replace(range.clone()),
+        };
+        self.request(context, SelectionQuery::Geometry(range), worker);
+        self.fitting = self.pending.map(|p| (p.id, previous));
+        true
+    }
+    /// Seeds a selection with a saved highlight's range and quotation, on
+    /// `start_page`: the start of an Adjust, before its rectangles arrive.
+    pub fn seed(&mut self, range: TextRange, text: String, start_page: usize) {
+        self.clear();
+        self.selected = Some(Selection {
+            range: range.clone(),
+            text,
+            rects: vec![],
+            start_page,
+            start_visible: false,
+            end_visible: false,
+            start_rtl: false,
+            end_rtl: false,
+            context: None,
+            offset: None,
+        });
+        self.anchor = Some(range);
     }
     pub fn extend(&mut self) {
         self.extending = true;
@@ -112,22 +185,26 @@ impl SelectionState {
         let first = selection.rects.first()?;
         let last = selection.rects.last()?;
         let shown = |line: &Rect| cover.is_none_or(|c| !c.contains(line.center()));
+        let (start_x, start_target_x) =
+            if selection.start_rtl { (first.right(), first.right() - 1) } else { (first.x, first.x + 1) };
+        let (end_x, end_target_x) =
+            if selection.end_rtl { (last.x, last.x + 1) } else { (last.right(), last.right() - 1) };
         Some([
             (
                 if selection.start_visible && shown(first) {
-                    Point::new(first.x, first.y - radius)
+                    Point::new(start_x, first.y - radius)
                 } else {
                     Point::new(-10000, -10000)
                 },
-                Point::new(first.x + 1, first.center().y),
+                Point::new(start_target_x, first.center().y),
             ),
             (
                 if selection.end_visible && shown(last) {
-                    Point::new(last.right(), last.bottom() + radius)
+                    Point::new(end_x, last.bottom() + radius)
                 } else {
                     Point::new(-10000, -10000)
                 },
-                Point::new(last.right() - 1, last.center().y),
+                Point::new(end_target_x, last.center().y),
             ),
         ])
     }
@@ -162,6 +239,7 @@ impl SelectionState {
     }
 
     fn focus(&mut self, point: Point, context: SelectionRequest, worker: &Worker) {
+        self.edited = true;
         self.needs_quote = true;
         let focus = Point::new(point.x - self.offset.x, point.y - self.offset.y);
         if self.pending.is_some() {
@@ -269,8 +347,24 @@ impl SelectionState {
             return;
         }
         self.pending = None;
+        let fitted = self.fitting.take().filter(|(id, _)| *id == request.id).map(|(_, previous)| previous);
+        if !matches!(result, Ok(Some(_)))
+            && let Some(previous) = fitted.as_ref()
+            && let Some(s) = &mut self.selected
+        {
+            // The range and text change only with the rectangles that show them.
+            s.range = previous.range.clone();
+            s.text = previous.text.clone();
+            self.anchor = previous.anchor.clone();
+        }
         match result {
             Ok(Some(mut selection)) => {
+                if fitted.is_some()
+                    && let Some(previous) = self.selected.take()
+                {
+                    selection.text = previous.text;
+                    selection.context = previous.context;
+                }
                 if selection.text.is_empty() {
                     selection.text = self.selected.as_ref().map(|s| s.text.clone()).unwrap_or_default();
                 }
@@ -284,7 +378,7 @@ impl SelectionState {
             Ok(None) => {} // Blank space leaves the last valid selection intact.
             Err(message) => {
                 log::warn!("selection: {message}");
-                cx.toast("Couldn't select text", None);
+                cx.toast(cx.l10n.t("reader-select-text-error"), None);
             }
         }
         if let Some(focus) = self.queued.take()
@@ -318,6 +412,7 @@ mod tests {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: crate::i18n::L10n::default(),
         };
         test(&mut state, &worker, &commands, &mut cx);
     }
@@ -330,6 +425,10 @@ mod tests {
             start_page: 0,
             start_visible: true,
             end_visible: true,
+            start_rtl: false,
+            end_rtl: false,
+            context: None,
+            offset: None,
         }
     }
     fn next(commands: &std::sync::mpsc::Receiver<Command>) -> (SelectionRequest, SelectionQuery) {
@@ -397,6 +496,29 @@ mod tests {
             assert!(state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, None, cx));
             assert!(!state.on_gesture(Gesture::Down(outside), CONTEXT, worker, None, cx));
             assert!(!state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, None, cx));
+
+            // An RTL start handle drags its line's right edge and keeps the end
+            // fixed; a drag reply (no text) moves the end handle to the edge its
+            // new endpoint's direction gives.
+            state.clear();
+            while commands.try_recv().is_ok() {}
+            state.selected = Some(Selection { start_rtl: true, ..selected("passage") });
+            let first = state.selected.as_ref().unwrap().rects[0];
+            let start = state.handles(cx.theme.mm(1.2), None).unwrap()[0].0;
+            assert_eq!(start.x, first.right());
+            assert!(state.on_gesture(Gesture::Down(start), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Move(Point::new(start.x - 100, start.y)), CONTEXT, worker, cx));
+            let (request, query) = next(commands);
+            match query {
+                SelectionQuery::Extend { anchor, focus } => {
+                    assert_eq!((&anchor.start, &anchor.end), (&Position("end".into()), &Position("end".into())));
+                    assert_eq!(focus, Point::new(first.right() - 1 - 100, first.center().y));
+                }
+                _ => panic!("expected handle adjustment"),
+            }
+            let reply = Selection { text: String::new(), start_rtl: true, end_rtl: true, ..selected("") };
+            state.receive(request, Ok(Some(reply)), Some(CONTEXT), worker, cx);
+            assert_eq!(state.handles(cx.theme.mm(1.2), None).unwrap()[1].0.x, first.x, "end handle follows the reply");
         });
     }
 
@@ -514,12 +636,36 @@ mod tests {
             let (word, _) = next(commands);
             state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
             let mut hints = Vec::new();
-            state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
+            state.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast), "dragging should hint Fast refresh");
             state.on_gesture(Gesture::End(Point::new(120, 110)), CONTEXT, worker, None, cx);
             hints.clear();
-            state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
+            state.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.is_empty(), "releasing should stop hinting Fast refresh");
         });
+    }
+
+    #[test]
+    fn handles_place_center_and_target_by_endpoint_direction() {
+        let r = 6;
+        let first = Rect::new(100, 100, 120, 30);
+        let last = Rect::new(80, 140, 140, 30);
+        let ltr_start = (Point::new(first.x, first.y - r), Point::new(first.x + 1, first.center().y));
+        let rtl_start = (Point::new(first.right(), first.y - r), Point::new(first.right() - 1, first.center().y));
+        let ltr_end = (Point::new(last.right(), last.bottom() + r), Point::new(last.right() - 1, last.center().y));
+        let rtl_end = (Point::new(last.x, last.bottom() + r), Point::new(last.x + 1, last.center().y));
+
+        for ((start_rtl, end_rtl), expected) in [
+            ((false, false), [ltr_start, ltr_end]),
+            ((true, true), [rtl_start, rtl_end]),
+            ((true, false), [rtl_start, ltr_end]),
+            ((false, true), [ltr_start, rtl_end]),
+        ] {
+            let state = SelectionState {
+                selected: Some(Selection { rects: vec![first, last], start_rtl, end_rtl, ..selected("text") }),
+                ..Default::default()
+            };
+            assert_eq!(state.handles(r, None), Some(expected), "{start_rtl} {end_rtl}");
+        }
     }
 }

@@ -200,6 +200,20 @@ impl StyledPagination {
         (self.width, self.height)
     }
 
+    /// Gives a complete one-page pagination a new `height` that its page
+    /// still fits, keeping the page. False, leaving it unchanged, otherwise.
+    /// Breaking afresh at that height can differ: a heading's room for the
+    /// text after it counts gaps that collapse (trailing ones, or several in
+    /// a row), so a heading near the end could move to a page of its own.
+    /// The kept page is the better layout.
+    pub fn refit_one_page(&mut self, height: i32) -> bool {
+        let fits = self.complete && matches!(self.pages.as_slice(), [page] if page.height <= height as f32);
+        if fits {
+            self.height = height;
+        }
+        fits
+    }
+
     /// Break the pieces laid out so far into pages of a new `height`,
     /// without shaping anything again (the width, and so every line, stays
     /// the same). Pagination then continues where it was. For screens that
@@ -542,6 +556,7 @@ impl TextRenderer {
             // Only the paragraph's own first line has the bullet, not a piece's
             // or a page's that continues it.
             let mut bullet = paragraph.bullet && piece.source_bytes.start == 0 && part.lines.start == 0;
+            let underlined = paragraph.spans.iter().any(|s| s.style.contains(SpanStyle::UNDERLINE));
             for run in buffer.layout_runs().skip(part.lines.start).take(part.lines.len()) {
                 let offset = rect.y as f32 + part.y - *top.get_or_insert(run.line_top);
                 let x = rect.x as f32 + paragraph.indent;
@@ -560,18 +575,11 @@ impl TextRenderer {
                         );
                     }
                     let phys = glyph.physical((x, offset + run.line_y), 1.0);
-                    let Some(image) = self.glyphs.get_image(&mut self.fonts, phys.cache_key) else { continue };
-                    let p = image.placement;
-                    let (gx, gy) = (phys.x + p.left, phys.y - p.top);
                     let gray = (glyph.metadata >> 8) as u8;
-                    match image.content {
-                        SwashContent::Mask => canvas.blend_mask(gx, gy, p.width, p.height, &image.data, gray, clip),
-                        SwashContent::Color => {
-                            let alpha: Vec<_> = image.data.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
-                            canvas.blend_mask(gx, gy, p.width, p.height, &alpha, gray, clip);
-                        }
-                        SwashContent::SubpixelMask => {}
-                    }
+                    draw_glyph(&mut self.glyphs, &mut self.fonts, canvas, phys, gray, clip);
+                }
+                if !underlined {
+                    continue;
                 }
                 let underline_y = (offset + run.line_y + paragraph.base.size * 0.08).round() as i32;
                 // Keep even an unusually thick requested hairline in its line.

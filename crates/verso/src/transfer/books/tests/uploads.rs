@@ -2,6 +2,7 @@
 //! interruptions, free space, names and the index update without a scan.
 
 use super::*;
+use crate::library::intake::{PDF_HEADER, PDF_HEADER_WITHIN, ZIP_HEADER};
 
 #[test]
 fn epub_check_matches_the_library_and_cleans_up_part_files() {
@@ -131,12 +132,15 @@ fn fb2_and_text_uploads_check_their_content_and_the_text_files_rule() {
         let book = accepted(name, body);
         assert_eq!((book["title"].as_str(), book["filename"].as_str()), (Some("Сказка о мостах"), Some(saved)));
     }
-    // A plain FB2 or TXT over 64 MB is refused before its body is sent.
+    // A plain FB2 or TXT over 256 MB is refused before its body is sent.
     let over = library::fb2::XML_LIMIT + 1;
     let folder = encode(env.library_dir.to_str().unwrap());
     for name in ["Big.fb2", "Big.txt"] {
         let check = format!("/api/books/check?folder={folder}&name={name}&size={over}");
-        assert_eq!(env.json("GET", &check, b""), (413, json!({ "error": "FB2 and text files can be at most 64 MB." })));
+        assert_eq!(
+            env.json("GET", &check, b""),
+            (413, json!({ "error": "FB2 and text files can be at most 256 MB." }))
+        );
     }
     // Without a book-title, the name without its whole extension.
     let mut untitled = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -371,43 +375,6 @@ fn multi_chunk_upload_fingerprint_and_streaming_download_match_byte_for_byte() {
     let (status, _, downloaded) = env.req("GET", &format!("/api/books/{id}"), b"");
     assert_eq!(status, 200);
     assert_eq!(downloaded, bytes);
-}
-
-#[test]
-fn validates_book_names() {
-    for bad in [
-        "",
-        " ",
-        ".",
-        "..",
-        ".hidden.epub",
-        ".hidden.md",
-        "a/b.epub",
-        "a\\b.md",
-        "a\x01b.markdown",
-        "book.docx",
-        "archive.zip",
-        ".fb2.zip",
-        "x.sdr.fb2.zip",
-        ".hidden.pdf",
-        ".epub",
-        ".md",
-        ".markdown",
-        "x.sdr.epub",
-        "x.sdr.md",
-        "x.sdr.pdf",
-    ] {
-        assert!(sanitize_book_name(bad).is_err(), "{bad:?}");
-    }
-    assert_eq!(sanitize_book_name("Dune: Messiah?.epub").unwrap(), "Dune_ Messiah_.epub");
-    assert_eq!(sanitize_book_name("Граф Монте-Кристо.EPUB").unwrap(), "Граф Монте-Кристо.EPUB");
-    assert_eq!(sanitize_book_name("Notes: Draft?.md").unwrap(), "Notes_ Draft_.md");
-    assert_eq!(sanitize_book_name("Заметки.MARKDOWN").unwrap(), "Заметки.MARKDOWN");
-    assert_eq!(sanitize_book_name("Paper: v2.PDF").unwrap(), "Paper_ v2.PDF");
-    assert_eq!(sanitize_book_name("Saga: 1?.CBZ").unwrap(), "Saga_ 1_.CBZ");
-    assert_eq!(sanitize_book_name("Tale: 2?.fb2.zip").unwrap(), "Tale_ 2_.fb2.zip");
-    assert!(sanitize_book_name("Saga.cbr").is_err(), "RAR comics aren't supported");
-    let _ = auth::COOKIE;
 }
 
 #[test]

@@ -39,6 +39,30 @@ fn shared_service_is_lazy_and_routes_overlapping_requests_and_cancellation_per_c
     assert!(reply.dictionaries.iter().all(|d| d.disabled));
 }
 #[test]
+fn bounded_flush_returns_while_the_thread_is_busy_and_the_edit_still_saves() {
+    let f = Fixture::new();
+    install(&f.join("dictionaries/a.ifo"), "A", "word");
+    // Hold the thread in its first publication, as an uncancellable install
+    // or scan would; dropping `release` lets every later one through.
+    let (woke, wake) = mpsc::channel();
+    let (release, blocked) = mpsc::channel::<()>();
+    let blocked = Mutex::new(blocked);
+    let worker = Worker::new(
+        f.store.clone(),
+        Waker::new(move || {
+            let _ = woke.send(());
+            let _ = blocked.lock().unwrap().recv();
+        }),
+    );
+    worker.catalog(false);
+    wake.recv_timeout(Duration::from_secs(5)).unwrap();
+    worker.edit(Edit::Create { id: "set".into(), name: "Set".into() });
+    assert_eq!(worker.flush_within(Duration::from_millis(50)).unwrap(), Flushed::StillSaving);
+    drop(release);
+    assert_eq!(worker.flush_within(Duration::from_secs(5)).unwrap(), Flushed::Saved);
+    assert_eq!(read_preferences(&f.store.dictionary_preferences()).unwrap().0.set("set").name, "Set");
+}
+#[test]
 fn migration_new_dictionary_placement_and_missing_positions_survive_restart() {
     let f = Fixture::new();
     install(&f.join("dictionaries/a.ifo"), "A", "word");
@@ -143,11 +167,21 @@ fn unreadable_preferences_use_empty_default_and_failed_saves_retry_at_barrier() 
     let reply = f.lookup("word");
     assert_eq!(reply.active_set, DEFAULT);
     assert!(!reply.dictionaries[0].disabled);
-    assert!(reply.warnings.iter().any(|w| w.contains("preferences couldn't be read")), "{:?}", reply.warnings);
+    assert!(
+        reply.warnings.iter().any(|w| w.text(L10n::english()).contains("preferences couldn't be read")),
+        "{:?}",
+        reply.warnings
+    );
     // Discovery never replaces a damaged file; a repaired one is picked up.
     assert_eq!(fs::read(&path).unwrap(), b"{broken");
     let repaired = vec![crate::dictionary::Preference { id: "b.ifo".into(), disabled: false }];
     atomic(&path, &repaired).unwrap();
+    // An edit chosen on the defaults is refused once the file reads again.
+    let reply = wait_client(
+        &f.worker,
+        f.worker.edit(Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true }),
+    );
+    assert!(reply.change_error.is_some());
     let reply = f.reply(f.worker.lookup("word".into(), true)).0;
     assert_eq!(reply.selected.as_deref(), Some("b.ifo"));
     assert!(reply.warnings.is_empty(), "{:?}", reply.warnings);
@@ -171,6 +205,26 @@ fn unreadable_preferences_use_empty_default_and_failed_saves_retry_at_barrier() 
     f.worker.flush().unwrap();
     let saved: Preferences = serde_json::from_slice(&fs::read(f.store.dictionary_preferences()).unwrap()).unwrap();
     assert_eq!(saved.set("set").name, "Set");
+    // A file unreadable at load whose replacement failed to save too is read
+    // again before a later edit or flush replaces it.
+    let kept = fs::read(&path).unwrap();
+    for later_flush in [true, false] {
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let worker = Worker::new(Store::at(f.root.clone()), Waker::new(|| {}));
+        let reply = wait_client(&worker, worker.edit(Edit::Create { id: "lost".into(), name: "Lost".into() }));
+        assert!(reply.save_error.is_some());
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, &kept).unwrap();
+        if later_flush {
+            assert!(worker.flush().is_err());
+        } else {
+            let reply = wait_client(&worker, worker.edit(Edit::Create { id: "other".into(), name: "Other".into() }));
+            assert!(reply.change_error.is_some());
+        }
+        worker.flush().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), kept);
+    }
 }
 
 #[test]
@@ -235,7 +289,9 @@ fn discovery_respects_the_preference_read_limit_without_partial_updates() {
     install(&f.join("dictionaries/a.ifo"), "A", "word");
     install(&f.join("dictionaries/b.ifo"), "B", "word");
     let reply = f.reply(f.worker.catalog(true)).0;
-    assert!(reply.warnings.iter().any(|w| w.contains("1 MiB")));
+    assert!(reply.warnings.iter().any(|w| w.text(L10n::english()).contains("1 MiB")));
+    // Kept as what went wrong, so the screen words it in its own language.
+    assert!(reply.warnings.contains(&Warning::SetsNotAdded(PrefsError::TooBig)), "{:?}", reply.warnings);
     assert_eq!(reply.sets, preferences.sets);
     assert_eq!(reply.dictionaries.len(), 2, "the catalog remains available");
     f.worker.flush().unwrap();

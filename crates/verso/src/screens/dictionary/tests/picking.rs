@@ -34,7 +34,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         let mut text = TextRenderer::new();
         let mut canvas = Canvas::new(w as u32, h as u32);
         let mut icons = IconRenderer::default();
-        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        lookup.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
         while lookup.paginating() {
             lookup.on_idle(&mut text);
         }
@@ -60,6 +60,10 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         assert!(p.back.rect().bottom() <= screen.bottom());
         assert!(lookup.body.h > t.target);
         assert!(p.list.rows[0].sub.as_ref().unwrap().contains("base form"));
+        lookup.matches[0].hits.parts = true;
+        lookup.refresh_picker(&t);
+        let p = lookup.picker.as_ref().unwrap();
+        assert!(p.list.rows[0].sub.as_ref().unwrap().contains("(parts)"));
         let swipe = Gesture::Swipe { dir: Direction::Left, from: lookup.body.center(), to: lookup.body.center() };
         cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
         assert_eq!(lookup.picker.as_ref().unwrap().list.page, 1);
@@ -126,7 +130,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
 }
 
 #[test]
-fn a_late_first_result_cannot_replace_a_new_picker_choice_or_show_diagnostics_beside_text() {
+fn a_gone_choice_falls_back_and_a_late_first_result_cannot_replace_a_new_one_or_show_diagnostics_beside_text() {
     let (root, store) = fixture();
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -135,6 +139,15 @@ fn a_late_first_result_cannot_replace_a_new_picker_choice_or_show_diagnostics_be
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);
     let old = reply(&lookup);
+    // A chosen dictionary the final reply no longer has (Back after a
+    // rescan) gives way to the worker's choice and its definition.
+    let first = (lookup.selected.clone(), lookup.state.clone());
+    lookup.selected = Some("gone.ifo".into());
+    lookup.state = State::NoResult;
+    lookup.pending = false;
+    worker.result_for_test(old.clone());
+    cx(&t, screen, |cx| lookup.receive(cx));
+    assert_eq!((lookup.selected.clone(), lookup.state.clone()), first);
     // Model the two publications with an intervening user choice.
     lookup.selected = Some("01.ifo".into());
     lookup.pending = true;
@@ -142,11 +155,27 @@ fn a_late_first_result_cannot_replace_a_new_picker_choice_or_show_diagnostics_be
     cx(&t, screen, |cx| lookup.receive(cx));
     assert_eq!(lookup.selected.as_deref(), Some("01.ifo"));
     assert!(lookup.pending);
-    let blocks = content(&lookup.state, false, false, &["Broken dictionary".into()], false, &t);
+    let blocks = content(
+        &lookup.state,
+        false,
+        false,
+        &[crate::dictionary::worker::Warning::Plain("Broken dictionary".into())],
+        false,
+        &t,
+        L10n::default(),
+    );
     assert!(blocks.iter().all(
         |b| !matches!(b, StyledBlock::Paragraph(p) if p.text.contains("Broken") || p.text.contains("incomplete"))
     ));
-    let blocks = content(&State::NoResult, false, false, &["Broken dictionary".into()], false, &t);
+    let blocks = content(
+        &State::NoResult,
+        false,
+        false,
+        &[crate::dictionary::worker::Warning::Plain("Broken dictionary".into())],
+        false,
+        &t,
+        L10n::default(),
+    );
     assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text.contains("Search incomplete"))));
     worker.flush().unwrap();
     drop(lookup);

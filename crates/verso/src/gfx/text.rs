@@ -11,16 +11,18 @@
 //! kept as the fallback for missing glyphs. Sans text is shaped at the nominal
 //! size times 0.727 over the font's cap height (clamped to 0.8-1.25), so
 //! capitals match Inter's and widgets keep their geometry. Changing the font
-//! clears the layout caches.
+//! clears the layout, sample and glyph caches.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cosmic_text::{
     Align, Attrs, Buffer, Ellipsize, EllipsizeHeightLimit, Fallback, Family as CtFamily, FontSystem, LineIter, Metrics,
-    Shaping, SwashCache, SwashContent, Wrap, fontdb,
+    PhysicalGlyph, Shaping, SwashCache, SwashContent, Wrap, fontdb,
 };
 use unicode_script::Script;
 
@@ -28,6 +30,7 @@ use super::Canvas;
 use crate::geom::Rect;
 
 mod scripts;
+pub use scripts::{is_rtl_script, is_traditional_chinese, script_for_language};
 pub mod styled;
 
 const INTER_REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf");
@@ -46,7 +49,7 @@ struct InterFirst;
 
 impl Fallback for InterFirst {
     fn common_fallback(&self) -> &[&'static str] {
-        &["Inter"]
+        scripts::COMMON_FALLBACK
     }
 
     fn forbidden_fallback(&self) -> &[&'static str] {
@@ -62,6 +65,9 @@ impl Fallback for InterFirst {
 /// full it becomes the older one, and texts still drawn move back from it,
 /// so a full cache never makes a frame shape everything again.
 const CACHE_LIMIT: usize = 512;
+/// Rasterized glyphs kept between frames (`trim_glyphs`): a few screens
+/// of mixed sizes and scripts, a few megabytes at most.
+const GLYPH_CACHE_LIMIT: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Family {
@@ -156,12 +162,67 @@ struct Params {
     align: HAlign,
 }
 
+impl Params {
+    fn new(style: TextStyle, width: Option<f32>, max_lines: usize, align: HAlign) -> Self {
+        Self {
+            size: style.size.to_bits(),
+            weight: style.weight,
+            family: style.family,
+            tracking: style.tracking.to_bits(),
+            width: width.map(|w| w.to_bits()),
+            max_lines,
+            align,
+        }
+    }
+
+    /// The cache key of `text` laid out with these.
+    fn key(&self, text: &str) -> u64 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        (text, self).hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
 /// A shaped text, stored under the hash of its text and `Params` so that
 /// looking it up copies nothing.
 struct Layout {
     text: String,
     params: Params,
     buffer: Buffer,
+    lines: Lines,
+}
+
+/// What drawing and measuring read from a layout, gathered once when it is
+/// shaped.
+#[derive(Clone, Copy, Default)]
+struct Lines {
+    count: usize,
+    /// The widest line.
+    width: f32,
+    /// The bottom of the last line.
+    height: f32,
+    /// The baselines of the first and last lines.
+    first_y: f32,
+    last_y: f32,
+    /// Some line runs right to left.
+    rtl: bool,
+}
+
+impl Lines {
+    fn of(buffer: &Buffer) -> Self {
+        let mut lines = Self::default();
+        for run in buffer.layout_runs() {
+            if lines.count == 0 {
+                lines.first_y = run.line_y;
+            }
+            lines.count += 1;
+            lines.width = lines.width.max(run.line_w);
+            lines.height = lines.height.max(run.line_top + run.line_height);
+            lines.last_y = run.line_y;
+            lines.rtl |= run.rtl;
+        }
+        lines
+    }
 }
 
 /// The interface font that replaces Inter for `Family::Sans`.
@@ -230,6 +291,23 @@ pub struct TextRenderer {
     layouts: HashMap<u64, Layout>,
     /// The generation before `layouts` (`CACHE_LIMIT`).
     older: HashMap<u64, Layout>,
+    /// The paragraphs `draw_sample` shaped last.
+    sample: Option<Sample>,
+    /// Times the interface font changed, for screens that keep measurements.
+    ui_font_changes: u32,
+}
+
+/// `draw_sample`'s paragraphs shaped, one buffer each, and what for: the
+/// Text settings preview draws the same sample on every press.
+struct Sample {
+    paragraphs: Vec<String>,
+    /// The style without its gray, which shaping doesn't use.
+    style: TextStyle,
+    line_height: f32,
+    indent: bool,
+    justify: bool,
+    width: i32,
+    buffers: Vec<Buffer>,
 }
 
 impl TextRenderer {
@@ -264,6 +342,8 @@ impl TextRenderer {
             glyphs: SwashCache::new(),
             layouts: HashMap::new(),
             older: HashMap::new(),
+            sample: None,
+            ui_font_changes: 0,
         }
     }
 
@@ -312,7 +392,27 @@ impl TextRenderer {
         self.fonts.db_mut().set_sans_serif_family(sans);
         self.layouts.clear();
         self.older.clear();
+        self.sample = None;
+        self.glyphs.image_cache.clear();
+        self.ui_font_changes = self.ui_font_changes.wrapping_add(1);
         font.is_none() || self.families.ui.is_some()
+    }
+
+    /// Drops the rasterized glyphs, all together, once they pass
+    /// `GLYPH_CACHE_LIMIT`: cosmic-text never evicts, and rasterizing again
+    /// is cheap next to a long session's worth of glyphs. Called before a
+    /// frame draws, never during one, so a frame that needs more glyphs than
+    /// the limit (CJK, many sizes) still reuses its own.
+    pub fn trim_glyphs(&mut self) {
+        if self.glyphs.image_cache.len() > GLYPH_CACHE_LIMIT {
+            self.glyphs.image_cache.clear();
+        }
+    }
+
+    /// Changes with each interface font `set_ui_font` switches to, so a
+    /// screen that keeps measured text knows to measure it again.
+    pub fn ui_font_changes(&self) -> u32 {
+        self.ui_font_changes
     }
 
     fn load_ui_font(&mut self, name: &str, file: &Path) -> Option<UiFace> {
@@ -392,13 +492,35 @@ impl TextRenderer {
     /// Size of the laid-out text: the widest line, and lines × line height.
     /// Lines wrap at `max_width`, if given.
     pub fn measure(&mut self, text: &str, style: TextStyle, max_width: Option<f32>) -> (f32, f32) {
-        let buffer = self.layout(text, style, max_width, 0, HAlign::Left);
-        buffer.layout_runs().fold((0.0, 0.0), |(w, h), run| (w.max(run.line_w), h.max(run.line_top + run.line_height)))
+        let key = self.ensure_layout(text, style, max_width, 0, HAlign::Left);
+        let lines = self.layouts[&key].lines;
+        (lines.width, lines.height)
     }
 
     /// Width of one line of text.
     pub fn width(&mut self, text: &str, style: TextStyle) -> f32 {
         self.measure(text, style, None).0
+    }
+
+    /// Width of the widest word of `text` (split at whitespace), each set
+    /// on one line: `width` of each word, from one layout of the whole text
+    /// rather than one cached layout per word.
+    pub fn longest_word(&mut self, text: &str, style: TextStyle) -> f32 {
+        let buffer = self.layout(text, style, None, 0, HAlign::Left);
+        let mut longest = 0.0f32;
+        for run in buffer.layout_runs() {
+            let mut word = 0.0;
+            for g in run.glyphs {
+                if run.text[g.start..g.end].chars().all(char::is_whitespace) {
+                    longest = longest.max(word);
+                    word = 0.0;
+                } else {
+                    word += g.w;
+                }
+            }
+            longest = longest.max(word);
+        }
+        longest
     }
 
     /// Split at shaped line boundaries, including empty paragraph lines.
@@ -457,20 +579,133 @@ impl TextRenderer {
     pub fn line_starts(&mut self, text: &str, style: TextStyle, width: i32) -> Vec<usize> {
         let offsets = paragraph_offsets(text);
         let buffer = self.layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
-        let mut starts: Vec<usize> = buffer
-            .layout_runs()
-            .map(|run| offsets[run.line_i] + run.glyphs.iter().map(|g| g.start).min().unwrap_or(0))
-            .collect();
-        starts.dedup();
-        if starts.first() != Some(&0) {
-            starts.insert(0, 0);
-        }
+        let mut starts = vec![0];
+        starts.extend(wrapped_rows(buffer, &offsets).map(|(_, start, _)| start).filter(|&s| s > 0));
         starts
+    }
+
+    /// Draws rows `rows` of `text` wrapped at `width` (the rows
+    /// `line_starts` finds), one per `style.line_height()` from the top of
+    /// `rect`. Each row is placed and clipped as `line` draws its text
+    /// alone (without the space it wrapped at or trailing spaces), but from
+    /// the one wrapped layout, so the text is shaped once.
+    pub fn draw_wrapped(
+        &mut self,
+        canvas: &mut Canvas,
+        text: &str,
+        style: TextStyle,
+        width: i32,
+        rows: Range<usize>,
+        rect: Rect,
+    ) {
+        let line_h = style.line_height() as i32;
+        let row_rect = |row: usize| Rect::new(rect.x, rect.y + (row - rows.start) as i32 * line_h, rect.w, line_h);
+        let key = self.ensure_layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
+        let offsets = paragraph_offsets(text);
+        let cap = style.family.cap_height() * style.size;
+        let Self { fonts, glyphs, layouts, .. } = self;
+        for (row, _, run) in wrapped_rows(&layouts[&key].buffer, &offsets) {
+            if row < rows.start {
+                continue;
+            }
+            if row >= rows.end {
+                break;
+            }
+            let rect = row_rect(row);
+            // `line`'s vertical centring of a one-line layout, whose top is 0.
+            let line_y = run.line_y - run.line_top;
+            let top = (rect.y as f32 + rect.h as f32 / 2.0 - (line_y - cap + line_y) / 2.0).round();
+            let x = rect.x as f32 - wrapped_space(&run, HAlign::Left);
+            for glyph in run.glyphs {
+                let phys = glyph.physical((x, top + line_y), 1.0);
+                draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
+            }
+        }
+    }
+
+    /// Visual x-offset from the left edge of `text` (drawn left-aligned in
+    /// `max_width` via `line`) for the logical byte offset `cursor`.
+    pub fn line_caret_x(&mut self, text: &str, cursor: usize, style: TextStyle, max_width: f32) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        if !may_reorder(text) {
+            // Pure left-to-right text, as `wrapped_caret_x` measures it.
+            return self.width(&text[..cursor], style);
+        }
+        let key = if !text.contains(['\n', '\r']) {
+            let key = self.ensure_layout(text, style, None, 0, HAlign::Left);
+            let lines = self.layouts[&key].lines;
+            if lines.count == 1 && !lines.rtl && max_width - lines.width >= 0.0 { Some(key) } else { None }
+        } else {
+            None
+        };
+        let key = key.unwrap_or_else(|| {
+            let width = Some(max_width);
+            let unlimited = self.find(text, &Params::new(style, width, 0, HAlign::Left));
+            match unlimited {
+                Some(key) if self.layouts[&key].lines.count <= 1 => key,
+                _ => self.ensure_layout(text, style, width, 1, HAlign::Left),
+            }
+        });
+        let Some(run) = self.layouts[&key].buffer.layout_runs().next() else {
+            return 0.0;
+        };
+        let pos = run.cursor_position(&cosmic_text::Cursor::new(run.line_i, cursor)).unwrap_or(if run.rtl {
+            0.0
+        } else {
+            run.line_w
+        });
+        (pos - wrapped_space(&run, HAlign::Left)).max(0.0)
+    }
+
+    /// Visual x-offset from the left edge of row `row` (of `text` wrapped at
+    /// `width` via `draw_wrapped`) for the logical byte offset `cursor`.
+    pub fn wrapped_caret_x(&mut self, text: &str, style: TextStyle, width: i32, row: usize, cursor: usize) -> f32 {
+        let key = self.ensure_layout(text, style, Some(width.max(1) as f32), 0, HAlign::Left);
+        let offsets = paragraph_offsets(text);
+        let Some((_, start, run)) = wrapped_rows(&self.layouts[&key].buffer, &offsets).find(|(r, _, _)| *r == row)
+        else {
+            return 0.0;
+        };
+        if !run.rtl && !run.glyphs.iter().any(|g| g.level.is_rtl()) {
+            let shown = shown_start_at(text, start, row).min(cursor);
+            return self.width(&text[shown..cursor], style);
+        }
+        let local_cursor = cursor.saturating_sub(offsets[run.line_i]);
+        let pos = run.cursor_position(&cosmic_text::Cursor::new(run.line_i, local_cursor)).unwrap_or(if run.rtl {
+            0.0
+        } else {
+            run.line_w
+        });
+        (pos - wrapped_space(&run, HAlign::Left)).max(0.0)
     }
 
     /// Draws one line of text in `rect`, cut short with "…" if it's too wide,
     /// and centred vertically on its capital letters.
+    ///
+    /// A line that fits is drawn from the layout `width` uses, moved into
+    /// place, so measuring a text and drawing it, or drawing it in boxes of
+    /// different widths, shapes it once. Cosmic-text aligns a line by the
+    /// same offset, so the glyphs land where its own alignment puts them.
     pub fn line(&mut self, canvas: &mut Canvas, text: &str, style: TextStyle, rect: Rect, align: HAlign) {
+        if rect.is_empty() || text.is_empty() {
+            return;
+        }
+        if !text.contains(['\n', '\r']) {
+            let key = self.ensure_layout(text, style, None, 0, HAlign::Left);
+            let lines = self.layouts[&key].lines;
+            let room = rect.w as f32 - lines.width;
+            if lines.count == 1 && !lines.rtl && room >= 0.0 {
+                let dx = match align {
+                    HAlign::Left => 0.0,
+                    HAlign::Center => room / 2.0,
+                    HAlign::Right => room,
+                };
+                self.paint(canvas, key, style, rect, HAlign::Left, dx);
+                return;
+            }
+        }
         self.draw_lines(canvas, text, style, rect, align, 1);
     }
 
@@ -494,8 +729,15 @@ impl TextRenderer {
         if rect.is_empty() || text.is_empty() {
             return;
         }
-        let key = self.ensure_layout(text, style, Some(rect.w as f32), max_lines, align);
-        self.paint(canvas, key, style, rect, align);
+        let width = Some(rect.w as f32);
+        // A layout without a line limit that is already cached, from
+        // `measure` or an earlier draw, is the same layout when it fits.
+        let unlimited = self.find(text, &Params::new(style, width, 0, align));
+        let key = match unlimited {
+            Some(key) if max_lines > 0 && self.layouts[&key].lines.count <= max_lines => key,
+            _ => self.ensure_layout(text, style, width, max_lines, align),
+        };
+        self.paint(canvas, key, style, rect, align, 0.0);
     }
 
     /// Draws sample book paragraphs top-aligned inside `rect`, clipped strictly
@@ -518,28 +760,34 @@ impl TextRenderer {
             return;
         }
         let line_height = line_height.max(1.0);
-        let weight = self.families.weight(style.family, style.weight == Weight::SemiBold);
-        for &para in paragraphs {
-            self.ensure_scripts(para);
+        let shaped = Sample {
+            paragraphs: Vec::new(),
+            style: style.gray(0),
+            line_height,
+            indent,
+            justify,
+            width: rect.w,
+            buffers: Vec::new(),
+        };
+        let same = |s: &Sample| {
+            (s.style, s.line_height, s.indent, s.justify, s.width)
+                == (shaped.style, shaped.line_height, shaped.indent, shaped.justify, shaped.width)
+                && s.paragraphs.iter().map(String::as_str).eq(paragraphs.iter().copied())
+        };
+        if !self.sample.as_ref().is_some_and(same) {
+            self.sample = Some(self.shape_sample(paragraphs, shaped));
         }
-        let attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
-        let size = self.families.size(&style);
-        let align = if justify { Align::Justified } else { Align::Left };
+        let Self { fonts, glyphs, sample, .. } = self;
+        let Some(sample) = sample else { return };
         let mut y = rect.y as f32;
         let mut drew_any = false;
-        for (i, &para) in paragraphs.iter().enumerate() {
+        for (i, buffer) in sample.buffers.iter().enumerate() {
             if i > 0 {
                 y += para_gap;
             }
             if y >= rect.bottom() as f32 {
                 break;
             }
-            let text: std::borrow::Cow<'_, str> = if indent { format!("    {para}").into() } else { para.into() };
-            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, line_height));
-            buffer.set_size(Some(rect.w as f32), None);
-            buffer.set_text(&text, &attrs, Shaping::Advanced, Some(align));
-            buffer.shape_until_scroll(&mut self.fonts, false);
-            let Self { fonts, glyphs, .. } = self;
             let mut para_bottom = 0.0_f32;
             for run in buffer.layout_runs() {
                 let run_bottom = y + run.line_top + run.line_height;
@@ -550,23 +798,34 @@ impl TextRenderer {
                 para_bottom = para_bottom.max(run.line_top + run.line_height);
                 for glyph in run.glyphs {
                     let phys = glyph.physical((rect.x as f32, y + run.line_y), 1.0);
-                    let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { continue };
-                    let p = image.placement;
-                    let (gx, gy) = (phys.x + p.left, phys.y - p.top);
-                    match image.content {
-                        SwashContent::Mask => {
-                            canvas.blend_mask(gx, gy, p.width, p.height, &image.data, style.gray, rect);
-                        }
-                        SwashContent::Color => {
-                            let alpha: Vec<u8> = image.data.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
-                            canvas.blend_mask(gx, gy, p.width, p.height, &alpha, style.gray, rect);
-                        }
-                        SwashContent::SubpixelMask => {}
-                    }
+                    draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
                 }
             }
             y += para_bottom;
         }
+    }
+
+    /// `paragraphs` shaped for `draw_sample` as `sample` says.
+    fn shape_sample(&mut self, paragraphs: &[&str], mut sample: Sample) -> Sample {
+        for &para in paragraphs {
+            self.ensure_scripts(para);
+        }
+        let style = sample.style;
+        let weight = self.families.weight(style.family, style.weight == Weight::SemiBold);
+        let attrs = Attrs::new().family(CtFamily::Name(self.families.name(style.family))).weight(weight);
+        let size = self.families.size(&style);
+        let align = if sample.justify { Align::Justified } else { Align::Left };
+        for &para in paragraphs {
+            let text: std::borrow::Cow<'_, str> =
+                if sample.indent { format!("    {para}").into() } else { para.into() };
+            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, sample.line_height));
+            buffer.set_size(Some(sample.width as f32), None);
+            buffer.set_text(&text, &attrs, Shaping::Advanced, Some(align));
+            buffer.shape_until_scroll(&mut self.fonts, false);
+            sample.paragraphs.push(para.to_owned());
+            sample.buffers.push(buffer);
+        }
+        sample
     }
 
     /// Draws one line laid out without a width limit, from the left of
@@ -577,40 +836,36 @@ impl TextRenderer {
             return;
         }
         let key = self.ensure_layout(text, style, None, 0, HAlign::Left);
-        self.paint(canvas, key, style, rect, HAlign::Left);
+        self.paint(canvas, key, style, rect, HAlign::Left, 0.0);
     }
 
-    fn paint(&mut self, canvas: &mut Canvas, key: u64, style: TextStyle, rect: Rect, align: HAlign) {
+    /// Draws a layout in `rect`, `dx` to the right of its left edge.
+    fn paint(&mut self, canvas: &mut Canvas, key: u64, style: TextStyle, rect: Rect, align: HAlign, dx: f32) {
         let Self { fonts, glyphs, layouts, .. } = self;
-        let buffer = &layouts[&key].buffer;
+        let Layout { buffer, lines, .. } = &layouts[&key];
+        if lines.count == 0 {
+            return;
+        }
 
         // Centre the block from the top of the first line's capitals to the
         // last baseline.
-        let mut runs = buffer.layout_runs().peekable();
-        let Some(first) = runs.peek().map(|r| r.line_y) else { return };
-        let last = buffer.layout_runs().last().map_or(first, |r| r.line_y);
         let cap = style.family.cap_height() * style.size;
-        let top = rect.y as f32 + rect.h as f32 / 2.0 - (first - cap + last) / 2.0;
+        let top = rect.y as f32 + rect.h as f32 / 2.0 - (lines.first_y - cap + lines.last_y) / 2.0;
         let top = top.round();
 
-        for run in runs {
-            let x = rect.x as f32 - wrapped_space(&run, align);
+        for run in buffer.layout_runs() {
+            let x = rect.x as f32 + dx - wrapped_space(&run, align);
             for glyph in run.glyphs {
                 let phys = glyph.physical((x, top + run.line_y), 1.0);
-                let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { continue };
-                let p = image.placement;
-                let (x, y) = (phys.x + p.left, phys.y - p.top);
-                match image.content {
-                    SwashContent::Mask => canvas.blend_mask(x, y, p.width, p.height, &image.data, style.gray, rect),
-                    // Colour glyphs (emoji): use their alpha as coverage.
-                    SwashContent::Color => {
-                        let alpha: Vec<u8> = image.data.as_chunks::<4>().0.iter().map(|px| px[3]).collect();
-                        canvas.blend_mask(x, y, p.width, p.height, &alpha, style.gray, rect)
-                    }
-                    SwashContent::SubpixelMask => {}
-                }
+                draw_glyph(glyphs, fonts, canvas, phys, style.gray, rect);
             }
         }
+    }
+
+    /// Layouts in the cache, both generations.
+    #[cfg(test)]
+    pub fn cached_layouts(&self) -> usize {
+        self.layouts.len() + self.older.len()
     }
 
     #[cfg(test)]
@@ -638,33 +893,33 @@ impl TextRenderer {
         max_lines: usize,
         align: HAlign,
     ) -> u64 {
-        let params = Params {
-            size: style.size.to_bits(),
-            weight: style.weight,
-            family: style.family,
-            tracking: style.tracking.to_bits(),
-            width: width.map(|w| w.to_bits()),
-            max_lines,
-            align,
-        };
-        let mut hasher = std::hash::DefaultHasher::new();
-        (text, &params).hash(&mut hasher);
-        let key = hasher.finish();
-        // A colliding hash replaces the other layout: rare, and still right.
-        let same = |l: &Layout| l.text == text && l.params == params;
-        if !self.layouts.get(&key).is_some_and(same) {
-            let layout = match self.older.remove(&key) {
-                Some(layout) if same(&layout) => layout,
-                _ => {
-                    let buffer = self.shape(text, style, width, max_lines, align);
-                    Layout { text: text.to_owned(), params, buffer }
-                }
-            };
-            if self.layouts.len() >= CACHE_LIMIT / 2 {
-                self.older = std::mem::take(&mut self.layouts);
-            }
-            self.layouts.insert(key, layout);
+        let params = Params::new(style, width, max_lines, align);
+        if let Some(key) = self.find(text, &params) {
+            return key;
         }
+        let buffer = self.shape(text, style, width, max_lines, align);
+        let lines = Lines::of(&buffer);
+        self.insert(params.key(text), Layout { text: text.to_owned(), params, buffer, lines })
+    }
+
+    /// The key of `text` laid out with `params` if it is cached, moved
+    /// into the newer generation.
+    fn find(&mut self, text: &str, params: &Params) -> Option<u64> {
+        let key = params.key(text);
+        // A colliding hash replaces the other layout: rare, and still right.
+        let same = |l: &Layout| l.text == text && l.params == *params;
+        if self.layouts.get(&key).is_some_and(same) {
+            return Some(key);
+        }
+        let layout = self.older.remove(&key).filter(same)?;
+        Some(self.insert(key, layout))
+    }
+
+    fn insert(&mut self, key: u64, layout: Layout) -> u64 {
+        if self.layouts.len() >= CACHE_LIMIT / 2 {
+            self.older = std::mem::take(&mut self.layouts);
+        }
+        self.layouts.insert(key, layout);
         key
     }
 
@@ -696,6 +951,125 @@ impl TextRenderer {
     }
 }
 
+/// Blends one glyph at its pen position, clipped to `clip`. Colour glyphs
+/// (emoji) use their alpha as coverage.
+fn draw_glyph(
+    glyphs: &mut SwashCache,
+    fonts: &mut FontSystem,
+    canvas: &mut Canvas,
+    phys: PhysicalGlyph,
+    gray: u8,
+    clip: Rect,
+) {
+    let Some(image) = glyphs.get_image(fonts, phys.cache_key) else { return };
+    let p = image.placement;
+    let (x, y) = (phys.x + p.left, phys.y - p.top);
+    match image.content {
+        SwashContent::Mask => canvas.blend_mask(x, y, p.width, p.height, &image.data, gray, clip),
+        SwashContent::Color => canvas.blend_rgba_alpha(x, y, p.width, p.height, &image.data, gray, clip),
+        SwashContent::SubpixelMask => {}
+    }
+}
+
+/// The rows of a wrapped layout: row index, byte offset where it starts in
+/// `text` (`offsets` from `paragraph_offsets`), and its run. A run that starts
+/// where the one before it did is skipped, and row 0 starts at 0 even if its
+/// run doesn't.
+fn wrapped_rows<'a>(
+    buffer: &'a Buffer,
+    offsets: &'a [usize],
+) -> impl Iterator<Item = (usize, usize, cosmic_text::LayoutRun<'a>)> + 'a {
+    let mut last = None;
+    let mut row = 0;
+    buffer.layout_runs().filter_map(move |run| {
+        let start = offsets[run.line_i] + run.glyphs.iter().map(|g| g.start).min().unwrap_or(0);
+        if last == Some(start) {
+            return None;
+        }
+        if last.is_none() && start > 0 {
+            row = 1;
+        }
+        last = Some(start);
+        row += 1;
+        Some((row - 1, start, run))
+    })
+}
+
+/// Where row `row` starting at `start` shows its first character: a wrapped
+/// (not hard-broken) row doesn't show the spaces it broke at.
+fn shown_start_at(text: &str, start: usize, row: usize) -> usize {
+    if row > 0 && !text[..start].ends_with('\n') {
+        start + text[start..].len() - text[start..].trim_start_matches(' ').len()
+    } else {
+        start
+    }
+}
+
+/// Whether `c` has a strong right-to-left bidi class (R or AL): Hebrew and
+/// Arabic letters and the other right-to-left scripts, but not the weak
+/// characters used inside them (Arabic-Indic digits, Arabic commas and
+/// separators, combining marks), which take the direction around them.
+pub fn is_rtl_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x05BE | 0x05C0 | 0x05C3 | 0x05C6 | 0x05D0..=0x05FF // Hebrew
+        | 0x0608 | 0x060B | 0x060D | 0x061B..=0x064A // Arabic
+        | 0x066D..=0x066F | 0x0671..=0x06D5 | 0x06E5..=0x06E6 | 0x06EE..=0x06EF
+        | 0x06FA..=0x0710 | 0x0712..=0x072F // Arabic and Syriac
+        | 0x074D..=0x07A5 | 0x07B1 // Arabic Supplement, Thaana
+        | 0x07C0..=0x07EA | 0x07F4..=0x07F5 | 0x07FA | 0x07FE..=0x0815 // NKo, Samaritan
+        | 0x081A | 0x0824 | 0x0828 | 0x0830..=0x083E
+        | 0x0840..=0x0858 | 0x085E // Mandaic
+        | 0x0860..=0x086A // Syriac Supplement
+        | 0x0870..=0x088E | 0x08A0..=0x08C9 // Arabic Extended-B and -A
+        | 0xFB1D | 0xFB1F..=0xFB28 | 0xFB2A..=0xFD3D // Hebrew and Arabic Presentation Forms-A
+        | 0xFD40..=0xFDCE | 0xFDF0..=0xFDFC
+        | 0xFE70..=0xFEFC // Arabic Presentation Forms-B
+        | 0x10800..=0x10CFF // Right-to-left scripts of the supplementary plane:
+        | 0x10D00..=0x10D23 | 0x10D40..=0x10E5F // Hanifi Rohingya, Garay,
+        | 0x10E80..=0x10EA9 | 0x10EAD | 0x10EB0..=0x10EB1 // Yezidi,
+        | 0x10EC0..=0x10EFB | 0x10F00..=0x10F45 // Arabic Extended-C, Sogdian,
+        | 0x10F51..=0x10FFF // Old Uyghur and others
+        | 0x1E800..=0x1E8CF | 0x1E8D7..=0x1E943 | 0x1E94B..=0x1E95F // Mende Kikakui, Adlam
+        | 0x1EC70..=0x1ED4F | 0x1EE00..=0x1EEEF // Siyaq numbers, Arabic Mathematical Alphabetic Symbols
+    )
+}
+
+/// Whether a paragraph made of `text` is right-to-left: its first strong
+/// character (skipping digits, punctuation and spaces) is.
+pub fn starts_rtl(text: &str) -> bool {
+    for c in text.chars() {
+        if is_rtl_char(c) {
+            return true;
+        }
+        if c.is_alphabetic() {
+            return false;
+        }
+    }
+    false
+}
+
+/// Whether the bidi algorithm could lay `text` out other than left to right:
+/// it has strong right-to-left characters or an explicit right-to-left mark.
+fn may_reorder(text: &str) -> bool {
+    text.chars().any(|c| is_rtl_char(c) || matches!(c, '\u{200F}' | '\u{202B}' | '\u{202E}' | '\u{2067}' | '\u{2068}'))
+}
+
+/// Wraps `text` in Unicode First Strong Isolate (`FSI` / `PDI`) when it
+/// contains strong RTL characters, so joined LTR metadata stays in logical
+/// order. Pure-LTR strings are returned borrowed and byte-identical.
+pub fn isolate_bidi(text: &str) -> Cow<'_, str> {
+    if text.chars().any(is_rtl_char) { Cow::Owned(format!("\u{2068}{text}\u{2069}")) } else { Cow::Borrowed(text) }
+}
+
+/// Where row `row` of `starts` (from `line_starts`) shows its first
+/// character: a wrapped (not hard-broken) row doesn't show the spaces it
+/// broke at.
+#[cfg(test)]
+pub fn shown_start(text: &str, starts: &[usize], row: usize) -> usize {
+    shown_start_at(text, starts[row], row)
+}
+
 /// Use the same hard-line splitter as `Buffer::set_text`, so run indices and
 /// byte offsets agree for CR, LF, CRLF, and LFCR.
 fn paragraph_offsets(text: &str) -> Vec<usize> {
@@ -708,20 +1082,33 @@ fn paragraph_offsets(text: &str) -> Vec<usize> {
     offsets
 }
 
-/// How far to shift a wrapped line left so it doesn't start with a space.
+/// How far to shift a wrapped line left so it doesn't start with a space
+/// (or right, for RTL runs whose wrapped space sits on the right).
 /// With a line limit, cosmic-text lays out the last line again for the "…"
 /// and keeps the space it wrapped at.
 fn wrapped_space(run: &cosmic_text::LayoutRun, align: HAlign) -> f32 {
-    let continues = run.glyphs.first().is_some_and(|g| g.start > 0);
+    let continues = !run.glyphs.is_empty() && run.glyphs.iter().all(|g| g.start > 0);
     if !continues {
         return 0.0;
     }
-    let space: f32 =
-        run.glyphs.iter().take_while(|g| run.text[g.start..g.end].chars().all(char::is_whitespace)).map(|g| g.w).sum();
-    match align {
-        HAlign::Left => space,
-        HAlign::Center => space / 2.0,
-        HAlign::Right => 0.0,
+    let space: f32 = run
+        .glyphs
+        .iter()
+        .take_while(|g| g.start < g.end && run.text[g.start..g.end].chars().all(char::is_whitespace))
+        .map(|g| g.w)
+        .sum();
+    if run.rtl {
+        match align {
+            HAlign::Left => 0.0,
+            HAlign::Center => -space / 2.0,
+            HAlign::Right => -space,
+        }
+    } else {
+        match align {
+            HAlign::Left => space,
+            HAlign::Center => space / 2.0,
+            HAlign::Right => 0.0,
+        }
     }
 }
 
@@ -730,6 +1117,22 @@ mod tests {
     use super::*;
 
     const STYLE: TextStyle = TextStyle::new(40.0, Weight::Regular, Family::Sans);
+
+    #[test]
+    fn longest_word_is_the_widest_word_measured_alone() {
+        let mut t = TextRenderer::new();
+        let serif = TextStyle::new(40.0, Weight::SemiBold, Family::Serif);
+        for (text, style) in [
+            ("The Way of Kings", serif),
+            ("  Extraordinarily  long\ttitle ", serif),
+            ("AVAST Ye, To Wit: Tea", STYLE),
+            ("Two\nparagraphs here", STYLE),
+            ("", STYLE),
+        ] {
+            let alone = text.split_whitespace().map(|w| t.width(w, style)).fold(0.0, f32::max);
+            assert_eq!(t.longest_word(text, style), alone, "{text:?}");
+        }
+    }
 
     fn ink(c: &Canvas) -> Vec<u8> {
         let mut gray = vec![0u8; (c.width() * c.height()) as usize];
@@ -837,6 +1240,7 @@ mod tests {
         let inter_w = t.width("Verso", STYLE);
         let inter_caps = [40.0, 160.0].map(|size| cap_rows(&mut t, size));
         assert!(t.set_ui_font(Some(("Literata", &literata()))));
+        assert!(t.glyphs.image_cache.is_empty(), "Inter's glyphs are dropped");
         // A width cached before the switch isn't reused.
         let w = t.width("Verso", STYLE);
         assert!((w - inter_w).abs() > 1.0, "Literata {w} vs Inter {inter_w}");
@@ -955,6 +1359,64 @@ mod tests {
         assert!(*inked_cols.last().unwrap() > 150, "text should fill most of the width");
     }
 
+    /// The limited layout cosmic-text aligns itself, painted as before.
+    fn own_layout(t: &mut TextRenderer, text: &str, rect: Rect, align: HAlign, max_lines: usize) -> Vec<u8> {
+        let mut c = Canvas::new(400, rect.bottom() as u32);
+        let key = t.ensure_layout(text, STYLE, Some(rect.w as f32), max_lines, align);
+        t.paint(&mut c, key, STYLE, rect, align, 0.0);
+        ink(&c)
+    }
+
+    #[test]
+    fn a_line_measured_then_drawn_is_shaped_once_where_cosmic_would_align_it() {
+        let mut t = TextRenderer::new();
+        for text in ["On", "Verso", "Reading settings", "Æ ŋ ɪ"] {
+            for align in [HAlign::Left, HAlign::Center, HAlign::Right] {
+                t.layouts.clear();
+                t.older.clear();
+                // An odd width leaves half a pixel when centred.
+                let rect = Rect::new(3, 5, t.width(text, STYLE).ceil() as i32 + 37, 60);
+                let mut c = Canvas::new(400, rect.bottom() as u32);
+                t.line(&mut c, text, STYLE, rect, align);
+                assert_eq!(t.layouts.len(), 1, "{text:?} {align:?} shaped again");
+                assert!(ink(&c) == own_layout(&mut t, text, rect, align, 1), "{text:?} {align:?} moved");
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_measured_then_drawn_in_its_width_is_shaped_once() {
+        let mut t = TextRenderer::new();
+        let text = "Wrapped onto a few lines";
+        let rect = Rect::new(0, 0, 300, 200);
+        let (_, height) = t.measure(text, STYLE, Some(rect.w as f32));
+        assert!(height > STYLE.line_height() && height < rect.h as f32, "{height}");
+        let mut c = Canvas::new(400, 200);
+        t.draw(&mut c, text, STYLE, rect, HAlign::Left);
+        assert_eq!(t.layouts.len(), 1);
+        assert!(ink(&c) == own_layout(&mut t, text, rect, HAlign::Left, 4));
+    }
+
+    #[test]
+    fn the_glyph_cache_stays_under_its_bound() {
+        let mut t = TextRenderer::new();
+        let mut c = Canvas::new(1600, 60);
+        let text = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let mut frame = |t: &mut TextRenderer, sizes: std::ops::Range<i32>| {
+            t.trim_glyphs();
+            for size in sizes {
+                t.line(&mut c, text, STYLE.size(size as f32), Rect::new(0, 0, 1600, 60), HAlign::Left);
+            }
+            t.glyphs.image_cache.len()
+        };
+        let small = frame(&mut t, 10..12);
+        assert_eq!(frame(&mut t, 10..12), small, "a frame under the bound keeps the glyphs for the next");
+        // A frame past the bound keeps all of its own glyphs; the next starts afresh.
+        let big = frame(&mut t, 10..50);
+        assert!(big > GLYPH_CACHE_LIMIT, "only {big} glyphs");
+        assert_eq!(frame(&mut t, 10..12), small);
+    }
+
     #[test]
     fn capitals_are_centred_vertically() {
         let mut t = TextRenderer::new();
@@ -1004,5 +1466,174 @@ mod tests {
                 "{script:?} ({sample}) used {families:?}, expected one of {expected:?}"
             );
         }
+    }
+
+    #[test]
+    fn wrapped_rtl_preserves_paragraph_bidi_direction() {
+        let mut t = TextRenderer::new();
+        let text = "كتاب عنوانه: Hello world!";
+        let width = 260;
+        let starts = t.line_starts(text, STYLE, width);
+        assert_eq!(starts.len(), 2, "expected 2 wrapped rows: {starts:?}");
+
+        let line_h = STYLE.line_height() as i32;
+        let mut wrapped = Canvas::new(width as u32, line_h as u32);
+        t.draw_wrapped(&mut wrapped, text, STYLE, width, 1..2, Rect::new(0, 0, width, line_h));
+
+        let row_text = text[shown_start(text, &starts, 1)..].trim_end();
+        let mut rtl_para = Canvas::new(width as u32, line_h as u32);
+        t.line(&mut rtl_para, &format!("\u{200F}{row_text}"), STYLE, Rect::new(0, 0, width, line_h), HAlign::Left);
+        let mut ltr_para = Canvas::new(width as u32, line_h as u32);
+        t.line(&mut ltr_para, row_text, STYLE, Rect::new(0, 0, width, line_h), HAlign::Left);
+
+        assert_eq!(ink(&wrapped), ink(&rtl_para), "wrapped row lost RTL paragraph direction");
+        assert_ne!(ink(&wrapped), ink(&ltr_para), "wrapped row was re-shaped as LTR");
+    }
+
+    #[test]
+    fn wrapped_space_shifts_rtl_runs_for_all_alignments() {
+        let mut t = TextRenderer::new();
+        let text = "ألف باء تاء ثاء جيم حاء";
+        let width = 200.0;
+        let buffer = t.shape(text, STYLE, Some(width), 2, HAlign::Right);
+        let runs: Vec<_> = buffer.layout_runs().collect();
+        assert_eq!(runs.len(), 2);
+        let last = &runs[1];
+        assert!(last.rtl);
+
+        let left = wrapped_space(last, HAlign::Left);
+        let center = wrapped_space(last, HAlign::Center);
+        let right = wrapped_space(last, HAlign::Right);
+        assert_eq!(left, 0.0);
+        assert!(right < -5.0, "expected negative shift for RTL right alignment, got {right}");
+        assert!((center - right / 2.0).abs() < 1e-3, "center {center} vs half right {right}");
+
+        let line_h = STYLE.line_height() as i32;
+        let rect = Rect::new(0, 0, width as i32, line_h * 2);
+        let mut c = Canvas::new(width as u32, (line_h * 2) as u32);
+        t.draw_lines(&mut c, text, STYLE, rect, HAlign::Right, 2);
+        let gray = ink(&c);
+        let rightmost = |y0: usize, y1: usize| {
+            (0..width as usize).rfind(|&x| (y0..y1).any(|y| gray[y * width as usize + x] < 128)).unwrap()
+        };
+        let r0 = rightmost(0, line_h as usize);
+        let r1 = rightmost(line_h as usize, (line_h * 2) as usize);
+        assert!((r0 as i32 - r1 as i32).abs() <= 2, "line 2 right edge {r1} drifted from line 1 {r0}");
+    }
+
+    #[test]
+    fn single_line_rtl_ellipsizes_on_the_left() {
+        let mut t = TextRenderer::new();
+        let text = "ألف باء تاء ثاء جيم حاء خاء دال";
+        let rect = Rect::new(0, 0, 200, 100);
+        for align in [HAlign::Left, HAlign::Right] {
+            let mut c = Canvas::new(400, 100);
+            t.line(&mut c, text, STYLE, rect, align);
+            let gray = ink(&c);
+            let inked_cols: Vec<usize> = (0..400).filter(|&x| (0..100).any(|y| gray[y * 400 + x] < 128)).collect();
+            assert!(!inked_cols.is_empty());
+            assert!(*inked_cols.last().unwrap() < 200, "RTL line spilled out of rect ({align:?})");
+            assert!(*inked_cols.last().unwrap() > 150, "RTL line should fill most of width ({align:?})");
+
+            // The "…" is on the left of what is drawn: the first few columns hold
+            // only its dots, within the rows a lone "…" inks.
+            let mut lone = Canvas::new(40, 100);
+            t.line(&mut lone, "…", STYLE, Rect::new(0, 0, 40, 100), HAlign::Left);
+            let lone_gray = ink(&lone);
+            let lone_rows: Vec<usize> = (0..100).filter(|&y| (0..40).any(|x| lone_gray[y * 40 + x] < 128)).collect();
+            let lone_cols: Vec<usize> = (0..40).filter(|&x| (0..100).any(|y| lone_gray[y * 40 + x] < 128)).collect();
+            let (top, bottom) = (*lone_rows.first().unwrap(), *lone_rows.last().unwrap());
+            let dots_w = lone_cols.last().unwrap() - lone_cols.first().unwrap() + 1;
+            let left = inked_cols[0];
+            for y in (0..100).filter(|y| !(top..=bottom).contains(y)) {
+                assert!(
+                    (left..left + dots_w).all(|x| gray[y * 400 + x] >= 128),
+                    "the left end of the line should be the ellipsis alone ({align:?}, row {y})"
+                );
+            }
+        }
+
+        let buffer = t.shape(text, STYLE, Some(rect.w as f32), 1, HAlign::Right);
+        let runs: Vec<_> = buffer.layout_runs().collect();
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        assert!(run.rtl);
+        let first = run.glyphs.first().unwrap();
+        let last = run.glyphs.last().unwrap();
+        assert_eq!(last.start, last.end, "ellipsis should sit at the visual left (end of RTL glyphs)");
+        assert!(first.x > last.x, "logical start ({}) should sit right of ellipsis ({})", first.x, last.x);
+    }
+
+    #[test]
+    fn strong_rtl_characters_cover_the_right_to_left_blocks_but_not_weak_ones() {
+        for c in [
+            'א',
+            'ب',
+            'ܐ',
+            'ޅ',
+            'ߊ',
+            'ࠀ',
+            'ࡀ',
+            'ࡠ',
+            'ࢠ',
+            'ﭐ',
+            'ﻻ',
+            '\u{10800}',
+            '\u{10D00}',
+            '\u{10EC4}',
+            '\u{1E800}',
+            '\u{1E900}',
+            '\u{1EE00}',
+        ] {
+            assert!(is_rtl_char(c), "{c:?} is strong right-to-left");
+        }
+        for c in [
+            'a',
+            '1',
+            ' ',
+            '·',
+            '٠',
+            '٣',
+            '۰',
+            '۹',
+            '،',
+            '٫',
+            '٬',
+            '٪',
+            '\u{05B0}',
+            '\u{064B}',
+            '\u{10D30}',
+            '\u{1EEF0}',
+        ] {
+            assert!(!is_rtl_char(c), "{c:?} is not strong right-to-left");
+        }
+        assert!(starts_rtl("12 ألف Hello") && !starts_rtl("12 Hello ألف") && !starts_rtl("٣٤ · 5"));
+    }
+
+    #[test]
+    fn isolate_bidi_wraps_only_rtl_segments() {
+        assert!(matches!(isolate_bidi("Mistborn · Book 3"), Cow::Borrowed("Mistborn · Book 3")));
+        assert!(matches!(isolate_bidi("1234 — 56%"), Cow::Borrowed("1234 — 56%")));
+        assert_eq!(isolate_bidi("نجيب محفوظ"), "\u{2068}نجيب محفوظ\u{2069}");
+        assert_eq!(isolate_bidi("ספר שלום"), "\u{2068}ספר שלום\u{2069}");
+        assert_eq!(isolate_bidi("كتاب Alpha"), "\u{2068}كتاب Alpha\u{2069}");
+
+        let mut t = TextRenderer::new();
+        let joined = format!("{} · {} · Book 1", isolate_bidi("نجيب محفوظ"), isolate_bidi("الثلاثية"));
+        let buffer = t.shape(&joined, STYLE, None, 1, HAlign::Left);
+        let run = buffer.layout_runs().next().unwrap();
+        assert!(!run.rtl, "isolated RTL segments should keep outer LTR paragraph direction");
+        let first_sep = joined.find(" · ").unwrap();
+        let second_sep = joined.rfind(" · ").unwrap();
+        let first_x = run.glyphs.iter().filter(|g| g.end <= first_sep).map(|g| g.x).fold(f32::NEG_INFINITY, f32::max);
+        let second_x = run
+            .glyphs
+            .iter()
+            .filter(|g| g.start > first_sep && g.end <= second_sep)
+            .map(|g| g.x)
+            .fold(f32::INFINITY, f32::min);
+        let third_x = run.glyphs.iter().filter(|g| g.start > second_sep).map(|g| g.x).fold(f32::INFINITY, f32::min);
+        assert!(first_x < second_x, "first segment ({first_x}) should sit left of second ({second_x})");
+        assert!(second_x < third_x, "second segment ({second_x}) should sit left of Book 1 ({third_x})");
     }
 }

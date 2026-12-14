@@ -215,6 +215,56 @@ kindle_firmware() {
     fi
 }
 
+kobo_firmware() {
+    kv_file="${VERSO_KOBO_VERSION_FILE:-/mnt/onboard/.kobo/version}"
+    [ -r "$kv_file" ] || return
+    # Format: serial,linux_rev,fw_version,date,... — only field 3 (never field 1, the serial).
+    awk -F, '
+        NR == 1 {
+            v = $3
+            gsub(/[^[:print:]\t]/, "", v)
+            gsub(/^[ \t]+|[ \t]+$/, "", v)
+            if (v != "") print substr(v, 1, 64)
+            exit
+        }
+    ' "$kv_file" 2>/dev/null
+}
+
+# The Kobo's model from the last three characters of .kobo/version (the
+# product id, as FBInk reads it); names match kobo_profiles.rs.
+kobo_model() {
+    kv_file="${VERSO_KOBO_VERSION_FILE:-/mnt/onboard/.kobo/version}"
+    awk '
+    BEGIN {
+        m[390]="Kobo Libra Colour (2024)"; m[391]=m[395]="Kobo Clara BW (2024)"
+        m[393]="Kobo Clara Colour (2024)"; m[389]="Kobo Elipsa 2E (2023)"
+        m[388]="Kobo Libra 2 (2021)"; m[386]="Kobo Clara 2E (2022)"; m[376]="Kobo Clara HD (2018)"
+        m[377]=m[380]="Kobo Forma (2018)"; m[384]="Kobo Libra H2O (2019)"; m[382]="Kobo Nia (2020)"
+    }
+    NR == 1 {
+        gsub(/[^[:print:]]/, "")
+        id = substr($0, length($0) - 2)
+        if (id !~ /^[0-9][0-9][0-9]$/) { print "[unrecognized]"; exit }
+        id += 0
+        printf "%s (id %d)\n", (id in m) ? m[id] : "unknown", id
+        exit
+    }
+    ' "$kv_file" 2>/dev/null
+}
+
+# Model and firmware: the Kobo's when its version file is there, else the
+# Kindle's.
+device_lines() {
+    kfw="$(kobo_firmware)"
+    if [ -n "$kfw" ]; then
+        printf 'Kobo model: %s\n' "$(kobo_model)"
+        printf 'Kobo firmware: %s\n' "$kfw"
+    else
+        printf 'Kindle model: %s\n' "$(kindle_model)"
+        printf 'Kindle firmware: %s\n' "$(kindle_firmware)"
+    fi
+}
+
 libc_summary() {
     if command -v getconf >/dev/null 2>&1; then
         val=$(getconf GNU_LIBC_VERSION 2>/dev/null)
@@ -232,8 +282,7 @@ libc_summary() {
 }
 
 identity() {
-    printf 'Kindle model: %s\n' "$(kindle_model)"
-    printf 'Kindle firmware: %s\n' "$(kindle_firmware)"
+    device_lines
     printf 'Kernel and architecture: %s\n' "$(uname -srm 2>/dev/null || printf '[unavailable]')"
     printf 'host libc: %s\n' "$(libc_summary)"
 }
@@ -246,8 +295,7 @@ report() {
         'Review vendor-provided hardware names before sharing.'
 
     section 'System and CPU'
-    printf 'Kindle model: %s\n' "$(kindle_model)"
-    printf 'Kindle firmware: %s\n' "$(kindle_firmware)"
+    device_lines
     query 'Kernel and architecture' uname -srm
     query 'Collector effective UID' id -u
     if [ -r /proc/cpuinfo ]; then
@@ -383,7 +431,7 @@ report() {
     section 'Optional platform queries'
     if command -v lipc-get-prop >/dev/null 2>&1; then
         printf '%s\n' 'Kindle LIPC tool detected (inference; not a model identification).'
-        for property in state flIntensity flMaxIntensity currentAmberLevel battStateInfo; do
+        for property in state flIntensity flMaxIntensity currentAmberLevel flAuto alsLux battStateInfo; do
             bounded_query "powerd $property" lipc-get-prop com.lab126.powerd "$property"
         done
     else

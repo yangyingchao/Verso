@@ -9,7 +9,7 @@
 use super::{Dictionary, Info, Preference, basename, companion, is_gzip, sibling};
 use anyhow::{Result, bail, ensure};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -74,7 +74,11 @@ impl Dictionary {
     /// Where it was found, e.g. `KOReader · en/wordnet.ifo`.
     pub fn location(&self, sources: &[Source]) -> String {
         let source = sources.get(self.source).map_or_else(String::new, Source::label);
-        format!("{source} · {}", self.relative.display())
+        format!(
+            "{} · {}",
+            crate::gfx::isolate_bidi(&source),
+            crate::gfx::isolate_bidi(&self.relative.display().to_string())
+        )
     }
 }
 impl Catalog {
@@ -158,8 +162,13 @@ fn discover_limited(
         sources.push(Source { root: root.to_owned(), real_root, native, downloads: kind == Kind::Downloads, status });
     }
     let mut dictionaries = scan.found;
+    // First preference wins for a repeated id, as `position` did.
+    let mut ranks: HashMap<&str, usize> = HashMap::new();
+    for (rank, preference) in preferences.iter().enumerate() {
+        ranks.entry(preference.id.as_str()).or_insert(rank);
+    }
     dictionaries.sort_by(|a, b| {
-        let rank = |id: &str| preferences.iter().position(|p| p.id == id).unwrap_or(usize::MAX);
+        let rank = |id: &str| ranks.get(id).copied().unwrap_or(usize::MAX);
         rank(&a.id).cmp(&rank(&b.id)).then(a.name.cmp(&b.name)).then(a.path.cmp(&b.path)).then(a.id.cmp(&b.id))
     });
     Ok(Catalog { dictionaries, sources })

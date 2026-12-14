@@ -2,7 +2,7 @@
 //! it expands, and when the pager shows.
 
 use super::*;
-use crate::screens::dictionary::content::{FORMS_HINT, content};
+use crate::screens::dictionary::content::content;
 
 #[test]
 fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
@@ -27,8 +27,8 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
     }
     let mut lookup = card("читала", Some(forms_pack()));
     assert_eq!(lookup.download.label, "Download (2.8 MB)");
-    let blocks = content(&lookup.state, false, false, &[], lookup.forms_hint(), &t);
-    assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text == FORMS_HINT)));
+    let blocks = content(&lookup.state, false, false, &[], lookup.forms_hint(), &t, L10n::default());
+    assert!(blocks.iter().any(|b| matches!(b, StyledBlock::Paragraph(p) if p.text == "Russian word forms find base forms like читать for читала.")));
     let download = lookup.download.rect().center();
     let event = tap(&mut lookup, download, &t, screen);
     assert!(matches!(event, Some(LookupEvent::Install(m)) if m.id == "wordforms-ru"));
@@ -174,6 +174,22 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     tap(&mut lookup, back.center(), &t, screen);
     assert!(lookup.picker.is_none());
     assert_eq!(lookup.rect(&t), compact);
+    // Holding it opens Manage dictionaries with the active set (none while
+    // the set isn't known), and leaves it unpressed.
+    let switcher = lookup.switcher.rect().center();
+    let active = lookup.active_set.clone();
+    for known in [true, false] {
+        lookup.set_known = known;
+        let held = cx(&t, screen, |cx| {
+            [Gesture::Down(switcher), Gesture::LongPress(switcher), Gesture::End(switcher)]
+                .map(|g| lookup.on_gesture(&g, cx))
+        });
+        let want = known.then(|| active.clone());
+        assert!(matches!(&held, [None, Some(LookupEvent::Manage(set)), None] if *set == want), "known {known}");
+        assert!(lookup.picker.is_none() && !lookup.switcher.press.is_down());
+        lookup.returning = false;
+    }
+    lookup.set_known = true;
     // The header word opens the field and keyboard, also expanded.
     {
         let p = lookup.heading.center();
@@ -265,12 +281,16 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
     let draw = |lookup: &mut Lookup| {
         let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        lookup.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        canvas.raw().to_vec()
     };
     assert!(!lookup.warnings.is_empty());
-    draw(&mut lookup);
+    let first = draw(&mut lookup);
     assert!(lookup.layout_error.is_none());
     assert!(lookup.expanded && lookup.grew);
+    // The frame that grew the card already draws every control in the grown
+    // card: nothing at the compact places under the text.
+    assert!(first == draw(&mut lookup), "the first frame of the grown card differs from the next");
     capture(&mut lookup, &t, screen, "no-result");
     // Collapsed again by hand, it stays compact and pages by swipe alone.
     let p = lookup.expand.rect().center();
@@ -307,7 +327,7 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
     let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
     let mut draw = |lookup: &mut Lookup| {
         canvas.fill(crate::ui::theme::PAPER);
-        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        lookup.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
     };
     draw(&mut lookup);
     assert!(lookup.paged && lookup.pager.visible());

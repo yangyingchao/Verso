@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use super::keeper::{Core, GRACE};
+use super::keeper::{Core, GRACE, ROUTE_WAIT};
 use super::*;
 
 /// A switch `target` asks for at `now`, run as if it worked.
@@ -140,6 +140,24 @@ fn automatic_off_passes_switches_straight_through() {
 }
 
 #[test]
+fn where_the_radio_says_so_sleep_turns_wifi_off_with_automatic_mode_off_too() {
+    let t = Instant::now();
+    let mut c = core(false, true, t);
+    c.off_in_sleep = true;
+    let before = c.hold();
+    c.sleep(t);
+    assert_eq!(step(&mut c, t), Some(false));
+    assert_eq!(step(&mut c, t), None, "the hold from before the sleep doesn't bring it back");
+    c.sleep(t);
+    assert_eq!(step(&mut c, t), None, "already off");
+    c.release(before, t);
+    let after = c.hold();
+    assert_eq!(step(&mut c, t), Some(true), "a new hold does");
+    c.release(after, t);
+    assert_eq!(step(&mut c, t), Some(false));
+}
+
+#[test]
 fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace() {
     let t = Instant::now();
     let failed = |c: &mut Core, now: Instant, wifi: bool| {
@@ -164,7 +182,7 @@ fn a_failed_switch_leaves_the_manual_switch_off_and_retries_an_off_after_a_grace
     assert_eq!(step(&mut c, t), Some(true));
     c.release(hold, t);
     assert!(!failed(&mut c, t, true));
-    assert_eq!(c.errors, ["Couldn't turn Wi-Fi off"]);
+    assert_eq!(c.errors, [crate::platform::NetError::WifiOff]);
     assert_eq!(step(&mut c, t + GRACE - Duration::from_secs(1)), None);
     assert!(!failed(&mut c, t + GRACE, true));
     assert_eq!(c.errors.len(), 1, "the retry isn't reported again");
@@ -300,6 +318,15 @@ fn wait_connected_times_out() {
     radio.routeless.store(2, Ordering::SeqCst);
     assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
     assert_eq!(radio.routeless.load(Ordering::SeqCst), 0);
+    // Right after joining, a route still missing when the caller's time is
+    // up means wait longer, not go ahead into "network unreachable".
+    radio.routeless.store(usize::MAX, Ordering::SeqCst);
+    assert_eq!(hold.wait_connected(Duration::from_millis(50)), Err(Wait::TimedOut));
+    // Long enough after joining it's a network without a gateway: no wait.
+    keeper.joined_ago(ROUTE_WAIT);
+    let started = Instant::now();
+    assert_eq!(hold.wait_connected(Duration::from_secs(5)), Ok(()));
+    assert!(started.elapsed() < Duration::from_secs(1), "waited {:?}", started.elapsed());
 }
 
 #[test]
@@ -388,19 +415,57 @@ fn the_launch_state_is_noted_before_the_first_automatic_switch_and_forgotten_wit
 }
 
 #[test]
+fn wifid_enable_is_read_at_most_every_ten_seconds_until_forgotten() {
+    let t = Instant::now();
+    let cache = EnableCache::new();
+    let reads = AtomicUsize::new(0);
+    let link = |now| {
+        let read = || {
+            reads.fetch_add(1, Ordering::Relaxed);
+            Ok(true)
+        };
+        link_with(&cache, now, read, || false).unwrap()
+    };
+    // The keeper polls a connecting link every 500 ms for 25 s.
+    for poll in 0..50 {
+        assert_eq!(link(t + Duration::from_millis(500) * poll), Link::Connecting);
+    }
+    assert_eq!(reads.load(Ordering::Relaxed), 3, "at 0, 10 and 20 s");
+    // `set_wifi` and a wake forget it: the next reading asks again.
+    cache.forget();
+    link(t + Duration::from_secs(25));
+    assert_eq!(reads.load(Ordering::Relaxed), 4);
+    // A reading that a switch forgot while it ran isn't kept either.
+    let _ = cache.get(t + Duration::from_secs(40), || {
+        cache.forget();
+        Ok(false)
+    });
+    link(t + Duration::from_secs(41));
+    assert_eq!(reads.load(Ordering::Relaxed), 5);
+    // A failed reading isn't kept.
+    let cache = EnableCache::new();
+    assert!(link_with(&cache, t, || anyhow::bail!("lipc"), || true).is_err());
+    assert_eq!(link_with(&cache, t, || Ok(false), || true).unwrap(), Link::Off);
+}
+
+#[test]
 fn describes_the_link_without_naming_the_network_or_access_point() {
     let status = "bssid=AA:BB:CC:DD:EE:FF\nfreq=5180\nssid=Corner Cafe\nid=0\nmode=station\nwpa_state=COMPLETED\nip_address=10.1.2.3\n";
     let signal = "RSSI=-61\nLINKSPEED=72\nNOISE=9999\nFREQUENCY=5180\n";
     let wireless =
         "Inter-| sta-|   Quality        |\n face | tus | link level noise |\n wlan0: 0000   54.  -48.  -256        0\n";
-    let full = super::describe_link(status, signal, wireless).unwrap();
+    let full = super::describe_link(status, signal, wireless, "wlan0").unwrap();
     assert!(full.starts_with("state COMPLETED, network "), "{full}");
     assert!(full.ends_with("5 GHz (5180 MHz), signal -61 dBm, 72 Mbps"), "{full}");
     assert!(!full.contains("Cafe") && !full.contains("AA:BB") && !full.contains("aa:bb"), "{full}");
     // The same access point reads the same in any case; the signal falls
     // back to /proc/net/wireless.
     let lower = status.replace("AA:BB:CC:DD:EE:FF", "aa:bb:cc:dd:ee:ff");
-    let fallback = super::describe_link(&lower, "", wireless).unwrap();
+    let fallback = super::describe_link(&lower, "", wireless, "wlan0").unwrap();
     assert_eq!(fallback, full.replace("signal -61 dBm, 72 Mbps", "signal -48 dBm"));
-    assert_eq!(super::describe_link("", "", ""), None);
+    // The Wi-Fi interface's line: eth0 on a Kobo with FW 4.
+    let on_eth0 = super::describe_link(&lower, "", &wireless.replace("wlan0:", "eth0:"), "eth0").unwrap();
+    assert_eq!(on_eth0, fallback);
+    assert_eq!(super::describe_link(&lower, "", wireless, "eth0"), Some(fallback.replace(", signal -48 dBm", "")));
+    assert_eq!(super::describe_link("", "", "", "wlan0"), None);
 }

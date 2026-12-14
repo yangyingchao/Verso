@@ -30,7 +30,7 @@ fn publications(f: &Fixture, delay: impl Fn(&Mailbox) -> bool) -> Vec<Reply> {
         }
         true
     };
-    inner(f).lookup_session(&request, "boxes", "", &current);
+    inner(f).lookup_session(&request, "boxes", "", None, &current);
     results.lock().unwrap().clone()
 }
 
@@ -132,6 +132,24 @@ fn lookups_skip_catalog_only_checks() {
     fs::remove_file(f.join("dictionaries/a.ifo")).unwrap();
     let reply = wait_client(&f.worker, f.worker.catalog(true));
     assert_eq!(reply.missing, ["a.ifo"]);
+}
+
+#[test]
+fn catalog_edits_skip_the_preparation_check_for_open_indexes() {
+    let f = Fixture::new();
+    install(&f.join("dictionaries/a.ifo"), "A", "word");
+    install(&f.join("dictionaries/b.ifo"), "B", "word");
+    f.catalog();
+    edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true });
+    // Builds and opens only a.ifo's index; b.ifo's is built by hand.
+    f.lookup("word");
+    crate::dictionary::Backend::open(&f.join("dictionaries/b.ifo"), &f.store.dictionary_cache(), &|| true).unwrap();
+    // Without its cache file a.ifo would count as unprepared if it were checked.
+    for cache in fs::read_dir(f.store.dictionary_cache()).unwrap() {
+        fs::remove_file(cache.unwrap().path()).unwrap();
+    }
+    let reply = edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: false });
+    assert_eq!(reply.unprepared, ["b.ifo"]);
 }
 
 #[test]

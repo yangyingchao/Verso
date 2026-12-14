@@ -1,8 +1,8 @@
 //! The types the library worker shares with the UI and between its threads:
 //! `Status`, `Snapshot`, `LISTED_STATES`, the warm-up `WarmRequest`, `WarmTile`
-//! and `WarmResult`; the locked `Shared` state in `SyncState`; the worker
-//! thread's `Channel` to it, with `push_error` and `working_time` for its
-//! status and log.
+//! and `WarmResult`, finished-state batches and delete requests; the locked `Shared`
+//! state in `SyncState`; the worker thread's `Channel` to it, with `push_error`
+//! and `working_time` for its status and log.
 use super::*;
 
 /// Scan and cover progress plus errors. Carries no index and is delivered even
@@ -25,10 +25,12 @@ impl Default for Status {
     }
 }
 /// A changed library index. `partial` marks a scan checkpoint whose metadata or
-/// folders may still be incomplete.
+/// folders may still be incomplete. The index is shared, never cloned: the
+/// worker's `current`, Settings' snapshot and Books' applied index can all
+/// hold the one `Arc`, and an edit copy-on-writes it.
 #[derive(Clone, Default)]
 pub struct Snapshot {
-    pub index: LibraryIndex,
+    pub index: Arc<LibraryIndex>,
     pub partial: bool,
     pub revision: u64,
     /// The Collections hierarchy of `index`, built here instead of on the UI
@@ -93,6 +95,63 @@ pub struct WarmResult {
     pub elapsed: Duration,
 }
 
+/// A finished-state batch to read and write off the UI thread. Statistics
+/// titles are resolved from the screen's index before dispatch.
+#[derive(Clone, Debug)]
+pub struct MarkFinishedRequest {
+    pub seq: u64,
+    pub name: String,
+    pub ids: Vec<String>,
+    pub finished: bool,
+    pub titles: HashMap<String, crate::stats::Title>,
+}
+
+/// The durable changes and partial error of a [`MarkFinishedRequest`].
+pub struct MarkFinishedResult {
+    pub seq: u64,
+    pub name: String,
+    pub finished: bool,
+    pub changed: Vec<(String, BookState)>,
+    pub error: Option<anyhow::Error>,
+}
+
+/// Recursive folder counts and confirmed deletes to run off the UI thread.
+#[derive(Clone, Debug)]
+pub enum DeleteOperation {
+    CountFolder { path: PathBuf, text_files: TextFiles },
+    CountSelection { items: Vec<crate::library::files::DeleteItem>, text_files: TextFiles },
+    Folder(PathBuf),
+    Selection(Vec<crate::library::files::DeleteItem>),
+}
+
+#[derive(Clone, Debug)]
+pub struct DeleteRequest {
+    pub seq: u64,
+    pub operation: DeleteOperation,
+}
+
+/// The completed count or filesystem changes of a [`DeleteRequest`].
+pub enum DeleteResult {
+    Contents { seq: u64, result: Result<crate::library::files::Contents> },
+    Folder { seq: u64, path: PathBuf, parent_empty: bool, deletion: crate::library::files::Deletion },
+    Selection { seq: u64, item_count: usize, result: crate::library::files::BatchDeletion },
+}
+impl DeleteResult {
+    pub fn seq(&self) -> u64 {
+        match self {
+            Self::Contents { seq, .. } | Self::Folder { seq, .. } | Self::Selection { seq, .. } => *seq,
+        }
+    }
+}
+
+/// One screen-sized book cover to prepare. Only the latest request is kept:
+/// sleep shows the open or last-read book, not a backlog of earlier opens.
+#[derive(Clone, Debug)]
+pub(super) enum SleepCoverRequest {
+    Book(Box<Book>),
+    LastRead,
+}
+
 #[derive(Default)]
 pub(super) struct Shared {
     pub(super) stop: bool,
@@ -140,8 +199,19 @@ pub(super) struct Shared {
     /// Pending Home warm-up request and its completed result.
     pub(super) warm_request: Option<WarmRequest>,
     pub(super) warm_result: Option<WarmResult>,
+    /// Finished-state batches and their completed replies, in request order.
+    /// Unlike warm-up reads, writes are never coalesced. Each request's `seq`
+    /// lets the UI reject a stale or duplicate reply.
+    pub(super) mark_finished_requests: VecDeque<MarkFinishedRequest>,
+    pub(super) mark_finished_results: VecDeque<MarkFinishedResult>,
+    /// Recursive counts and confirmed deletes, with their replies, in request order.
+    pub(super) delete_requests: VecDeque<DeleteRequest>,
+    pub(super) delete_results: VecDeque<DeleteResult>,
     /// The sleep settings changed: prepare sleep pictures without a scan.
     pub(super) sleep_requested: bool,
+    /// The open or last-read book whose sleep cover should be prepared. This
+    /// one-shot request runs while ordinary library work is paused for reading.
+    pub(super) sleep_cover_request: Option<SleepCoverRequest>,
     /// The latest sleep pictures pass.
     pub(super) sleep_pictures: Arc<sleep::Pictures>,
     /// High-res hero cover requested for Home's Continue reading card: `(book_id, w, h)`.
@@ -201,24 +271,39 @@ impl Channel {
     pub(super) fn stopped(&self) -> bool {
         self.lock().stop
     }
-    /// Scan reads block while a book is open; true on shutdown, queued edits,
-    /// or changed library folders or text-file rules.
+    /// Scan reads block while a book is open; true on shutdown, queued edits or
+    /// deletes, a sleep cover to prepare, or changed library folders or rules.
     pub(super) fn yield_point(&self) -> bool {
         let mut state = self.lock();
         while state.paused
             && !state.stop
             && state.changes.is_empty()
+            && state.mark_finished_requests.is_empty()
+            && state.delete_requests.is_empty()
+            && state.sleep_cover_request.is_none()
             && state.roots.is_none()
             && state.text_files.is_none()
         {
             state = self.wait(state);
         }
-        if !state.changes.is_empty() || state.roots.is_some() || state.text_files.is_some() {
+        if !state.changes.is_empty()
+            || !state.mark_finished_requests.is_empty()
+            || !state.delete_requests.is_empty()
+            || state.sleep_cover_request.is_some()
+            || state.roots.is_some()
+            || state.text_files.is_some()
+        {
             // A scan was interrupted before completing; run it again after the
-            // queued changes or new folder/text-file settings are applied.
+            // queued work or new folder/text-file settings are applied.
             state.requested = true;
         }
-        state.stop || !state.changes.is_empty() || state.roots.is_some() || state.text_files.is_some()
+        state.stop
+            || !state.changes.is_empty()
+            || !state.mark_finished_requests.is_empty()
+            || !state.delete_requests.is_empty()
+            || state.sleep_cover_request.is_some()
+            || state.roots.is_some()
+            || state.text_files.is_some()
     }
     /// Fingerprint reads also yield while cover work is paused (Wi-Fi transfer)
     /// and never escalate a non-scanning edit into a full scan pass.
@@ -228,6 +313,9 @@ impl Channel {
             && !state.stop
             && !state.requested
             && state.changes.is_empty()
+            && state.mark_finished_requests.is_empty()
+            && state.delete_requests.is_empty()
+            && state.sleep_cover_request.is_none()
             && state.stretch_covers.is_none()
         {
             state = self.wait(state);
@@ -235,14 +323,20 @@ impl Channel {
         if state.changes.iter().any(|(_, _, rescan)| *rescan) {
             state.requested = true;
         }
-        state.stop || state.requested || !state.changes.is_empty() || state.stretch_covers.is_some()
+        state.stop
+            || state.requested
+            || !state.changes.is_empty()
+            || !state.mark_finished_requests.is_empty()
+            || !state.delete_requests.is_empty()
+            || state.sleep_cover_request.is_some()
+            || state.stretch_covers.is_some()
     }
     /// Cover and identity work stop for a new scan request or queued edits.
     pub(super) fn interrupted(&self) -> bool {
         self.fingerprint_yield()
     }
     pub(super) fn content(&self, snapshot: Snapshot) {
-        let current = Arc::new(snapshot.index.clone());
+        let current = snapshot.index.clone();
         let mut state = self.lock();
         state.current = Some(current);
         // A replaced, unconsumed publication already has a pending wake.
@@ -289,6 +383,33 @@ impl Channel {
         if self.lock().warm_result.replace(result).is_none() {
             self.waker.wake();
         }
+    }
+    pub(super) fn take_mark_finished_request(&self) -> Option<MarkFinishedRequest> {
+        self.lock().mark_finished_requests.pop_front()
+    }
+    pub(super) fn mark_finished(&self, result: MarkFinishedResult) {
+        let mut state = self.lock();
+        let wake = state.mark_finished_results.is_empty();
+        state.mark_finished_results.push_back(result);
+        drop(state);
+        if wake {
+            self.waker.wake();
+        }
+    }
+    pub(super) fn take_delete_request(&self) -> Option<DeleteRequest> {
+        self.lock().delete_requests.pop_front()
+    }
+    pub(super) fn delete_finished(&self, result: DeleteResult) {
+        let mut state = self.lock();
+        let wake = state.delete_results.is_empty();
+        state.delete_results.push_back(result);
+        drop(state);
+        if wake {
+            self.waker.wake();
+        }
+    }
+    pub(super) fn take_sleep_cover_request(&self) -> Option<SleepCoverRequest> {
+        self.lock().sleep_cover_request.take()
     }
     pub(super) fn sleep_pictures(&self, pictures: sleep::Pictures) {
         let mut state = self.lock();

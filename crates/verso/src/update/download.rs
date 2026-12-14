@@ -6,9 +6,10 @@
 use std::fs;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use verso_update::check::ModuleRefusal;
+use verso_update::files::{FileInfo, Part};
 use verso_update::stage::{self, DOWNLOAD_DIR, STAGED_DIR, StageError, Staged};
 use verso_update::{Component, Manifest, Version};
 
@@ -21,8 +22,8 @@ pub const MIN_BATTERY: u8 = 20;
 pub const SPACE_MARGIN: u64 = 20_000_000;
 
 /// [`SPACE_MARGIN`], or `VERSO_UPDATE_MARGIN` bytes: raised to test "not
-/// enough space" without filling the storage.
-fn space_margin() -> u64 {
+/// enough space" without filling the storage. Screenshots keep it free too.
+pub(crate) fn space_margin() -> u64 {
     std::env::var("VERSO_UPDATE_MARGIN").ok().and_then(|m| m.trim().parse().ok()).unwrap_or(SPACE_MARGIN)
 }
 
@@ -99,6 +100,13 @@ pub enum DownloadError {
     Network(FetchError),
     /// An archive doesn't match the signed release.
     Damaged(String),
+    /// A part file on the device doesn't match the signed release; it is
+    /// kept. The file's name.
+    PartDamaged(String),
+    /// The update's files changed or are gone since they were found.
+    FilesChanged,
+    /// The update waits for these part files (names) to be copied beside it.
+    Blocked(Vec<String>),
     /// Reading or writing the storage failed.
     Storage(String),
     Cancelled,
@@ -107,77 +115,15 @@ pub enum DownloadError {
 impl DownloadError {
     /// Whether Try again could end differently.
     pub fn retry_helps(&self) -> bool {
-        !matches!(self, DownloadError::UpToDate | DownloadError::Module(_) | DownloadError::NotInstalled)
-    }
-
-    /// The update screen's heading for this failure.
-    pub fn title(&self) -> &'static str {
-        use FetchError as F;
-        match self {
-            DownloadError::Check(CheckError::WifiOff) => "Wi-Fi is off",
-            DownloadError::Check(CheckError::NotConnected) => "Wi-Fi isn’t connected",
-            DownloadError::Check(CheckError::NoConnection) => "Couldn’t connect to Wi-Fi",
-            DownloadError::Check(CheckError::Fetch(F::Tls(_))) => "Couldn’t connect securely",
-            DownloadError::Check(CheckError::Fetch(_)) => "Couldn’t reach the update server",
-            DownloadError::Check(CheckError::Release(_)) | DownloadError::Damaged(_) => {
-                "The update failed verification"
-            }
-            DownloadError::Check(CheckError::Refused(_)) => "This update can’t be installed",
-            DownloadError::LowBattery(_) => "The battery is low",
-            DownloadError::NotEnoughSpace { .. } | DownloadError::DiskFull => "Not enough space",
-            DownloadError::UpToDate => "Already up to date",
-            DownloadError::ReleaseChanged(_) => "A newer version came out",
-            DownloadError::Module(ModuleRefusal::UpdateFirst) => "Update Verso first",
-            DownloadError::Module(ModuleRefusal::Installed) => "Already installed",
-            DownloadError::Module(ModuleRefusal::Unknown) => "Not available",
-            DownloadError::NotInstalled => "Already removed",
-            DownloadError::Network(_) => "The download stopped",
-            DownloadError::Storage(_) => "Couldn’t save the update",
-            DownloadError::Cancelled => "Update cancelled",
-        }
-    }
-
-    /// For the update screen: what happened and, where it helps, what to do.
-    pub fn plain(&self) -> String {
-        match self {
-            DownloadError::Check(CheckError::WifiOff) => {
-                "Turn on Wi-Fi in Settings → Wi-Fi & transfer, then try again.".into()
-            }
-            DownloadError::Check(CheckError::NotConnected) => {
-                "Wi-Fi is on but hasn’t joined a network yet. Try again in a moment.".into()
-            }
-            DownloadError::Check(CheckError::Release(verso_update::Error::Manifest(_))) => {
-                "The release information was damaged, so nothing was downloaded. Try again later.".into()
-            }
-            DownloadError::Check(CheckError::Release(_)) => {
-                "The release isn’t signed by Verso, so nothing was downloaded.".into()
-            }
-            DownloadError::Check(e) => e.plain(),
-            DownloadError::LowBattery(percent) => {
-                format!("The battery is at {percent}%. Charge it to {MIN_BATTERY}% or plug in a charger to update.")
-            }
-            DownloadError::NotEnoughSpace { needed, free } => format!(
-                "The update needs {} more space on the Kindle. Remove some books and try again.",
-                super::file_size(needed.saturating_sub(*free))
-            ),
-            DownloadError::DiskFull => {
-                "The Kindle’s storage filled up during the download. Remove some books and try again.".into()
-            }
-            DownloadError::UpToDate => "Verso is already up to date.".into(),
-            DownloadError::ReleaseChanged(v) => format!("Verso {v} came out in the meantime. Update again to get it."),
-            DownloadError::Module(ModuleRefusal::UpdateFirst) => {
-                "This download needs the newest Verso. Update Verso, then try again.".into()
-            }
-            DownloadError::Module(ModuleRefusal::Installed) => "This download is already installed.".into(),
-            DownloadError::Module(ModuleRefusal::Unknown) => "This download isn’t offered any more.".into(),
-            DownloadError::NotInstalled => "This download isn’t installed.".into(),
-            DownloadError::Network(_) => "The download was interrupted. Try again to continue it.".into(),
-            DownloadError::Damaged(_) => {
-                "The downloaded update was damaged, so nothing was changed. Try again later.".into()
-            }
-            DownloadError::Storage(_) => "Couldn’t save the update on the Kindle’s storage.".into(),
-            DownloadError::Cancelled => "Update cancelled.".into(),
-        }
+        !matches!(
+            self,
+            DownloadError::UpToDate
+                | DownloadError::Module(_)
+                | DownloadError::NotInstalled
+                | DownloadError::PartDamaged(_)
+                | DownloadError::FilesChanged
+                | DownloadError::Blocked(_)
+        )
     }
 }
 
@@ -189,17 +135,34 @@ fn storage(e: io::Error) -> DownloadError {
 pub type FreeSpace = dyn Fn(&Path) -> io::Result<u64> + Send + Sync;
 
 /// One download: a verified manifest and the record to stage from it,
-/// whose components are downloaded.
+/// whose components are downloaded or unpacked from files.
 pub(crate) struct Job<'a> {
     /// The storage root (`/mnt/us`).
     pub root: &'a Path,
     pub manifest: &'a Manifest,
-    /// The address the manifest was requested from: archive addresses are
-    /// relative to it.
-    pub manifest_url: &'a str,
     pub record: &'a Staged,
-    pub client: &'a Client,
     pub free_space: &'a FreeSpace,
+    pub source: Source<'a>,
+}
+
+/// Where the components come from.
+pub(crate) enum Source<'a> {
+    Network {
+        /// The address the manifest was requested from: archive addresses are
+        /// relative to it.
+        manifest_url: &'a str,
+        client: &'a Client,
+    },
+    Files(Files<'a>),
+}
+
+/// An update found on the device: the release zip (none for a module alone),
+/// and a part file for each optional component in the record.
+pub(crate) struct Files<'a> {
+    pub zip: Option<&'a FileInfo>,
+    /// The zip's entry prefix on this platform.
+    pub prefix: &'a str,
+    pub parts: &'a [Part],
 }
 
 /// Downloads, verifies and stages `job`. `report` hears each step (often,
@@ -209,7 +172,10 @@ pub(crate) struct Job<'a> {
 pub(crate) fn run(job: &Job, report: &mut dyn FnMut(Step) -> bool) -> Result<(), DownloadError> {
     let download = job.root.join(DOWNLOAD_DIR);
     let staged = job.root.join(STAGED_DIR);
-    let result = stage(job, &download, &staged, report);
+    let result = match &job.source {
+        Source::Network { manifest_url, client } => stage(job, manifest_url, client, &download, &staged, report),
+        Source::Files(files) => stage_files(job, files, &staged, report),
+    };
     let remove = |dir: &Path| {
         if let Err(e) = fs::remove_dir_all(dir)
             && e.kind() != io::ErrorKind::NotFound
@@ -221,7 +187,10 @@ pub(crate) fn run(job: &Job, report: &mut dyn FnMut(Step) -> bool) -> Result<(),
         Ok(_) => remove(&download),
         Err(e) => {
             log::warn!("update download failed: {e:?}");
-            remove(&staged);
+            // Files fail before touching a staged update, or clean up after themselves.
+            if matches!(job.source, Source::Network { .. }) {
+                remove(&staged);
+            }
             if *e == DownloadError::DiskFull {
                 remove(&download);
             }
@@ -230,17 +199,29 @@ pub(crate) fn run(job: &Job, report: &mut dyn FnMut(Step) -> bool) -> Result<(),
     result
 }
 
-fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step) -> bool) -> Result<(), DownloadError> {
-    step(report, Step::Preparing)?;
-    let components: Vec<&Component> = job
-        .record
+/// The manifest's components that `job` stages.
+fn components<'a>(job: &'a Job) -> Result<Vec<&'a Component>, DownloadError> {
+    job.record
         .components
         .iter()
         .map(|c| {
             job.manifest.component(&c.id).ok_or_else(|| DownloadError::Damaged(format!("no component {:?}", c.id)))
         })
-        .collect::<Result<_, _>>()?;
+        .collect()
+}
+
+fn stage(
+    job: &Job,
+    manifest_url: &str,
+    client: &Client,
+    download: &Path,
+    staged: &Path,
+    report: &mut dyn FnMut(Step) -> bool,
+) -> Result<(), DownloadError> {
+    step(report, Step::Preparing)?;
+    let components = components(job)?;
     // A staged update from before is replaced, even if it was complete.
+    // `from-files.json` stays: the settle sorts it out by the hashes.
     match fs::remove_dir_all(staged) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(storage(e)),
         _ => {}
@@ -265,13 +246,14 @@ fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step)
 
     let mut before = 0;
     for (c, path) in components.iter().zip(&archives) {
-        let url = archive_url(job.manifest_url, &c.archive.url);
-        let saved = job
-            .client
+        let url = archive_url(manifest_url, &c.archive.url);
+        let saved = client
             .save(&url, path, c.archive.size, &mut |length| report(Step::Downloading { done: before + length, total }));
         match saved {
             Ok(()) => {}
             Err(SaveError::Cancelled) => return Err(DownloadError::Cancelled),
+            // `save` never stalls (only `save_chunked` asks before writing).
+            Err(SaveError::Stalled) => return Err(DownloadError::Cancelled),
             Err(SaveError::Fetch(e)) => return Err(DownloadError::Network(e)),
             Err(SaveError::Io(e)) => return Err(storage(e)),
         }
@@ -304,6 +286,115 @@ fn stage(job: &Job, download: &Path, staged: &Path, report: &mut dyn FnMut(Step)
 
     step(report, Step::Finishing)?;
     job.record.write(staged).map_err(storage)
+}
+
+/// Stages from the files of an update on the device: required components
+/// from the release zip, parts from their files. The files are only read,
+/// and never trusted more than a scan did: the zip opens within the same
+/// limits, each file is hashed against the signed manifest, and a part's
+/// archive against its hash. Nothing is downloaded.
+fn stage_files(
+    job: &Job,
+    files: &Files,
+    staged: &Path,
+    report: &mut dyn FnMut(Step) -> bool,
+) -> Result<(), DownloadError> {
+    step(report, Step::Preparing)?;
+    let components = components(job)?;
+    // The files must be the ones that were found.
+    let unchanged = |file: &FileInfo| {
+        let seen = fs::symlink_metadata(&file.path).ok().filter(|m| m.is_file());
+        let mtime = seen.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+        seen.is_some_and(|m| m.len() == file.size) && mtime.map_or(0, |d| d.as_secs()) == file.mtime
+    };
+    let name = |file: &FileInfo| file.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    // Read-only checks first: a staged update that was waiting survives
+    // files that changed, went or are damaged, and too little space.
+    let mut zip = match files.zip {
+        Some(file) if unchanged(file) => {
+            Some(verso_update::files::open_zip(&file.path).map_err(|_| DownloadError::FilesChanged)?)
+        }
+        Some(_) => return Err(DownloadError::FilesChanged),
+        None => None,
+    };
+    for c in components.iter().filter(|c| !c.required) {
+        match files.parts.iter().find(|p| p.id == c.id) {
+            Some(part) if unchanged(&part.file) => {
+                step(report, Step::Preparing)?;
+                // A part that can't be read any more went or changed.
+                check_archive(&part.file.path, c).map_err(|e| match e {
+                    DownloadError::Damaged(_) => DownloadError::PartDamaged(name(&part.file)),
+                    DownloadError::Storage(_) => DownloadError::FilesChanged,
+                    other => other,
+                })?;
+            }
+            _ => return Err(DownloadError::FilesChanged),
+        }
+    }
+    // Nothing is copied before unpacking, so the archives' sizes don't count.
+    let needed = components.iter().flat_map(|c| &c.files).map(|f| f.size).sum::<u64>() + space_margin();
+    let free = (job.free_space)(job.root).map_err(storage)?;
+    if free < needed {
+        return Err(DownloadError::NotEnoughSpace { needed, free });
+    }
+    // From here the staging folder is ours: removed again on failure.
+    let mut wrote = false;
+    let mut replace = || -> Result<(), DownloadError> {
+        // A staged update from before is replaced, even if it was complete.
+        match fs::remove_dir_all(staged) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(storage(e)),
+            _ => {}
+        }
+        fs::create_dir_all(staged).map_err(storage)?;
+        for (i, c) in components.iter().enumerate() {
+            step(report, Step::Unpacking { done: i, total: components.len() })?;
+            let mut cancelled = || !report(Step::Unpacking { done: i, total: components.len() });
+            let result = if c.required {
+                let zip = zip.as_mut().ok_or(DownloadError::FilesChanged)?;
+                stage::unpack_zip(zip, files.prefix, c, &staged.join(&c.id), &mut cancelled)
+            } else {
+                let part = files.parts.iter().find(|p| p.id == c.id).ok_or(DownloadError::FilesChanged)?;
+                let file = fs::File::open(&part.file.path).map_err(|_| DownloadError::FilesChanged)?;
+                // Hash and size matched above: a part that doesn't unpack is a broken release.
+                match stage::unpack(BufReader::new(file), c, &staged.join(&c.id), &mut cancelled) {
+                    Err(StageError::Damaged(why)) => return Err(DownloadError::Damaged(why)),
+                    other => other,
+                }
+            };
+            match result {
+                Ok(()) => {}
+                Err(StageError::Cancelled) => return Err(DownloadError::Cancelled),
+                // A required file the signed manifest lists is missing from the
+                // zip or doesn't match: the zip is what the reader can fix.
+                Err(StageError::Damaged(why)) => {
+                    let zip = files.zip.map(name).unwrap_or_default();
+                    log::warn!("{zip}: {why}");
+                    return Err(DownloadError::PartDamaged(zip));
+                }
+                Err(StageError::Io(e)) => return Err(storage(e)),
+            }
+        }
+        step(report, Step::Unpacking { done: components.len(), total: components.len() })?;
+
+        step(report, Step::Finishing)?;
+        // Before staged.json: a record without a staged update is harmless
+        // (nothing installs, so it is dropped), the other way round isn't.
+        let used = files.zip.into_iter().chain(
+            job.record.components.iter().filter_map(|c| files.parts.iter().find(|p| p.id == c.id).map(|p| &p.file)),
+        );
+        wrote = true;
+        super::files::write_record(job.root, job.record, used).map_err(|e| DownloadError::Storage(format!("{e:#}")))?;
+        job.record.write(staged).map_err(storage)
+    };
+    let result = replace();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(staged);
+        // Only a record this job began: an earlier update's stays for its settling.
+        if wrote {
+            super::files::forget_record(job.root);
+        }
+    }
+    result
 }
 
 /// Stages a record with nothing to download (a module removal), replacing
@@ -349,7 +440,8 @@ pub(crate) fn forget_other_downloads(dir: &Path, keep: &[PathBuf]) {
 /// Checks a downloaded archive's size and hash against the manifest.
 fn check_archive(path: &Path, c: &Component) -> Result<(), DownloadError> {
     use sha2::{Digest, Sha256};
-    let mut file = fs::File::open(path).map_err(storage)?;
+    // 64 KiB reads: `io::copy` alone reads 8 KiB at a time.
+    let mut file = io::BufReader::with_capacity(64 * 1024, fs::File::open(path).map_err(storage)?);
     let mut hasher = Sha256::new();
     let size = io::copy(&mut file, &mut hasher).map_err(storage)?;
     let hash: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
@@ -381,6 +473,36 @@ pub fn free_space(path: &Path) -> io::Result<u64> {
     // The field types differ between targets (u32 on 32-bit ARM).
     #[allow(clippy::unnecessary_cast)]
     Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+/// Free and total bytes on the filesystem holding `path`, for the About
+/// page. `free` matches [`free_space`]: what an unprivileged writer can use,
+/// which is less than the unused total because of the reserved blocks.
+/// Walks up to the nearest existing ancestor, so a folder Verso has not
+/// created yet still reports its filesystem rather than failing.
+pub fn storage_space(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut probe = path;
+    let target = loop {
+        if probe.exists() {
+            break probe;
+        }
+        match probe.parent() {
+            Some(parent) => probe = parent,
+            None => return Err(io::Error::new(io::ErrorKind::NotFound, "no existing ancestor")),
+        }
+    };
+    let target = std::ffi::CString::new(target.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `target` is a valid C string and `stat` a writable statvfs.
+    if unsafe { libc::statvfs(target.as_ptr(), &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Cast each field before multiplying: they are u32 on 32-bit ARM, where
+    // blocks * frsize overflows a Kindle-sized card otherwise.
+    #[allow(clippy::unnecessary_cast)]
+    let (free, total) = (stat.f_bavail as u64 * stat.f_frsize as u64, stat.f_blocks as u64 * stat.f_frsize as u64);
+    Ok((free, total))
 }
 
 #[cfg(test)]

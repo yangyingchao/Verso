@@ -79,33 +79,34 @@ impl Segmented {
         self.rect
     }
 
-    pub fn segments(&self) -> Vec<Rect> {
-        if !self.proportional || self.items.is_empty() {
-            return self.rect.columns(self.items.len(), 0);
-        }
-        let weights: Vec<i32> = self
-            .items
-            .iter()
-            .map(|item| match item {
-                Segment::Text(s) => s.chars().count() as i32 + 4,
-                _ => 6,
-            })
-            .collect();
-        let total: i32 = weights.iter().sum();
+    /// Each segment's rect, in order.
+    pub fn segments(&self) -> impl Iterator<Item = Rect> + Clone + '_ {
+        let n = self.items.len();
+        let weight = |item: &Segment| match item {
+            Segment::Text(s) if self.proportional => s.chars().count() as i32 + 4,
+            _ => 6,
+        };
+        let total: i32 = if self.proportional { self.items.iter().map(weight).sum() } else { 0 };
         let mut acc = 0;
-        weights
-            .into_iter()
-            .map(|w| {
-                let x0 = self.rect.x + self.rect.w * acc / total;
-                acc += w;
-                let x1 = self.rect.x + self.rect.w * acc / total;
-                Rect::new(x0, self.rect.y, x1 - x0, self.rect.h)
-            })
-            .collect()
+        self.items.iter().enumerate().map(move |(i, item)| {
+            if !self.proportional {
+                return self.rect.column(n, 0, i);
+            }
+            let x0 = self.rect.x + self.rect.w * acc / total;
+            acc += weight(item);
+            let x1 = self.rect.x + self.rect.w * acc / total;
+            Rect::new(x0, self.rect.y, x1 - x0, self.rect.h)
+        })
     }
 
     fn segment_at(&self, p: crate::geom::Point) -> Option<usize> {
-        self.segments().iter().position(|r| r.contains(p)).filter(|i| !self.disabled.contains(i))
+        self.segments().position(|r| r.contains(p)).filter(|i| !self.disabled.contains(i))
+    }
+
+    /// What shows: the selected segment. A touch held on one draws nothing
+    /// more, so its starting and lifting aren't visual.
+    pub fn visual_state(&self) -> usize {
+        self.selected
     }
 
     /// Returns the newly selected index when a different segment is tapped.
@@ -166,7 +167,7 @@ impl Segmented {
         let radius = self.rect.h as f32 / 2.0;
         cx.canvas.fill_rounded_rect(self.rect, radius, PAPER);
         let segs = self.segments();
-        let n = segs.len();
+        let n = self.items.len();
         // Labels shrink together, down to 80%, rather than being cut short
         // (five tabs on a 600 px wide screen). Past that they wrap at spaces
         // instead: five choices in a column on a 6" screen held sideways.
@@ -176,42 +177,38 @@ impl Segmented {
         let div_inset = self.rect.h / 4;
         let mut style = t.button;
         let fit = segs
-            .iter()
+            .clone()
             .zip(&self.items)
             .filter_map(|(seg, item)| match item {
                 Segment::Text(s) => Some((seg.w - 2 * pad) as f32 / cx.text.width(s, style).max(1.0)),
                 _ => None,
             })
             .fold(1.0f32, f32::min);
-        let word_fit = segs
-            .iter()
-            .zip(&self.items)
-            .filter_map(|(seg, item)| match item {
-                Segment::Text(s) => {
-                    let w = (seg.w - 2 * pad) as f32;
-                    s.split_whitespace().map(|word| w / cx.text.width(word, style).max(1.0)).reduce(f32::min)
-                }
-                _ => None,
-            })
-            .fold(1.0f32, f32::min);
-        let scale = fit.max(MIN_SHRINK).min(word_fit);
-        if scale < 1.0 {
+        // Every label fits whole, so every word does: words are measured
+        // (from one layout per label, `longest_word`) only when shrinking.
+        if fit < 1.0 {
+            let word_fit = segs
+                .clone()
+                .zip(&self.items)
+                .filter_map(|(seg, item)| match item {
+                    Segment::Text(s) => Some((seg.w - 2 * pad) as f32 / cx.text.longest_word(s, style).max(1.0)),
+                    _ => None,
+                })
+                .fold(1.0f32, f32::min);
+            let scale = fit.max(MIN_SHRINK).min(word_fit);
             style.size = (style.size * scale).floor().max(1.0);
+            // Font metrics aren't strictly linear in size: step down if a word
+            // still overflows after flooring.
+            while style.size > 1.0
+                && segs.clone().zip(&self.items).any(|(seg, item)| match item {
+                    Segment::Text(s) => cx.text.longest_word(s, style) > (seg.w - 2 * pad) as f32,
+                    _ => false,
+                })
+            {
+                style.size -= 1.0;
+            }
         }
-        // Font metrics aren't strictly linear in size: step down if a word
-        // still overflows after flooring.
-        while style.size > 1.0
-            && segs.iter().zip(&self.items).any(|(seg, item)| match item {
-                Segment::Text(s) => {
-                    let w = (seg.w - 2 * pad) as f32;
-                    s.split_whitespace().any(|word| cx.text.width(word, style) > w)
-                }
-                _ => false,
-            })
-        {
-            style.size -= 1.0;
-        }
-        for (i, (seg, item)) in segs.iter().zip(&self.items).enumerate() {
+        for (i, (seg, item)) in segs.clone().zip(&self.items).enumerate() {
             let selected = i == self.selected;
             let fg = if selected {
                 let pill = seg.inset(inset);
@@ -236,8 +233,8 @@ impl Segmented {
                         cx.line(s, style.gray(fg), inner, HAlign::Center);
                     }
                 }
-                Segment::Icon(icon) => cx.icon(*icon, *seg, t.icon_small, fg),
-                Segment::Glyph(draw) => draw(cx, *seg, fg),
+                Segment::Icon(icon) => cx.icon(*icon, seg, t.icon_small, fg),
+                Segment::Glyph(draw) => draw(cx, seg, fg),
                 Segment::Swatch(tint) => {
                     // A strip of the colour, like a short highlighted word:
                     // a small square read poorly where the colour is the
@@ -305,7 +302,7 @@ mod tests {
             s.disabled = vec![3];
             let rect = Rect::new(t.margin, 0, w - 2 * t.margin, t.button_h);
             s.place(rect);
-            let segs = s.segments();
+            let segs: Vec<_> = s.segments().collect();
             for (label, seg) in labels.iter().zip(&segs) {
                 assert!(Segmented::label_fits(&t, &mut text, label, *seg), "{label:?} at {w}px/{dpi}dpi");
             }
@@ -321,7 +318,7 @@ mod tests {
             for (label, seg) in ["Tiles", "List"].iter().zip(popup.segments()) {
                 assert!(Segmented::label_fits(&t, &mut text, label, seg), "popup {label:?} at {dpi}dpi");
             }
-            let right = popup.segments()[1].center();
+            let right = popup.segments().nth(1).unwrap().center();
             popup.on_gesture(&Gesture::Down(right));
             assert_eq!(popup.on_gesture(&Gesture::Tap(right)), Some(1));
         }
@@ -336,10 +333,10 @@ mod tests {
         s.dot = Some(2);
         let rect = Rect::new(20, 20, 600, t.button_h);
         s.place(rect);
-        s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
 
         let at = |x: i32, y: i32| canvas.gray_data()[y as usize * 700 + x as usize];
-        let segs = s.segments();
+        let segs: Vec<_> = s.segments().collect();
         let inset = t.mm(PILL_INSET_MM);
         // Outer border is INK, gap between border and selected pill is PAPER, pill body is INK_FILL.
         assert_eq!(at(rect.center().x, rect.y + 1), INK);
@@ -355,12 +352,13 @@ mod tests {
     fn proportional_segments_fit_auto_rotate_on_oasis1() {
         let t = Theme::for_dpi(300);
         let mut text = crate::gfx::TextRenderer::new();
-        let labels = crate::store::AutoRotate::ALL.map(crate::store::AutoRotate::label);
+        let labels = crate::store::AutoRotate::ALL
+            .map(|m| crate::screens::format::auto_rotate_label(m, crate::i18n::L10n::default()));
         for (x, w) in [(59, 606), (300, 647)] {
-            let mut s = Segmented::texts(&labels, 0).proportional();
+            let mut s = Segmented::texts(&labels.each_ref().map(|l| l.as_ref()), 0).proportional();
             let rect = Rect::new(x, 100, w, t.target);
             s.place(rect);
-            let segs = s.segments();
+            let segs: Vec<_> = s.segments().collect();
             assert_eq!(segs.len(), labels.len());
             assert_eq!(segs[0].x, rect.x);
             assert_eq!(segs.last().unwrap().right(), rect.right());
@@ -371,6 +369,23 @@ mod tests {
                 assert!(Segmented::label_fits(&t, &mut text, label, *seg), "{label:?} in {}x{}", seg.w, seg.h);
             }
         }
+    }
+
+    #[test]
+    fn labels_that_fit_cache_no_layout_per_word() {
+        let t = Theme::for_dpi(300);
+        let layouts = |labels: &[&str]| {
+            let (mut canvas, mut text, mut icons) = (
+                crate::gfx::Canvas::new(1200, 200),
+                crate::gfx::TextRenderer::new(),
+                crate::gfx::IconRenderer::default(),
+            );
+            let mut s = Segmented::texts(labels, 0);
+            s.place(Rect::new(0, 0, 1200, t.button_h));
+            s.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+            text.cached_layouts()
+        };
+        assert_eq!(layouts(&["Recent books", "By title", "By author"]), layouts(&["Recent", "Title", "Author"]));
     }
 
     #[test]
@@ -387,7 +402,7 @@ mod tests {
             for (label, seg) in labels.iter().zip(s.segments()) {
                 assert!(Segmented::label_fits(&t, &mut text, label, seg), "{label:?} at {w}px/{dpi}dpi");
             }
-            let seg = s.segments()[0];
+            let seg = s.segments().next().unwrap();
             assert!(
                 !Segmented::label_fits(&t, &mut text, "Automatically", seg),
                 "overly long single word rejected at {w}px/{dpi}dpi"

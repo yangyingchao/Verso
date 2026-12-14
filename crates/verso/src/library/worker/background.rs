@@ -1,12 +1,14 @@
 //! The worker thread's loop: `Background::run` waits for requests and runs
-//! `pass` (scan, covers, identities), `sleep_pictures`, queued `change_paths`,
-//! and publishing (`changed`, `publish`, `save`, `set_status`) and Home
-//! (`rebuild_home`, `refresh_home_metadata`). `hierarchy` and `groups` build
-//! the cached Collections hierarchy and groups each publication ships.
+//! `pass` (scan, covers, identities), finished-state batches, recursive counts
+//! and deletes, sleep pictures and one-shot sleep covers, queued `change_paths`, and publishing
+//! (`changed`, `publish`, `save`, `set_status`) and Home (`rebuild_home`, `add_to_home`, `refresh_home_metadata`).
+//! `hierarchy` and `groups` build the cached Collections hierarchy and groups
+//! each publication ships.
 use super::cover_work::{cover_key, stale_cover_keys};
 use super::scan::scan_roots;
 use super::types::{push_error, working_time};
 use super::*;
+use crate::library::files;
 
 /// Changed books between index checkpoints, so an interrupted pass keeps progress.
 pub(super) const SAVE_EVERY: usize = 64;
@@ -17,9 +19,12 @@ impl Background {
             self.channel.lock().current = Some(Arc::new(self.index.clone()));
             self.channel.notify_applied();
         }
+        // First: a book opened early pauses the passes that prepare pictures,
+        // and sleeping in it should still show the cached ones.
+        self.sleep_pictures(false);
         // Before the Home rebuild: Home already loads thumbnails from their
         // shards, so legacy flat ones should move there as soon as possible.
-        covers::sweep(&self.store);
+        self.startup_listing = Some(covers::sweep(&self.store));
         // A complete summary without a Library scope (saved by an earlier
         // version) has counts Home can't trust; rebuilding saves the scope.
         if self.store.home_summary().is_none_or(|summary| !summary.complete || summary.library_scope.is_none())
@@ -29,9 +34,38 @@ impl Background {
         }
         self.tile_sizes = covers::tile_sizes(&self.store);
         loop {
-            let (retry, rescans, scan, home, hero, run_covers, repairs, run_sleep) = {
+            // State writes are useful even while scanning is paused behind an
+            // open book, and must not wait behind an idle worker.
+            if let Some(request) = self.channel.take_mark_finished_request() {
+                self.mark_finished(request);
+                continue;
+            }
+            if let Some(request) = self.channel.take_delete_request() {
+                if matches!(&request.operation, DeleteOperation::Folder(_) | DeleteOperation::Selection(_)) {
+                    // Deletes use the index to find reading states. Apply edits
+                    // queued by renames, moves and earlier deletes before it.
+                    let changes = {
+                        let mut state = self.channel.lock();
+                        if state.changes.iter().any(|(_, _, rescan)| *rescan) {
+                            state.requested = true;
+                        }
+                        std::mem::take(&mut state.changes)
+                    };
+                    self.change_paths(&changes);
+                }
+                self.delete_files(request);
+                continue;
+            }
+            if let Some(request) = self.channel.take_sleep_cover_request() {
+                self.sleep_cover(request);
+                continue;
+            }
+            let (retry, rescans, scan, home, hero, run_covers, run_pending_covers, repairs, run_sleep) = {
                 let mut state = self.channel.lock();
                 while !state.stop
+                    && state.mark_finished_requests.is_empty()
+                    && state.delete_requests.is_empty()
+                    && state.sleep_cover_request.is_none()
                     && !state.requested
                     && !state.home_requested
                     && state.changes.is_empty()
@@ -39,6 +73,7 @@ impl Background {
                     && state.stretch_covers.is_none()
                     && ((state.paused || state.covers_paused > 0)
                         || (!self.covers_needed
+                            && self.pending_covers.is_empty()
                             && !self.sleep_needed
                             && !state.sleep_requested
                             && state.hero_request.is_none()
@@ -91,9 +126,25 @@ impl Background {
                 let hero = if covers_ok { state.hero_request.take() } else { None };
                 let scan = requested || needs_scan;
                 let run_covers = !scan && covers_ok && std::mem::take(&mut self.covers_needed);
-                let repairs = !scan && !run_covers && covers_ok && !state.repairs.is_empty();
-                let run_sleep = !scan && !run_covers && !repairs && covers_ok && std::mem::take(&mut self.sleep_needed);
-                (retry, rescans, scan, std::mem::take(&mut state.home_requested), hero, run_covers, repairs, run_sleep)
+                let run_pending_covers = !scan && !run_covers && covers_ok && !self.pending_covers.is_empty();
+                let repairs = !scan && !run_covers && !run_pending_covers && covers_ok && !state.repairs.is_empty();
+                let run_sleep = !scan
+                    && !run_covers
+                    && !run_pending_covers
+                    && !repairs
+                    && covers_ok
+                    && std::mem::take(&mut self.sleep_needed);
+                (
+                    retry,
+                    rescans,
+                    scan,
+                    std::mem::take(&mut state.home_requested),
+                    hero,
+                    run_covers,
+                    run_pending_covers,
+                    repairs,
+                    run_sleep,
+                )
             };
             if home {
                 self.rebuild_home();
@@ -107,16 +158,35 @@ impl Background {
                     break;
                 }
             } else if run_covers {
-                // Missing covers (from added books or a new tile size), without a scan.
+                // Missing covers (from a new tile size, stretch change, or an interrupted pass), without a scan.
                 let mut errors = self.last_errors.clone();
                 self.set_status(false, true, &errors);
                 let mut interrupted = self.covers(&mut errors);
                 if !interrupted {
+                    self.pending_covers.clear();
                     // Identity work a scan-free edit interrupted resumes here.
                     interrupted = self.fingerprint_books(&mut errors).0;
                 }
                 if interrupted && !self.channel.stopped() {
                     self.covers_needed = true;
+                }
+                self.save(&mut errors, "covers");
+                if std::mem::take(&mut self.home_stale) {
+                    self.refresh_home_metadata();
+                }
+                self.publish();
+                self.set_status(false, interrupted && !self.channel.stopped(), &errors);
+                self.last_errors = errors;
+            } else if run_pending_covers {
+                // Newly added books' covers only, without walking every shard or sweeping orphans.
+                let mut errors = self.last_errors.clone();
+                self.set_status(false, true, &errors);
+                let mut interrupted = self.covers_for_pending(&mut errors);
+                if !interrupted {
+                    interrupted = self.fingerprint_books(&mut errors).0;
+                    if interrupted && !self.channel.stopped() {
+                        self.covers_needed = true;
+                    }
                 }
                 self.save(&mut errors, "covers");
                 if std::mem::take(&mut self.home_stale) {
@@ -136,13 +206,17 @@ impl Background {
                 self.set_status(false, false, &errors);
                 self.last_errors = errors;
             } else if run_sleep {
-                self.sleep_pictures();
+                self.sleep_pictures(true);
             } else if let Some(request) = self.channel.take_warm_request() {
                 self.warm(request);
             }
         }
-        // File operations already happened on the UI thread. Persist their
-        // queued index edits even when shutdown interrupted the current pass.
+        // Finished-state batches are the user's own taps: one queued as a quit
+        // ended the idle wait is still written. Deletes can be slow and are dropped.
+        while let Some(request) = self.channel.take_mark_finished_request() {
+            self.mark_finished(request);
+        }
+        // Persist queued index edits even when shutdown interrupted the current pass.
         let changes = std::mem::take(&mut self.channel.lock().changes);
         self.change_paths(&changes);
         // Covers and fingerprints since the last checkpoint are done: keep them
@@ -153,11 +227,58 @@ impl Background {
         self.channel.notify_applied();
     }
 
+    /// Reads and writes the whole batch here; the UI only absorbs its reply.
+    fn mark_finished(&self, request: MarkFinishedRequest) {
+        let MarkFinishedRequest { seq, name, ids, finished, titles } = request;
+        let (changed, error) = self.store.set_finished(&ids, finished, &|id| titles.get(id).cloned());
+        self.channel.mark_finished(MarkFinishedResult { seq, name, finished, changed, error });
+    }
+
+    /// Walks and removes folder trees here; the UI only builds sheets and
+    /// applies the returned index changes.
+    fn delete_files(&self, request: DeleteRequest) {
+        let seq = request.seq;
+        let result = match request.operation {
+            DeleteOperation::CountFolder { path, text_files } => {
+                DeleteResult::Contents { seq, result: files::count_contents(&path, &text_files) }
+            }
+            DeleteOperation::CountSelection { items, text_files } => {
+                DeleteResult::Contents { seq, result: files::selection_contents(&items, &text_files) }
+            }
+            DeleteOperation::Folder(path) => {
+                let deletion = files::delete_folder(&path, &self.index, &self.store);
+                let parent_empty = deletion.error.is_none() && path.parent().is_some_and(files::is_empty);
+                DeleteResult::Folder { seq, path, parent_empty, deletion }
+            }
+            DeleteOperation::Selection(items) => {
+                let started = Instant::now();
+                let count = items.len();
+                let result = files::delete_selection(&items, &self.index, &self.store);
+                log::info!(
+                    "selection delete: {} items, {} failed, {} sidecar errors in {:?}",
+                    count,
+                    result.errors.len(),
+                    result.sidecar_errors.len(),
+                    started.elapsed()
+                );
+                DeleteResult::Selection { seq, item_count: count, result }
+            }
+        };
+        self.channel.delete_finished(result);
+    }
+
     /// One scan, cover and identity pass. Returns false on shutdown.
     fn pass(&mut self, retry: bool) -> bool {
         let mut errors = Vec::new();
+        if self.index_unread.is_some() {
+            self.read_index();
+        }
+        if let Some(e) = &self.index_unread {
+            push_error(&mut errors, format!("Couldn't read the library index, so changes aren't saved: {e}"));
+        }
         self.set_status(true, true, &errors);
-        let mut checkpoint_index = None;
+        let mut checkpoint_index: Option<Arc<LibraryIndex>> = None;
+        let unread = self.index_unread.is_some();
         let result = {
             let (channel, store, roots, text_files) = (&self.channel, &self.store, &self.roots, &self.text_files);
             let (built, grouped) = (&mut self.collections, &mut self.groups);
@@ -171,20 +292,21 @@ impl Background {
                 retry,
                 &|| channel.yield_point(),
                 |checkpoint| {
-                    if let Err(e) = store.save_library(checkpoint) {
+                    if !unread && let Err(e) = store.save_library(checkpoint) {
                         push_error(&mut errors, format!("Couldn't save library: {e}"));
                     }
                     let collections = hierarchy(built, checkpoint, roots);
                     let groups = groups(grouped, checkpoint, roots, &collections);
+                    let index = Arc::new(checkpoint.clone());
                     channel.content(Snapshot {
-                        index: checkpoint.clone(),
+                        index: Arc::clone(&index),
                         partial: true,
                         revision: self.revision,
                         collections: Some((roots.clone(), collections)),
                         groups: Some(groups),
                         cached: false,
                     });
-                    checkpoint_index = Some(checkpoint.clone());
+                    checkpoint_index = Some(index);
                 },
             )
         };
@@ -196,7 +318,7 @@ impl Background {
             // the edit applies to it and the restarted scan continues from it
             // instead of hiding the books and reading them all again.
             if let Some(checkpoint) = checkpoint_index {
-                self.index = checkpoint;
+                self.index = Arc::unwrap_or_clone(checkpoint);
             }
             return !self.channel.stopped();
         };
@@ -234,6 +356,12 @@ impl Background {
             self.covers_needed = true;
         } else if !interrupted {
             self.covers_needed = false;
+            self.pending_covers.clear();
+        }
+
+        // Before identities: those aren't displayed, and new pictures are few.
+        if !interrupted {
+            self.sleep_pictures(true);
         }
 
         let (identity_started, waited) = (Instant::now(), self.channel.waited.get());
@@ -267,29 +395,76 @@ impl Background {
         self.last_errors = errors;
         log::info!("startup stage: background complete elapsed_us={}", self.startup.elapsed().as_micros());
         let channel = &self.channel;
-        if let Err(e) = crate::stats::store::sync_books(&self.store, &self.index, &|| channel.stopped()) {
+        if !unread && let Err(e) = crate::stats::store::sync_books(&self.store, &self.index, &|| channel.stopped()) {
             log::warn!("naming books in the statistics: {e:#}");
         }
-        // Last: the library comes first, and pictures new since the last
-        // pass are rare.
-        self.sleep_pictures();
         true
     }
 
-    /// Prepares new sleep pictures and publishes the ready list.
-    fn sleep_pictures(&mut self) {
+    /// Renders one open or last-read book's sleep cover. Unlike the ordinary
+    /// cover pass, this bounded one-shot runs while a reader pauses the library.
+    fn sleep_cover(&self, request: SleepCoverRequest) {
+        let book = match request {
+            SleepCoverRequest::Book(book) => Some(*book),
+            SleepCoverRequest::LastRead => {
+                // A fit change over an opening reader can arrive before its
+                // first position save reaches Home. Prefer its staged book.
+                let opening = self.channel.lock().paused.then(|| self.store.selected_home_book()).flatten();
+                opening.or_else(|| {
+                    self.store
+                        .home_summary()
+                        .and_then(|summary| {
+                            summary
+                                .books
+                                .into_iter()
+                                .filter(|entry| entry.book.available && entry.status.last_opened > 0)
+                                .max_by_key(|entry| entry.status.last_opened)
+                        })
+                        .map(|entry| entry.book)
+                })
+            }
+        };
+        let Some(book) = book else { return };
+        let (width, height) = self.store.panel();
+        if width == 0 || height == 0 {
+            return;
+        }
+        let settings = self.store.settings();
+        let fill = settings.sleep_cover_fit == crate::store::SleepFit::Fill;
+        let background = settings.sleep_cover_background;
+        if let Err(e) = covers::prepare_sleep(&book, &self.store, width, height, fill, background) {
+            log::debug!("preparing sleep cover for {}: {e:#}", book.path.display());
+        }
+    }
+
+    /// Prepares new sleep pictures and publishes the ready list, also during
+    /// the pass and when it is interrupted: an open book pauses this pass,
+    /// and sleep while reading needs the pictures already cached. Without
+    /// `prepare` it only publishes the cached ones, as at startup.
+    fn sleep_pictures(&mut self, prepare: bool) {
         let (started, waited, prepared) = (Instant::now(), self.channel.waited.get(), self.sleep.prepared);
         let channel = &self.channel;
-        match self.sleep.pass(&self.store, &|| channel.interrupted()) {
+        let mut cached = 0;
+        let interrupted = || !prepare || channel.interrupted();
+        let mut publish = |ready: sleep::Pictures| {
+            cached = ready.ready.len();
+            channel.sleep_pictures(ready);
+        };
+        match self.sleep.pass(&self.store, &interrupted, &mut publish) {
             sleep::Outcome::Off => {}
+            sleep::Outcome::Interrupted if !prepare => {
+                log::info!("sleep pictures: {cached} cached at startup");
+                self.sleep_needed = true;
+            }
             sleep::Outcome::Interrupted => self.sleep_needed = !self.channel.stopped(),
             sleep::Outcome::Done(pictures) => {
                 let took = working_time(started, self.channel.waited.get() - waited);
                 log::info!(
-                    "sleep pictures: {} ready, {} skipped, {} prepared in {took}",
+                    "sleep pictures: {} ready, {} skipped, {} prepared in {took}, {} subfolder(s) ignored",
                     pictures.ready.len(),
                     pictures.skipped,
-                    self.sleep.prepared - prepared
+                    self.sleep.prepared - prepared,
+                    pictures.subfolders
                 );
                 self.channel.sleep_pictures(pictures);
             }
@@ -301,44 +476,46 @@ impl Background {
             return;
         }
         let color = self.store.color_mode();
-        let old_keys = changes
-            .iter()
-            .any(|(_, c, _)| matches!(c, PathChange::Add(_)))
-            .then(|| self.index.books.iter().map(|b| cover_key(b, color, self.stretch_covers)).collect::<HashSet<_>>());
+        let stretch = self.stretch_covers;
+        // Ids Home must look at again when the batch only adds (see
+        // `Store::add_to_home`); `None` rebuilds Home in full.
+        let mut touched =
+            changes.iter().all(|(_, c, _)| matches!(c, PathChange::Add(_) | PathChange::AddEmpty(_))).then(Vec::new);
         for (revision, change, _) in changes {
             match change {
                 PathChange::Remove(path) => {
-                    for book in self.index.books.iter().filter(|b| b.path.starts_with(path)) {
-                        if let Err(e) = self.store.remove_book(&book.id) {
-                            log::warn!("removing deleted reading state: {e}");
+                    let removed = self.index.books.iter().filter(|b| b.path.starts_with(path));
+                    if let Err(e) = self.store.remove_books(removed.clone().map(|b| b.id.as_str())) {
+                        log::warn!("removing deleted reading state: {e:#}");
+                    }
+                    for book in removed {
+                        covers::remove(&self.store, &cover_key(book, color, stretch), &self.tile_sizes);
+                    }
+                    change.apply(&mut self.index);
+                }
+                PathChange::Add(book) => {
+                    let (added, dropped) = self.index.add_book_with_dropped((**book).clone());
+                    let keep_cover = cover_key(&added, color, stretch);
+                    let keep_expected = covers::key(&added, color, stretch);
+                    for old in &dropped {
+                        let old_key = cover_key(old, color, stretch);
+                        if old_key != keep_cover && old_key != keep_expected {
+                            covers::remove(&self.store, &old_key, &self.tile_sizes);
                         }
-                        covers::remove(
-                            &self.store,
-                            &cover_key(book, self.store.color_mode(), self.stretch_covers),
-                            &self.tile_sizes,
-                        );
+                    }
+                    if let Some(touched) = &mut touched {
+                        touched.extend(dropped.into_iter().map(|b| b.id));
+                        touched.push(added.id.clone());
+                    }
+                    if !self.pending_covers.contains(&added.id) {
+                        self.pending_covers.push_back(added.id);
                     }
                 }
-                PathChange::Add(_) => {
-                    self.covers_needed = true;
+                PathChange::Move(_, _) | PathChange::AddEmpty(_) => {
+                    change.apply(&mut self.index);
                 }
-                PathChange::Move(_, _) | PathChange::AddEmpty(_) => {}
             }
-            change.apply(&mut self.index);
             self.revision = *revision;
-        }
-        if let Some(old_keys) = old_keys {
-            let color = self.store.color_mode();
-            let stretch = self.stretch_covers;
-            let kept: HashSet<String> = self
-                .index
-                .books
-                .iter()
-                .flat_map(|b| [cover_key(b, color, stretch), covers::key(b, color, stretch)])
-                .collect();
-            for key in old_keys.into_iter().filter(|k| !kept.contains(k)) {
-                covers::remove(&self.store, &key, &self.tile_sizes);
-            }
         }
         self.unsaved = true;
         self.unpublished = true;
@@ -354,16 +531,10 @@ impl Background {
             }
             self.set_status(self.status.scanning, self.status.working, &all);
         }
-        // This also runs during shutdown; stop between records then.
-        let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
-        let channel = &self.channel;
-        match self
-            .store
-            .rebuild_home_summary_until(&self.index, counts, &self.roots, self.text_files, &|| channel.stopped())
-        {
-            Ok(rebuilt) => self.channel.rebuilt(rebuilt, self.revision),
-            Err(_) if self.channel.stopped() => {}
-            Err(e) => log::warn!("rebuilding Home after file edits: {e:#}"),
+        match touched {
+            Some(touched) => self.add_to_home(&touched),
+            // This also runs during shutdown; stop between records then.
+            None => self.rebuild_home(),
         }
         self.publish();
         {
@@ -373,6 +544,21 @@ impl Background {
         self.channel.notify_applied();
     }
     /// Records a displayed content change.
+    /// Reads `library.json` again after it couldn't be. Once it reads, the
+    /// rebuild shown meanwhile is dropped and the pass scans from the file.
+    fn read_index(&mut self) {
+        match self.store.library_to_edit() {
+            Ok(index) => {
+                log::info!("library index read after an earlier failure");
+                self.index = index;
+                self.index_unread = None;
+                self.unsaved = false;
+                self.unpublished = true;
+                self.rebuild_home();
+            }
+            Err(e) => self.index_unread = Some(format!("{e:#}")),
+        }
+    }
     pub(super) fn changed(&mut self) {
         self.unsaved = true;
         self.unpublished = true;
@@ -388,7 +574,7 @@ impl Background {
             let collections = hierarchy(&mut self.collections, &self.index, &self.roots);
             let groups = groups(&mut self.groups, &self.index, &self.roots, &collections);
             self.channel.content(Snapshot {
-                index: self.index.clone(),
+                index: Arc::new(self.index.clone()),
                 partial: false,
                 revision: self.revision,
                 collections: Some((self.roots.clone(), collections)),
@@ -400,7 +586,7 @@ impl Background {
         }
     }
     pub(super) fn save(&mut self, errors: &mut Vec<String>, what: &str) {
-        if !self.unsaved {
+        if !self.unsaved || self.index_unread.is_some() {
             return;
         }
         match self.store.save_library(&self.index) {
@@ -421,7 +607,14 @@ impl Background {
         self.channel.status(self.status.clone());
     }
 
+    /// Rebuilds and saves Home and the opened order from the index. Not while
+    /// `library.json` can't be read: a scan without it gives moved books new
+    /// ids, so their reading state would drop out of the saved caches, which
+    /// are marked complete and kept. `read_index` rebuilds once it reads.
     pub(super) fn rebuild_home(&mut self) {
+        if self.index_unread.is_some() {
+            return;
+        }
         let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
         let channel = &self.channel;
         match self
@@ -431,6 +624,19 @@ impl Background {
             Ok(rebuilt) => channel.rebuilt(rebuilt, self.revision),
             Err(_) if channel.stopped() => {}
             Err(error) => log::warn!("rebuilding Home summary: {error:#}"),
+        }
+    }
+    /// Home after a batch of adds, falling back to [`Self::rebuild_home`]
+    /// wherever only a full rebuild can tell.
+    fn add_to_home(&mut self, touched: &[String]) {
+        if self.index_unread.is_some() {
+            return;
+        }
+        let counts = hierarchy(&mut self.collections, &self.index, &self.roots).top_level_counts(&self.roots);
+        match self.store.add_to_home(&self.index, touched, counts, &self.roots, self.text_files) {
+            Ok(Some(rebuilt)) => self.channel.rebuilt(rebuilt, self.revision),
+            Ok(None) => self.rebuild_home(),
+            Err(error) => log::warn!("updating Home after an add: {error:#}"),
         }
     }
     pub(super) fn refresh_home_metadata(&mut self) {

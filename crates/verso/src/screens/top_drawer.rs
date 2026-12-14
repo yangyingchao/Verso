@@ -2,8 +2,10 @@
 //! Library and the reader.
 //!
 //! The app owns the drawer (`App`), drawn above the screen stack and below
-//! its prompts and toasts. It shows the clock, battery, Light and Warmth, and
-//! a grid of up to 8 tiles the reader chooses in Settings → Display → Interface →
+//! its prompts and toasts. It shows the clock, battery, Light and Warmth (a
+//! tap on a row's icon or label switches it between 0 and its on level,
+//! `TopDrawer::switch_light`), and
+//! a grid of up to 12 tiles the reader chooses in Settings → Display → Interface →
 //! Top Drawer (`Settings::drawer_tiles`, read each time the drawer opens),
 //! Settings always last. A Bluetooth tile shows
 //! once a reading finds the device has it, a Page turn animation tile
@@ -17,8 +19,27 @@
 //! opening the drawer or tapping a tile never waits on `lipc` or the mDNS
 //! responder. Bluetooth switches on a thread of its own: it can take tens of
 //! seconds, and mustn't hold up the others.
+//!
+//! A long press on a tile (finger still down) opens the settings page behind
+//! it as `DrawerEvent::OpenSettings` (`Tile::settings_page`; Bluetooth, Screenshot,
+//! Report, About, Exit and Settings have none) instead of switching it. The
+//! page is pushed alone, so Back returns to the screen under the drawer, and
+//! the movements and lift that follow reach the new page, which ignores them
+//! because it saw no `Down`.
+
+mod draw;
+mod input;
+mod layout;
+mod ssh_recheck;
+mod state;
+mod tiles;
+mod worker;
+
+use layout::{row_parts, row_parts_auto};
+pub use tiles::shown_tiles;
 
 use crate::lock::MutexExt;
+use std::borrow::Cow;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -26,23 +47,32 @@ use std::time::{Duration, Instant};
 
 use crate::geom::{Point, Rect};
 use crate::gfx::{HAlign, Icon, Weight};
-use crate::platform::{Edge, Frontlight, LightRange, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
-use crate::screens::TopDrawerBook;
-use crate::store::{AutoRotate, MAX_DRAWER_TILES};
+use crate::i18n::L10n;
+use crate::platform::{Edge, Frontlight, LightRange, NetError, Orientation, RefreshMode, Waker, bluetooth, ssh, wifi};
+use crate::screens::{TopDrawerBook, format};
+use crate::store::{AutoRotate, KeptLight, MAX_DRAWER_TILES};
 use crate::ui::gesture::{Direction, Gesture};
 use crate::ui::theme::{FILL, INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, rotation_picker};
+use crate::ui::widgets::{IconButton, RotationPicker, Segmented, Slider, SliderEvent, rotation_picker};
 
 /// While the server runs and Wi-Fi is on but the SSH address or name isn't
 /// there yet (Wi-Fi still connecting), the status is read again this often,
-/// for this long. Like Settings.
-const SSH_RECHECK: Duration = Duration::from_secs(2);
-const SSH_RECHECK_FOR: Duration = Duration::from_secs(90);
-/// A landscape row of tiles narrower than this wraps into two balanced rows.
-const MIN_ROW_TILE_MM: f32 = 17.0;
-/// Sub-labels on an "on" (black) tile.
-const ON_SUB: u8 = 0xdd;
+/// for this long. Shared by the Top Drawer and Settings → Wi-Fi & transfer.
+pub const SSH_RECHECK: Duration = Duration::from_secs(2);
+pub const SSH_RECHECK_FOR: Duration = Duration::from_secs(90);
+/// How long the Screenshot tile's tap waits before capturing.
+pub const SCREENSHOT_DELAY: Duration = Duration::from_secs(3);
+
+/// State machine for re-reading an incomplete SSH status (running with Wi-Fi
+/// on, no switch pending, and missing address or hostname), plus a one-shot
+/// re-read after sleep.
+#[derive(Clone, Debug)]
+pub struct SshRecheck {
+    read_at: Instant,
+    until: Instant,
+    on_wake: bool,
+}
 
 /// A quick-settings tile. Saved by name in `Settings::drawer_tiles`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -62,6 +92,11 @@ pub enum Tile {
     PageAnimation,
     SwapPageButtons,
     Sync,
+    Screenshot,
+    /// Opens the About page. Saved as `system_info`, its first name, so
+    /// drawers that already show it keep it.
+    #[serde(rename = "system_info")]
+    About,
 }
 
 /// The tiles only some Kindles can show: Bluetooth once a reading finds
@@ -74,91 +109,6 @@ pub struct TileSupport {
     pub page_animation: bool,
     pub page_buttons: bool,
     pub sync: bool,
-}
-
-impl TileSupport {
-    /// Whether this device shows `tile`.
-    pub fn has(self, tile: Tile) -> bool {
-        match tile {
-            Tile::Bluetooth => self.bluetooth,
-            Tile::PageAnimation => self.page_animation,
-            Tile::SwapPageButtons => self.page_buttons,
-            Tile::Sync => self.sync,
-            _ => true,
-        }
-    }
-}
-
-/// The saved tiles (`Settings::drawer_tiles`) the drawer shows, in order:
-/// those the device can't show left out. A saved list can hold more than
-/// fit when it has tiles only some Kindles show (`store::fix_drawer_tiles`):
-/// the last ones before Settings give way.
-pub fn shown_tiles(saved: &[Tile], support: TileSupport) -> Vec<Tile> {
-    let mut shown: Vec<Tile> = saved.iter().copied().filter(|&k| support.has(k)).collect();
-    if shown.len() > MAX_DRAWER_TILES {
-        shown.drain(MAX_DRAWER_TILES - 1..shown.len() - 1);
-    }
-    shown
-}
-
-impl Tile {
-    /// Every tile, in the order the Top Drawer editor lists those not shown.
-    pub const ALL: [Tile; 14] = [
-        Tile::Wifi,
-        Tile::Bluetooth,
-        Tile::Ssh,
-        Tile::DarkMode,
-        Tile::Orientation,
-        Tile::Refresh,
-        Tile::PageAnimation,
-        Tile::SwapPageButtons,
-        Tile::Sync,
-        Tile::Transfer,
-        Tile::Sleep,
-        Tile::Exit,
-        Tile::Report,
-        Tile::Settings,
-    ];
-
-    /// Its name in the Top Drawer editor.
-    pub fn name(self) -> &'static str {
-        match self {
-            Tile::Wifi => "Wi-Fi",
-            Tile::Bluetooth => "Bluetooth",
-            Tile::Ssh => "SSH",
-            Tile::DarkMode => "Dark mode",
-            Tile::Orientation => "Orientation",
-            Tile::Refresh => "Refresh",
-            Tile::Transfer => "Wi-Fi transfer",
-            Tile::Settings => "Settings",
-            Tile::Sleep => "Sleep",
-            Tile::Exit => "Exit",
-            Tile::Report => "Report",
-            Tile::PageAnimation => "Page turn animation",
-            Tile::SwapPageButtons => "Swap page buttons",
-            Tile::Sync => "Progress sync",
-        }
-    }
-
-    /// Its picture (Orientation's turns with the screen in the drawer).
-    pub fn icon(self) -> Icon {
-        match self {
-            Tile::Wifi => Icon::Wifi,
-            Tile::Bluetooth => Icon::Bluetooth,
-            Tile::Ssh => Icon::Terminal,
-            Tile::DarkMode => Icon::Moon,
-            Tile::Orientation => Icon::Portrait,
-            Tile::Refresh => Icon::Refresh,
-            Tile::Transfer => Icon::Transfer,
-            Tile::Settings => Icon::Settings,
-            Tile::Sleep => Icon::Power,
-            Tile::Exit => Icon::Exit,
-            Tile::Report => Icon::Report,
-            Tile::PageAnimation => Icon::BookOpen,
-            Tile::SwapPageButtons => Icon::Sort,
-            Tile::Sync => Icon::Sync,
-        }
-    }
 }
 
 /// How a tile looks.
@@ -183,6 +133,8 @@ pub enum DrawerEvent {
     Search,
     /// Light or warmth moved: set the frontlight.
     Light(Frontlight),
+    /// The Light row's Auto button: follow the ambient light sensor on or off.
+    AutoBrightness(bool),
     /// The Light icon was tapped: switch the frontlight off, or back on.
     LightToggle,
     /// Turn Wi-Fi on or off.
@@ -201,6 +153,8 @@ pub enum DrawerEvent {
     SwapPageButtons(bool),
     /// Progress sync's *Sync now*.
     Sync,
+    /// A tap on Screenshot: save one after a short delay.
+    Screenshot,
     /// Turn the screen.
     Orientation(Orientation),
     /// The rotation panel's Auto-rotate choice.
@@ -217,6 +171,10 @@ pub enum DrawerEvent {
     Exit,
     /// Save a problem report.
     Report,
+    /// Open a settings page alone over whatever is showing: the About tile,
+    /// or a long press on a tile with a page of its own
+    /// (`Tile::settings_page`).
+    OpenSettings(crate::screens::settings::PageId),
 }
 
 /// Where everything in the drawer goes, from the screen size alone.
@@ -242,107 +200,6 @@ pub struct DrawerLayout {
     shifted: i32,
 }
 
-impl DrawerLayout {
-    /// `sliders`: 0 (no frontlight reading), 1 (light) or 2 (light and
-    /// warmth). `tiles`: 1 to 8 (balanced, 4 + 3 say, when wrapped).
-    /// `book`: in-book header instead of the Home/Library status strip.
-    pub fn new(t: &Theme, screen: Rect, sliders: usize, tiles: usize, book: bool, ssh_note: bool) -> Self {
-        let wide = screen.w > screen.h;
-        let m = t.margin;
-        let content_w = screen.w - 2 * m;
-        let (status, ssh_rect, div0, after_div0) = if book {
-            let pad = t.mm(0.35);
-            let head_h = t.mm(if wide { 9.5 } else { 11.2 });
-            let status = Rect::new(screen.x + m, screen.y + pad, content_w, head_h);
-            if ssh_note {
-                let note = Rect::new(screen.x + m, status.bottom(), content_w, t.mm(4.2));
-                (status, Some(note), note.bottom() + t.mm(0.6), t.mm(if wide { 1.4 } else { 1.7 }))
-            } else {
-                (status, None, status.bottom(), t.mm(if wide { 1.4 } else { 1.7 }))
-            }
-        } else {
-            let pad = t.mm(if wide { 1.5 } else { 1.7 });
-            let status = Rect::new(screen.x + m, screen.y + pad, content_w, t.mm(6.4));
-            (status, None, status.bottom() + t.mm(0.35), t.mm(if wide { 1.5 } else { 1.9 }))
-        };
-        let mut dividers = vec![div0];
-        let mut y = dividers[0] + t.hairline + after_div0;
-        let row_h = t.mm(if wide { 6.6 } else { 7.1 });
-        let mut rows = Vec::new();
-        if sliders > 0 {
-            if wide && sliders == 2 {
-                // Side by side, so the drawer stays short in landscape.
-                let gap = t.mm(4.7);
-                let w = (content_w - gap) / 2;
-                rows.push(Rect::new(status.x, y, w, row_h));
-                rows.push(Rect::new(status.right() - w, y, w, row_h));
-                y += row_h;
-            } else {
-                for i in 0..sliders {
-                    if i > 0 {
-                        y += t.mm(1.2);
-                    }
-                    rows.push(Rect::new(status.x, y, content_w, row_h));
-                    y += row_h;
-                }
-            }
-            y += t.mm(1.5);
-            dividers.push(y);
-            y += t.hairline;
-        }
-        y += t.mm(if wide { 1.7 } else { 2.0 });
-        let tiles_top = y;
-        let tile_h = t.mm(13.4);
-        let per_row = tile_columns(t, content_w, tiles);
-        let mut rects = Vec::with_capacity(tiles);
-        let mut left = tiles;
-        while left > 0 {
-            let n = left.min(per_row);
-            let gap = t.mm(if n >= 4 { 1.5 } else { 2.0 });
-            // Equal tiles with exact gaps; rounding goes into the tiles.
-            let span = content_w + gap;
-            for i in 0..n as i32 {
-                let x0 = status.x + span * i / n as i32;
-                let x1 = status.x + span * (i + 1) / n as i32 - gap;
-                rects.push(Rect::new(x0, y, x1 - x0, tile_h));
-            }
-            left -= n;
-            y += tile_h;
-            if left > 0 {
-                y += t.mm(2.0);
-            }
-        }
-        let rotation = Rect::new(status.x, tiles_top, content_w, (y - tiles_top).max(RotationPicker::size(t).1));
-        y += t.mm(if wide { 1.9 } else { 2.2 });
-        let handle_w = t.mm(12.2);
-        let handle = Rect::new(screen.x + (screen.w - handle_w) / 2, y, handle_w, t.mm(0.8).max(2));
-        let bottom = handle.bottom() + t.mm(if wide { 1.7 } else { 2.0 });
-        Self {
-            panel: Rect::new(screen.x, screen.y, screen.w, (bottom - screen.y).min(screen.h)),
-            status,
-            ssh_note: ssh_rect,
-            dividers,
-            sliders: rows,
-            tiles: rects,
-            rotation,
-            handle,
-            shifted: 0,
-        }
-    }
-
-    /// Moves the handle and the bottom edge down (`open`) or back up, by how
-    /// much the rotation panel is taller than the tiles (a single row; two
-    /// rows have room).
-    pub fn show_rotation(&mut self, open: bool, screen: Rect) {
-        let tiles_bottom = self.tiles.iter().map(|r| r.bottom()).max().unwrap_or(self.rotation.y);
-        let want = if open { (self.rotation.bottom() - tiles_bottom).max(0) } else { 0 };
-        let delta = want - self.shifted;
-        self.shifted = want;
-        self.handle.y += delta;
-        self.panel.h = (self.panel.h + delta).min(screen.bottom() - self.panel.y);
-    }
-}
-
 /// The rotation panel, in place of the tiles while open: a back arrow and
 /// title, the hint below them, and the picker. With a motion sensor, a row
 /// across the bottom has the Auto-rotate label and its four modes.
@@ -355,67 +212,17 @@ struct RotationPanel {
     auto: Option<(Segmented, Rect)>,
 }
 
-impl RotationPanel {
-    /// The height it needs: the picker, and the Auto-rotate row below it.
-    fn height(t: &Theme, auto: bool) -> i32 {
-        let picker = RotationPicker::size(t).1;
-        if auto { picker + t.mm(2.0) + t.target } else { picker }
-    }
-
-    fn new(t: &Theme, area: Rect, orientation: Orientation, auto_rotate: Option<AutoRotate>) -> Self {
-        let (w, h) = RotationPicker::size(t);
-        let row_h = if auto_rotate.is_some() { t.mm(2.0) + t.target } else { 0 };
-        let mut picker = RotationPicker::new(orientation);
-        picker.place(Point::new(area.x + (area.w - w) / 2, area.y + (area.h - row_h - h) / 2), t);
-        let mut back = IconButton::new(Icon::ArrowLeft);
-        back.place_at(Point::new(area.x + t.target / 2 - t.mm(2.0), area.y + t.target / 2), t);
-        let text_right = picker.rect().x - t.mm(2.0);
-        let title_x = area.x + t.target - t.mm(1.0);
-        let title = Rect::new(title_x, area.y, text_right - title_x, t.target);
-        let hint = Rect::new(area.x, title.bottom() + t.mm(1.0), text_right - area.x, 0);
-        let auto = auto_rotate.map(|mode| {
-            let y = area.bottom() - t.target;
-            let label = Rect::new(area.x, y, t.mm(24.0).min(area.w / 3), t.target);
-            let x = label.right() + t.mm(2.0);
-            let selected = AutoRotate::ALL.iter().position(|&m| m == mode).unwrap_or(0);
-            let labels = AutoRotate::ALL.map(AutoRotate::label);
-            let mut modes = Segmented::texts(&labels, selected).proportional();
-            modes.place(Rect::new(x, y, area.right() - x, t.target));
-            (modes, label)
-        });
-        Self { back, title, hint, picker, auto }
-    }
-}
-
-/// Tiles per row: one row when the tiles stay wide enough (6.8"+ landscape,
-/// and 10.2" portrait), otherwise two balanced rows (7 = 4 + 3).
-fn tile_columns(t: &Theme, content_w: i32, tiles: usize) -> usize {
-    if tiles <= 3 {
-        return tiles.max(1);
-    }
-    let gap = t.mm(if tiles >= 4 { 1.5 } else { 2.0 });
-    let w = (content_w - gap * (tiles as i32 - 1)) / tiles as i32;
-    if w >= t.mm(MIN_ROW_TILE_MM) { tiles } else { tiles.div_ceil(2) }
-}
-
 /// The parts of one slider row.
+#[derive(Clone, Copy)]
 struct RowParts {
     icon: Rect,
     label: Rect,
     slider: Rect,
     value: Rect,
-}
-
-fn row_parts(t: &Theme, row: Rect, wide: bool) -> RowParts {
-    let gap = t.mm(if wide { 1.0 } else { 1.2 });
-    let icon = Rect::new(row.x, row.y, t.mm(3.7), row.h);
-    let label = Rect::new(icon.right() + gap, row.y, t.mm(if wide { 11.5 } else { 12.4 }), row.h);
-    let value_w = t.mm(if wide { 4.7 } else { 5.2 });
-    let value = Rect::new(row.right() - value_w, row.y, value_w, row.h);
-    let x = label.right() + gap;
-    let h = t.mm(6.0);
-    let slider = Rect::new(x, row.center().y - h / 2, value.x - gap - x, h);
-    RowParts { icon, label, slider, value }
+    /// The Light row's Auto button; `None` on the Warmth row, and on Light
+    /// without an ambient light sensor. The Warmth slider still ends where
+    /// Light's does, so the rows line up.
+    auto: Option<Rect>,
 }
 
 /// Wi-Fi, Bluetooth and SSH as the drawer shows them.
@@ -456,24 +263,6 @@ pub trait NetOps: Send + Sync {
 /// The real Wi-Fi and SSH controls.
 pub struct DeviceNet;
 
-impl NetOps for DeviceNet {
-    fn bluetooth_enabled(&self) -> Option<bool> {
-        bluetooth::enabled()
-    }
-    fn set_bluetooth(&self, on: bool) -> anyhow::Result<()> {
-        bluetooth::set_enabled(on)
-    }
-    fn ssh_status(&self) -> ssh::Status {
-        ssh::status()
-    }
-    fn ssh_start(&self, hostname: &str) -> anyhow::Result<()> {
-        ssh::start(hostname)
-    }
-    fn ssh_stop(&self) -> anyhow::Result<()> {
-        ssh::stop()
-    }
-}
-
 enum Job {
     Probe,
     /// Turns Wi-Fi off by hand with Automatic mode off, stopping SSH first.
@@ -487,288 +276,26 @@ enum Job {
 struct Shared {
     state: NetState,
     /// Failures to show as toasts.
-    errors: Vec<&'static str>,
+    errors: Vec<NetError>,
+}
+
+struct WorkerThread {
+    tx: mpsc::Sender<Job>,
+    join: JoinHandle<()>,
 }
 
 /// Reads Bluetooth and switches SSH on one background thread, one job at a
-/// time, so quick taps or closing the drawer mid-switch can't race. Wi-Fi
-/// switches go to the keeper, after stopping SSH on this thread where that
-/// comes first. Lives in the app, not the drawer, so a switch carries on
-/// (and its result is kept) after the drawer closes. The thread starts with
-/// the first job.
+/// time, so quick taps or closing the drawer or Wi-Fi page mid-switch can't
+/// race. Wi-Fi switches go to the keeper, after stopping SSH on this thread
+/// where that comes first. Owned by the app (shared by the Top Drawer and
+/// Settings → Wi-Fi & transfer), so a switch carries on and its result is kept
+/// after either screen closes. The thread starts with the first job.
 pub struct DrawerWorker {
     ops: Arc<dyn NetOps>,
     wifi: Arc<wifi::Keeper>,
     shared: Arc<Mutex<Shared>>,
     waker: Waker,
-    tx: Option<mpsc::Sender<Job>>,
-    join: Option<JoinHandle<()>>,
-}
-
-impl DrawerWorker {
-    pub fn new(ops: Arc<dyn NetOps>, wifi: Arc<wifi::Keeper>, waker: Waker) -> Self {
-        // A pidfile and getifaddrs: no subprocess, fine on the UI thread.
-        let ssh = ops.ssh_status();
-        let state = NetState {
-            wifi: None,
-            probing: false,
-            wifi_pending: None,
-            wifi_auto: false,
-            wifi_manual: false,
-            bluetooth: None,
-            bluetooth_pending: None,
-            ssh,
-            ssh_pending: None,
-            finished: 0,
-        };
-        let shared = Arc::new(Mutex::new(Shared { state, errors: Vec::new() }));
-        Self { ops, wifi, shared, waker, tx: None, join: None }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
-        self.shared.lock_unpoisoned()
-    }
-
-    /// The worker's state, with Wi-Fi as the keeper has it.
-    pub fn state(&self) -> NetState {
-        let wifi = self.wifi.status();
-        let mut state = self.lock().state.clone();
-        state.wifi = wifi.enabled();
-        state.wifi_pending = state.wifi_pending.or(wifi.pending);
-        state.probing |= wifi.state.is_none() && wifi.reading;
-        (state.wifi_auto, state.wifi_manual) = (wifi.auto, wifi.manual);
-        state
-    }
-
-    /// Failures since the last call, to show as toasts.
-    pub fn take_errors(&self) -> Vec<&'static str> {
-        let mut errors = std::mem::take(&mut self.lock().errors);
-        errors.extend(self.wifi.take_errors());
-        errors
-    }
-
-    /// A reading or switch is on its way.
-    pub fn busy(&self) -> bool {
-        let s = self.state();
-        s.probing || s.wifi_pending.is_some() || s.bluetooth_pending.is_some() || s.ssh_pending.is_some()
-    }
-
-    /// Reads the SSH status now, on this thread (cheap: no subprocess).
-    pub fn read_ssh(&self) -> ssh::Status {
-        let status = self.ops.ssh_status();
-        let mut shared = self.lock();
-        if shared.state.ssh_pending.is_none() && shared.state.wifi_pending.is_none() {
-            shared.state.ssh = status.clone();
-        }
-        status
-    }
-
-    /// Reads Wi-Fi and Bluetooth in the background, unless a reading or switch is coming.
-    pub fn probe(&mut self) {
-        self.wifi.refresh();
-        {
-            let mut shared = self.lock();
-            let s = &mut shared.state;
-            if s.probing || s.wifi_pending.is_some() {
-                return;
-            }
-            s.probing = true;
-        }
-        self.send(Job::Probe);
-    }
-
-    /// Turns Wi-Fi on or off in the background (stopping SSH first when
-    /// turning it off with Automatic mode off). False if a Wi-Fi switch is
-    /// already running.
-    pub fn set_wifi(&mut self, on: bool) -> bool {
-        if self.state().wifi_pending.is_some() {
-            return false;
-        }
-        if on || self.wifi.auto() {
-            self.wifi.set_manual(on);
-            return true;
-        }
-        self.lock().state.wifi_pending = Some(false);
-        self.send(Job::WifiOff);
-        true
-    }
-
-    /// Turns Bluetooth on or off on a thread of its own. While turning off,
-    /// which already shows as off, it can be turned back on: the thread sends
-    /// that once the firmware is off. False if another switch is running.
-    /// Nobody joins the thread, so quitting before then leaves Bluetooth off.
-    pub fn set_bluetooth(&mut self, on: bool) -> bool {
-        {
-            let mut shared = self.lock();
-            let pending = &mut shared.state.bluetooth_pending;
-            match *pending {
-                None => *pending = Some(on),
-                // The running thread picks it up.
-                Some(false) if on => {
-                    *pending = Some(true);
-                    return true;
-                }
-                Some(_) => return false,
-            }
-        }
-        let (ops, shared, waker) = (self.ops.clone(), self.shared.clone(), self.waker.clone());
-        let spawned = std::thread::Builder::new()
-            .name("verso-bluetooth".into())
-            .spawn(move || switch_bluetooth(&*ops, &shared, &waker, on));
-        if let Err(e) = spawned {
-            log::error!("starting the Bluetooth thread: {e:#}");
-            let mut shared = self.lock();
-            shared.state.bluetooth_pending = None;
-            shared.errors.push("Couldn't switch Bluetooth");
-        }
-        true
-    }
-
-    /// Starts (as `hostname`) or stops the SSH server in the background.
-    /// False if an SSH switch is already running.
-    pub fn set_ssh(&mut self, on: bool, hostname: String) -> bool {
-        {
-            let mut shared = self.lock();
-            if shared.state.ssh_pending.is_some() {
-                return false;
-            }
-            shared.state.ssh_pending = Some(on);
-        }
-        self.send(Job::Ssh { on, hostname });
-        true
-    }
-
-    fn send(&mut self, job: Job) {
-        if self.tx.is_none() {
-            let (tx, rx) = mpsc::channel();
-            let (ops, wifi, shared, waker) =
-                (self.ops.clone(), self.wifi.clone(), self.shared.clone(), self.waker.clone());
-            let spawned = std::thread::Builder::new()
-                .name("verso-net".into())
-                .spawn(move || run_jobs(&*ops, &wifi, &shared, &waker, rx));
-            match spawned {
-                Ok(join) => {
-                    self.tx = Some(tx);
-                    self.join = Some(join);
-                }
-                Err(e) => {
-                    log::error!("starting the SSH thread: {e:#}");
-                    let mut shared = self.lock();
-                    let s = &mut shared.state;
-                    (s.probing, s.wifi_pending, s.ssh_pending) = (false, None, None);
-                    shared.errors.push("Couldn't switch Wi-Fi or SSH");
-                    return;
-                }
-            }
-        }
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(job);
-        }
-    }
-}
-
-impl Drop for DrawerWorker {
-    /// Lets a switch in progress finish (a few seconds at most), so SSH is
-    /// never left half-switched when Verso exits.
-    fn drop(&mut self) {
-        self.tx = None;
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
-        }
-    }
-}
-
-/// Switches to `on`, then to whatever was asked for meanwhile. One request at a
-/// time: the firmware reads as on until a queued "off" is done, so an "on"
-/// sent before then would seem to have finished at once.
-fn switch_bluetooth(ops: &dyn NetOps, shared: &Mutex<Shared>, waker: &Waker, mut on: bool) {
-    loop {
-        let result = ops.set_bluetooth(on);
-        if let Err(e) = &result {
-            log::error!("Bluetooth: {e:#}");
-        }
-        let bluetooth = ops.bluetooth_enabled();
-        let mut shared = shared.lock_unpoisoned();
-        if let Some(next) = shared.state.bluetooth_pending
-            && next != on
-        {
-            on = next;
-            continue;
-        }
-        if result.is_err() {
-            shared.errors.push(if on { "Couldn't turn Bluetooth on" } else { "Couldn't turn Bluetooth off" });
-        }
-        let s = &mut shared.state;
-        s.bluetooth_pending = None;
-        // A failed reading keeps the tile (and what it said).
-        s.bluetooth = bluetooth.or(s.bluetooth);
-        s.finished += 1;
-        break;
-    }
-    waker.wake();
-}
-
-fn run_jobs(ops: &dyn NetOps, wifi: &wifi::Keeper, shared: &Mutex<Shared>, waker: &Waker, rx: mpsc::Receiver<Job>) {
-    let lock = || shared.lock_unpoisoned();
-    for job in rx {
-        match job {
-            Job::Probe => {
-                let bluetooth = ops.bluetooth_enabled();
-                let ssh = ops.ssh_status();
-                let mut shared = lock();
-                let s = &mut shared.state;
-                s.probing = false;
-                if s.bluetooth_pending.is_none() {
-                    s.bluetooth = bluetooth.or(s.bluetooth);
-                }
-                if s.ssh_pending.is_none() {
-                    wifi.keep(ssh::SSH_HOLD, ssh.running);
-                    s.ssh = ssh;
-                }
-                s.finished += 1;
-            }
-            Job::WifiOff => {
-                // Stop SSH before losing the network. If stopping fails,
-                // leave Wi-Fi on so the server can still be reached and
-                // stopped (like Settings).
-                let mut error = None;
-                if ops.ssh_status().running
-                    && let Err(e) = ops.ssh_stop()
-                {
-                    log::error!("stopping SSH before Wi-Fi off: {e:#}");
-                    error = Some("Couldn't stop SSH. Wi-Fi left on.");
-                } else {
-                    // The keeper shows it pending from here on.
-                    wifi.set_manual(false);
-                }
-                let ssh = ops.ssh_status();
-                let mut shared = lock();
-                shared.errors.extend(error);
-                let s = &mut shared.state;
-                s.wifi_pending = None;
-                if s.ssh_pending.is_none() {
-                    s.ssh = ssh;
-                }
-                s.finished += 1;
-            }
-            Job::Ssh { on, hostname } => {
-                let result = if on { ops.ssh_start(&hostname) } else { ops.ssh_stop() };
-                let error = result.err().map(|e| {
-                    log::error!("SSH server: {e:#}");
-                    if on { "Couldn't start SSH" } else { "Couldn't stop SSH" }
-                });
-                let ssh = ops.ssh_status();
-                wifi.keep(ssh::SSH_HOLD, ssh.running);
-                let mut shared = lock();
-                shared.errors.extend(error);
-                let s = &mut shared.state;
-                s.ssh_pending = None;
-                s.ssh = ssh;
-                s.finished += 1;
-            }
-        }
-        waker.wake();
-    }
+    worker: Mutex<Option<WorkerThread>>,
 }
 
 /// The open drawer. Created when it opens and dropped when it closes.
@@ -786,11 +313,29 @@ pub struct TopDrawer {
     layout: DrawerLayout,
     light: Option<Slider>,
     warmth: Option<Slider>,
+    /// The Light row's Auto button: showing, pressed, and on or off.
+    /// `None` without an ambient light sensor (or a frontlight reading).
+    auto_button: Option<(bool, Press)>,
+    /// Where the Auto button sits (its rect in `place`).
+    auto_rect: Option<Rect>,
+    /// Its tap rect: `auto_rect` grown to at least a target (like a slider's).
+    auto_hit: Rect,
     /// Where a tap switches the light off and back on: the Light icon, made
     /// big enough to hit. Empty without a frontlight.
     light_icon: Rect,
     /// The sliders' top step on this model.
     range: LightRange,
+    /// The levels a tap on the Light or Warmth label restores: the last
+    /// nonzero level the reader left (or the drawer opened at). `None` until
+    /// one is known; the tap then uses half the range.
+    light_on: Option<u8>,
+    warmth_on: Option<u8>,
+    /// `Settings::light_on` as the drawer opened, so closing saves only a change.
+    saved_on: Option<KeptLight>,
+    /// The Light and Warmth rows' icon and label: taps there switch the row
+    /// off and back on.
+    switches: [Press; 2],
+    switch_hits: [Rect; 2],
     /// The saved tiles (`Settings::drawer_tiles`); `tiles` is what shows.
     chosen: Vec<Tile>,
     tiles: Vec<(Tile, Press)>,
@@ -811,6 +356,12 @@ pub struct TopDrawer {
     clock_due: Instant,
     /// The current touch started below the drawer.
     outside: bool,
+    /// Active UI locale.
+    l10n: L10n,
+    /// The network state when the current touch went down: a tile acts on
+    /// what the finger saw, even if a switch finished while it was held.
+    press_net: Option<NetState>,
+    ssh_recheck: SshRecheck,
     ssh_read_at: Instant,
     ssh_recheck_until: Instant,
 }

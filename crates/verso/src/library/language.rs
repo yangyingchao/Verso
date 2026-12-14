@@ -47,31 +47,15 @@ impl DetectedLanguage {
     }
 }
 
-/// The book language lookups use, by the trust order: a reliable detection,
-/// then the tagged language. (A dictionary set chosen for the book beats both;
-/// the script default comes after both. The dictionary sets apply those two.)
+/// The book's language, by the trust order: a reliable detection, then the
+/// tagged language. A tag that agrees with the detection wins, since its
+/// subtags say more (`zh-Hant`, `ku-Arab`). (A dictionary set chosen for
+/// the book beats both; the script default comes after both. The dictionary
+/// sets apply those two.)
 pub fn resolve(tag: &str, detected: Option<&DetectedLanguage>) -> String {
-    detected.and_then(DetectedLanguage::trusted).map_or_else(|| tag.to_owned(), str::to_owned)
-}
-
-/// The book's language for Book details: `German (detected; tagged English)`
-/// when a reliable detection and the tag differ.
-pub fn describe(tag: &str, detected: Option<&DetectedLanguage>) -> String {
-    let tag = tag.trim();
-    let tagged = normalize_language(tag);
-    let tag_name = if crate::dictionary::languages::language_name(&tagged) == tagged {
-        tag.to_owned()
-    } else {
-        crate::dictionary::languages::language_name(&tagged).to_owned()
-    };
     match detected.and_then(DetectedLanguage::trusted) {
-        Some(code) if code == tagged => tag_name,
-        Some(code) => {
-            let name = crate::dictionary::languages::language_name(code);
-            if tag.is_empty() { format!("{name} (detected)") } else { format!("{name} (detected; tagged {tag_name})") }
-        }
-        None if tag.is_empty() => "Unknown".into(),
-        None => tag_name,
+        Some(code) if normalize_language(tag) != code => code.to_owned(),
+        _ => tag.to_owned(),
     }
 }
 
@@ -260,8 +244,24 @@ struct Text {
     space: bool,
 }
 impl Text {
+    /// Bytes as `String::from_utf8_lossy` reads them, without the copy: one
+    /// text event can be a whole document.
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        for chunk in bytes.utf8_chunks() {
+            self.push(chunk.valid());
+            if !chunk.invalid().is_empty() {
+                self.push("\u{FFFD}");
+            }
+            if self.full() {
+                return;
+            }
+        }
+    }
     fn push(&mut self, s: &str) {
         for c in s.chars() {
+            if self.full() {
+                return;
+            }
             if c.is_whitespace() {
                 self.space = true;
             } else {
@@ -333,8 +333,8 @@ fn document_text<R: Read + Seek>(
                     text.space = true;
                 }
             }
-            Event::Text(e) if collecting => text.push(&String::from_utf8_lossy(&e)),
-            Event::CData(e) if collecting => text.push(&String::from_utf8_lossy(&e)),
+            Event::Text(e) if collecting => text.push_bytes(&e),
+            Event::CData(e) if collecting => text.push_bytes(&e),
             Event::GeneralRef(e) if collecting => {
                 let resolved = if e.is_char_ref() {
                     e.resolve_char_ref().ok().flatten().map(String::from)
@@ -470,6 +470,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn text_is_decoded_like_lossy_utf8_and_stops_at_the_sample_size() {
+        let mut text = Text::default();
+        text.push_bytes(b"caf\xC3\xA9  \xFF\xFEx");
+        assert_eq!(text.out, "café \u{FFFD}\u{FFFD}x");
+        let mut text = Text::default();
+        text.push_bytes(&[0xFF; 100_000]);
+        assert!(text.full() && text.out.len() < SAMPLE_LIMIT + 4, "{}", text.out.len());
+    }
+
+    #[test]
     fn size_limits_skip_large_documents_and_bound_reading() {
         let dir = tempfile::tempdir().unwrap();
         let big = GERMAN.repeat(10);
@@ -507,6 +517,8 @@ pub(crate) mod tests {
         assert_eq!(resolve("en", Some(&detected("de", true, DETECTOR_VERSION))), "de");
         assert_eq!(resolve("", Some(&detected("de", true, DETECTOR_VERSION))), "de");
         assert_eq!(resolve("en", Some(&detected("de", false, DETECTOR_VERSION))), "en");
+        // A tag that agrees keeps its subtags.
+        assert_eq!(resolve("zh-Hant", Some(&detected("zh", true, DETECTOR_VERSION))), "zh-Hant");
         // A result from an older detector is ignored and detected again.
         let old = detected("de", true, DETECTOR_VERSION - 1);
         assert_eq!(resolve("en", Some(&old)), "en");
@@ -515,23 +527,6 @@ pub(crate) mod tests {
         assert!(!needs_detection(Some(&detected("de", false, DETECTOR_VERSION))));
         // Short or mixed text is not reliable.
         assert!(!detect("Hallo").reliable);
-    }
-
-    #[test]
-    fn book_details_show_the_detected_and_tagged_language() {
-        let german = DetectedLanguage { code: "de".into(), reliable: true, version: DETECTOR_VERSION };
-        let unsure = DetectedLanguage { reliable: false, ..german.clone() };
-        for (tag, detected, expected) in [
-            ("en", Some(&german), "German (detected; tagged English)"),
-            ("", Some(&german), "German (detected)"),
-            ("de-DE", Some(&german), "German"),
-            ("en", Some(&unsure), "English"),
-            ("x-klingon", Some(&german), "German (detected; tagged x-klingon)"),
-            ("x-klingon", None, "x-klingon"),
-            ("", None, "Unknown"),
-        ] {
-            assert_eq!(describe(tag, detected), expected, "{tag} {detected:?}");
-        }
     }
 
     #[test]

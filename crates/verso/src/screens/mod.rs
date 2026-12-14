@@ -3,6 +3,7 @@
 //! Toasts are app-wide.
 
 pub mod books;
+pub mod catalog;
 pub mod contents;
 pub mod developer;
 pub mod dictionaries;
@@ -14,6 +15,7 @@ mod fit_tests;
 pub mod folder_choice;
 pub mod folders;
 pub mod footnote;
+pub mod format;
 pub mod gallery;
 pub mod get_dictionaries;
 pub mod koreader_import;
@@ -72,6 +74,8 @@ pub enum Action {
     /// Auto-rotate's mode changed (and was saved): start or stop following
     /// the sensor, or keep another side.
     AutoRotate(crate::store::AutoRotate),
+    /// Apply a saved background prelayout mode to the library under Settings.
+    PrelayoutChanged,
     /// Open the Top Drawer (quick settings) over this screen.
     OpenTopDrawer,
     /// Move the frontlight brightness this many steps, clamped to the
@@ -79,10 +83,25 @@ pub enum Action {
     Brightness(i8),
     /// Ask before leaving Verso, whatever "Confirm before exiting" says.
     AskExit,
+    /// Open Settings (the list when `None`, or a specific page).
+    OpenSettings(Option<settings::PageId>),
+    /// Open the user guide as a book, from Help: Settings pops back to the
+    /// Books screen, leaving any book open under it through the normal
+    /// leave path, and the guide opens there. If the guide is already the
+    /// open book, Settings just pops back to it.
+    OpenUserGuide,
+    /// Open a downloaded book from its catalogue sheet: the app pops back
+    /// to the Books screen and it opens the `Book` there. The carried
+    /// `Book` is the one `add_book` returned (or the library index's, for
+    /// a download recorded in an earlier session), because Books under
+    /// the catalogue hasn't taken the worker's new snapshot yet.
+    OpenBook(Box<crate::library::Book>),
     /// The interface font was saved: draw the interface in it (`None`:
     /// Inter). The app saves like on exit and rebuilds its screens as they
     /// were, keeping the open book's reader.
     UiFont(Option<crate::store::UiFont>),
+    /// The interface language changed: rebuild the screens in the new language.
+    Language,
 }
 
 /// What the screens were showing before the display turned, so the screens
@@ -93,6 +112,8 @@ pub enum Action {
 pub struct RelayoutState {
     /// The open book's id.
     pub open_book: Option<String>,
+    /// The open book's next-in-folder book, preserved across relayout.
+    pub next_book: Option<crate::library::Book>,
     /// Library (its saved folder and page) rather than Home.
     pub library_open: bool,
     /// The settings screens open over the other screens, bottom first.
@@ -142,6 +163,27 @@ pub trait Screen {
         false
     }
 
+    /// True for a screen with its own flash cadence (the reader's
+    /// `page_flash`): the app's `screen_flash` count skips it.
+    fn paces_flashes(&self) -> bool {
+        false
+    }
+
+    /// True once after the screen showed another page of a list without a
+    /// flash, which counts towards `screen_flash` like a screen change.
+    fn take_page_change(&mut self) -> bool {
+        false
+    }
+
+    /// Power or the prelayout setting changed, even under another screen.
+    fn update_prelayout(&mut self, _battery: Option<Battery>) {}
+
+    /// True while a drawing shows the current battery reading, so a battery
+    /// change redraws. The Top Drawer shows it on its own.
+    fn shows_live_battery(&self) -> bool {
+        true
+    }
+
     /// True in the states where a swipe down from the top edge opens the Top
     /// Drawer (no sheet, menu, keyboard or selection open). The app then
     /// cancels the touch this screen saw start.
@@ -152,6 +194,20 @@ pub trait Screen {
     /// The open book to show in the Top Drawer's header, if a book is open.
     fn top_drawer_book(&self) -> Option<TopDrawerBook> {
         None
+    }
+
+    /// Leaves an open book the way closing it does and opens the user guide
+    /// in its place (`Action::OpenUserGuide`); False, with the reader's
+    /// error shown, when saving the book failed and it stays open.
+    fn open_user_guide(&mut self, _cx: &mut EventCx) -> bool {
+        false
+    }
+
+    /// Opens `book` (`Action::OpenBook`): the app has popped back to this
+    /// screen, so Books opens the book the normal way. False where this
+    /// screen opens no books; the app then shows the book as gone.
+    fn open_book(&mut self, _book: &crate::library::Book, _cx: &mut EventCx) -> bool {
+        false
     }
 
     /// Runs an action from the Top Drawer's in-book header.
@@ -179,6 +235,14 @@ pub trait Screen {
     /// screen size (an interface font change), so the book isn't opened
     /// and laid out again.
     fn take_reader(&mut self) -> Option<books::KeptReader> {
+        None
+    }
+
+    /// The library index this screen already holds, for a screen opened
+    /// over it (Settings' *Save books to*). Shared, never cloned, and
+    /// never waited on: `None` where no index is held yet, so the caller
+    /// falls back to the library folders alone.
+    fn library_snapshot(&self) -> Option<std::sync::Arc<crate::library::LibraryIndex>> {
         None
     }
 
@@ -305,6 +369,7 @@ pub struct EventCx<'a> {
     /// only for cadence (whether a cleanup flash is worth it); the waveform
     /// is `plan_refresh`'s choice.
     pub dark: bool,
+    pub l10n: crate::i18n::L10n,
     pub(crate) toast: &'a mut Option<Toast>,
     pub(crate) forced: &'a mut Vec<Update>,
     pub(crate) needs_redraw: &'a mut bool,

@@ -1,13 +1,39 @@
 //! Opening books, the reader's replies and return, reading states, library
 //! warm-up and background pre-layout.
 use super::*;
+use crate::platform::Battery;
+use crate::store::PrelayoutMode;
+
+pub(super) fn prelayout_allowed(mode: PrelayoutMode, battery: Option<Battery>) -> bool {
+    match mode {
+        PrelayoutMode::Automatic => battery.is_none_or(|b| b.charging || b.percent >= PRELAYOUT_MIN_BATTERY),
+        PrelayoutMode::ChargingOnly => battery.is_some_and(|b| b.charging),
+        PrelayoutMode::Off => false,
+    }
+}
 
 impl Books {
+    fn listed_books(&self) -> impl Iterator<Item = &Book> {
+        self.shown_books().chain(self.home.books.iter().map(|e| &e.book))
+    }
     pub(super) fn book(&self, id: &str) -> Option<&Book> {
-        self.books
-            .iter()
-            .find(|b| b.id == id)
-            .or_else(|| self.home.books.iter().find(|e| e.book.id == id).map(|e| &e.book))
+        self.listed_books().find(|b| b.id == id)
+    }
+    /// Match `book`'s first hit, with the full index as a fallback only for
+    /// Mark all. Each dispatch borrows the current paths afresh.
+    pub(super) fn batch_books<'a>(&'a self, count: usize, fallback: &'a [Book]) -> impl Fn(&str) -> Option<&'a Book> {
+        let indexed = (count > 1).then(|| {
+            let mut by_id = HashMap::with_capacity(self.books.len().max(fallback.len()));
+            // Only the full index gives the last duplicate precedence.
+            for book in self.listed_books().chain(fallback.iter().rev()) {
+                by_id.entry(book.id.as_str()).or_insert(book);
+            }
+            by_id
+        });
+        move |id| match &indexed {
+            Some(by_id) => by_id.get(id).copied(),
+            None => self.book(id).or_else(|| fallback.iter().rfind(|b| b.id == id)),
+        }
     }
     /// Home entries are display summaries: use the full index when opening a
     /// reader so language and other source metadata reach its lookup session.
@@ -34,11 +60,18 @@ impl Books {
             return;
         }
         let Some(book) = self.reading_book(&id) else { return };
-        self.open_book(book, cx.theme);
+        if let Err(e) = self.open_book(book, cx.theme) {
+            open_failed(&e, cx);
+        }
     }
     /// The open book's id.
     pub fn open_book_id(&self) -> Option<&str> {
         self.reader.as_ref().map(Reader::book_id)
+    }
+    /// The open reader, for tests presenting a page without the book thread.
+    #[cfg(test)]
+    pub(crate) fn reader_mut(&mut self) -> Option<&mut Reader> {
+        self.reader.as_mut()
     }
     /// Library (a folder and page) rather than Home, under any open book.
     pub fn is_in_library(&self) -> bool {
@@ -60,11 +93,19 @@ impl Books {
         let Some(id) = &state.open_book else { return };
         if let Some(KeptReader { mut reader, path }) = kept.filter(|k| k.reader.book_id() == id) {
             self.library.pause(true);
-            self.thumbnails.clear();
+            self.clear_thumbnails();
             self.generation = self.generation.max(reader.generation());
-            reader.interface_changed();
+            reader.interface_changed(t);
             self.reader = Some(reader);
             self.reader_path = Some(path);
+            self.fill_reader_next_book();
+            return;
+        }
+        // The guide is outside the library: opened again by its path.
+        if crate::guide::is(id) {
+            if let Err(e) = self.open_guide(t) {
+                log::warn!("not reopening the guide: {e:#}");
+            }
             return;
         }
         // A book opened from search or another page isn't displayed now.
@@ -75,7 +116,18 @@ impl Books {
             .or_else(|| self.pending.as_ref().and_then(|snapshot| find(&snapshot.index)))
             .or_else(|| find(&self.store.library()));
         match book {
-            Some(book) => self.open_book(book, t),
+            Some(book) => {
+                if let Err(e) = self.open_book(book, t) {
+                    log::warn!("not reopening book {id}: {e:#}");
+                    return;
+                }
+                if self.complete_index().is_none()
+                    && let Some(next) = &state.next_book
+                    && let Some(reader) = &mut self.reader
+                {
+                    reader.next_book(Some(next.clone()));
+                }
+            }
             None => log::warn!("book {id} to reopen is gone"),
         }
     }
@@ -103,23 +155,86 @@ impl Books {
                 metadata_pending: false,
             },
             t,
-        );
-        Ok(())
+        )
     }
-    pub(super) fn open_book(&mut self, book: Book, t: &Theme) {
+    /// Opens the user guide, which stays out of Home, the opened order,
+    /// statistics and the sleep cover (`crate::guide`).
+    pub fn open_guide(&mut self, t: &Theme) -> anyhow::Result<()> {
+        self.open_book(crate::guide::book(), t)
+    }
+    /// The Help row's way to the guide (`Action::OpenUserGuide`): a book
+    /// open here is left through the normal leave path — its reader closes
+    /// (flushing its position and sending the worker `Close`) and
+    /// `returned` runs — then the guide opens. False when saving the book
+    /// failed: it stays open, where Settings returns to it.
+    pub fn leave_for_guide(&mut self, cx: &mut EventCx) -> bool {
+        if let Some(reader) = &mut self.reader
+            && let Err(e) = reader.close()
+        {
+            let message = e.to_string();
+            cx.toast(message, None);
+            return false;
+        }
+        if self.reader.is_some() {
+            self.returned(cx);
+        }
+        if let Err(e) = self.open_guide(cx.theme) {
+            open_failed(&e, cx);
+        }
+        cx.refresh(self.screen, RefreshMode::Clean);
+        true
+    }
+    /// A catalogue sheet's *Open* (`Action::OpenBook`): the carried
+    /// `Book` opens the normal way — `open_book` sends `Command::Open`,
+    /// and the book thread's `prelayout.before_open` runs before the
+    /// layout — without waiting for this screen's snapshot to catch up
+    /// with the download. True once the reader is in; False (with the
+    /// reason toasted) when it couldn't be read in, so the app pops back
+    /// to the catalogue instead.
+    pub(super) fn open_downloaded(&mut self, book: &Book, cx: &mut EventCx) -> bool {
+        if let Some(error) = &self.engine_error {
+            cx.toast(error.clone(), None);
+            return false;
+        }
+        match self.open_book(book.clone(), cx.theme) {
+            Ok(()) => {
+                cx.refresh(self.screen, RefreshMode::Clean);
+                true
+            }
+            Err(e) => {
+                open_failed(&e, cx);
+                false
+            }
+        }
+    }
+    /// Opens `book` in a reader, or fails without opening when its saved
+    /// state can't be read: a passing read error must not open it at the
+    /// start, whose first presented page would then be saved over its place.
+    pub(super) fn open_book(&mut self, book: Book, t: &Theme) -> anyhow::Result<()> {
+        // Only an unreadable record is an error; one that doesn't parse is
+        // set aside (lost either way) and the book opens fresh.
+        let saved = self.store.book_state_to_edit(&book.id)?.unwrap_or_default();
         let id = book.id.clone();
         let path = book.path.clone();
         let annotation_book = book.clone();
-        self.store.select_home_book(&book);
+        let guide = crate::guide::is(&id);
+        if !guide {
+            self.store.select_home_book(&book);
+        }
         self.save_navigation();
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_touched.insert(id.clone());
+        if !guide {
+            self.library.prepare_sleep_cover(book.clone());
+        }
         self.library.pause(true);
-        self.thumbnails.clear();
+        self.clear_thumbnails();
         let settings = self.store.settings();
+        let font_hinting = settings.font_hinting;
         self.worker.set_dark(settings.dark_mode);
-        let (layout, typography, page) = self.open_settings(&settings, t);
-        let saved = self.store.book(&id);
+        let (mut layout, typography, page) = self.open_settings(&settings, t);
+        let language = crate::library::language::resolve(&book.metadata.language, saved.language.as_ref());
+        layout.shaping = crate::document::effective_shaping(layout.shaping, &language, &book.metadata.title);
         self.generation += 1;
         self.reader = Some(Reader::new(
             self.screen,
@@ -127,37 +242,51 @@ impl Books {
             self.store.clone(),
             id,
             self.generation,
-            settings.clone(),
+            settings,
             self.fonts.clone(),
             saved.position.clone(),
         ));
         self.reader_path = Some(path.clone());
         self.reader.as_mut().unwrap().annotations(annotation_book, &saved);
         self.reader.as_mut().unwrap().reading_speed(saved.reading_speed, self.store.reading_speed());
+        let raw_progress = saved.raw_progress();
         self.reader.as_mut().unwrap().detected_language(saved.language);
-        // The end-of-book sheet's Next, from an index already in memory: the
-        // reader would otherwise read the library on the UI thread.
-        let index = if self.browsing_ready {
-            Some(&self.index)
-        } else {
-            self.pending.as_ref().filter(|s| !s.partial).map(|s| &s.index)
-        };
-        if let Some(index) = index {
-            let next = crate::document::prelayout::next_in_folder(index, &path).cloned();
-            self.reader.as_mut().unwrap().next_book(next);
-        }
+        // The end-of-book sheet's Next, from an index already in memory; if no
+        // complete snapshot has arrived yet, `receive` fills it when one does.
+        self.fill_reader_next_book();
         self.reader.as_mut().unwrap().saved_pdf_view(saved.pdf.clone());
+        self.reader.as_mut().unwrap().hide_notes(saved.hide_notes);
+        self.reader.as_mut().unwrap().hidden_sections(saved.hidden_sections.clone());
+        self.reader.as_mut().unwrap().reading_mark(saved.reading_mark.clone());
+        self.worker.send(Command::Hinting(font_hinting));
         self.worker.send(Command::Open {
             generation: self.generation,
             path,
-            language: book.metadata.language.clone(),
+            language,
             layout,
             typography,
             page,
             position: saved.position,
-            progress: saved.progress,
+            progress: raw_progress,
             pdf: saved.pdf,
         });
+        Ok(())
+    }
+    fn complete_index(&self) -> Option<&LibraryIndex> {
+        if self.browsing_ready {
+            Some(&self.index)
+        } else {
+            self.pending.as_ref().filter(|s| !s.partial).map(|s| s.index.as_ref())
+        }
+    }
+    pub(super) fn fill_reader_next_book(&mut self) {
+        let (Some(path), Some(index)) = (self.reader_path.as_deref(), self.complete_index()) else {
+            return;
+        };
+        let next = crate::document::prelayout::next_in_folder(index, path).cloned();
+        if let Some(reader) = &mut self.reader {
+            reader.next_book(next);
+        }
     }
     /// What a book opens with. Background pre-layout uses the same, so the
     /// layout it caches is the one the reader asks for.
@@ -208,14 +337,29 @@ impl Books {
             return;
         }
         let started = std::time::Instant::now();
-        let page: Vec<Book> = self.grid.cells().into_iter().filter_map(|(i, _)| self.grid_book(i).cloned()).collect();
-        let (mut reads, mut listed) = load_states(&self.store, &mut self.states, &mut self.states_loaded, &page);
+        let lead = self.lead();
+        let books = &self.books;
+        let index = &self.index.books;
+        let (mut reads, mut listed) = load_states(
+            &self.store,
+            &mut self.states,
+            &mut self.states_loaded,
+            self.grid
+                .cells()
+                .into_iter()
+                .filter_map(|(i, _)| i.checked_sub(lead).and_then(|j| books.get(index, j)).map(|b| b.id.as_str())),
+        );
         if !self.states_loaded {
-            let missing = self.books.iter().filter(|b| !self.states.contains_key(&b.id)).count();
+            let missing = self.shown_books().filter(|b| !self.states.contains_key(&b.id)).count();
             if missing > LISTED_STATES {
                 self.request_states(missing);
             } else {
-                let rest = load_states(&self.store, &mut self.states, &mut self.states_loaded, &self.books);
+                let rest = load_states(
+                    &self.store,
+                    &mut self.states,
+                    &mut self.states_loaded,
+                    self.books.iter(&self.index.books).map(|b| b.id.as_str()),
+                );
                 (reads, listed) = (reads + rest.0, listed || rest.1);
             }
         }
@@ -305,6 +449,9 @@ impl Books {
                 self.states_loaded = true;
             }
         }
+        if !warm.states_complete && self.states_seq == Some(warm.seq) {
+            self.states_seq = None;
+        }
         if let Some(ranks) = warm.opened_ranks.take()
             && !self.opened_touched
             && !self.previews.has_order()
@@ -353,11 +500,11 @@ impl Books {
     }
     pub(super) fn start_prelayout(&mut self, cx: &EventCx) {
         self.prelayout_due = false;
-        if cx.battery.is_some_and(|b| b.percent < PRELAYOUT_MIN_BATTERY && !b.charging) {
-            log::info!("prelayout: skipped on low battery");
+        let settings = self.store.settings();
+        if !prelayout_allowed(settings.prelayout, cx.battery) {
             return;
         }
-        let (layout, typography, page) = self.open_settings(&self.store.settings(), cx.theme);
+        let (layout, typography, page) = self.open_settings(&settings, cx.theme);
         self.worker.send(Command::Prelayout { layout, typography, page });
     }
     /// A book thread reply for the open reader. A book that didn't open
@@ -385,25 +532,33 @@ impl Books {
         // Only the reader writes reading state while it is open, so its book
         // is the only cached state that can be stale.
         self.reader_path = None;
+        let mut guide = false;
         if let Some(r) = self.reader.take() {
             self.generation = r.generation();
             let id = r.book_id();
+            guide = crate::guide::is(id);
             self.set_book_state(id.to_owned(), self.store.book(id));
             // The book now leads the opened order, unless it already did.
-            if !self.previews.leads(id) {
+            if !guide && !self.previews.leads(id) {
                 self.previews.forget_order();
                 self.opened_touched = true;
             }
         }
         // The reader is dropped, which joined its writer: the summary is current.
-        self.reload_stats_card();
-        self.apply_pending(cx);
-        self.refresh(cx.theme);
+        if !guide {
+            self.reload_stats_card();
+        }
+        if !self.apply_pending(cx) {
+            self.refresh(cx.theme);
+        }
         self.save_navigation();
         // The end-of-book sheet's Next and Home.
         match leave {
             // The old page stays up until the next book's first page.
-            Leave::Next(book) => return self.open_book(*book, cx.theme),
+            Leave::Next(book) => match self.open_book(*book, cx.theme) {
+                Ok(()) => return,
+                Err(e) => open_failed(&e, cx),
+            },
             Leave::Home if !self.is_home() => {
                 self.open_home(cx);
                 if self.is_home() {
@@ -416,23 +571,23 @@ impl Books {
     }
 }
 
-/// Caches the reading states of `books`. Returns the records read and whether
+/// Caches the reading states of `ids`. Returns the records read and whether
 /// the state directory was listed. Once a listing succeeds (`states_loaded`),
 /// only saved records stay in `states` and absent ids are known to be default.
-pub(super) fn load_states(
+pub(super) fn load_states<'a>(
     store: &Store,
     states: &mut HashMap<String, BookState>,
     states_loaded: &mut bool,
-    books: &[Book],
+    ids: impl IntoIterator<Item = &'a str>,
 ) -> (usize, bool) {
     if *states_loaded {
         return (0, false);
     }
-    let mut missing: Vec<_> = books.iter().map(|b| b.id.as_str()).filter(|id| !states.contains_key(*id)).collect();
+    let mut missing: Vec<_> = ids.into_iter().filter(|id| !states.contains_key(*id)).collect();
     missing.sort_unstable();
     missing.dedup();
     if missing.len() > LISTED_STATES
-        && let Some(saved) = store.book_state_ids()
+        && let Some(saved) = store.saved_book_ids().into_set()
     {
         let mut reads = 0;
         for id in saved {
@@ -450,6 +605,12 @@ pub(super) fn load_states(
         states.insert(id.to_owned(), store.book(id));
     }
     (reads, false)
+}
+
+/// A book whose saved state couldn't be read stays closed (`open_book`).
+fn open_failed(e: &anyhow::Error, cx: &mut EventCx) {
+    log::warn!("not opening the book: {e:#}");
+    cx.toast(cx.l10n.t("library-open-state-unreadable"), None);
 }
 
 /// The open book's reader and file, carried through a rebuild at the same

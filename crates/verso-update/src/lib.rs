@@ -5,6 +5,7 @@
 //! stages with it; `verso-release` (the `release` feature) writes releases.
 mod catalog;
 pub mod check;
+pub mod files;
 pub mod launcher;
 mod manifest;
 #[cfg(feature = "release")]
@@ -15,13 +16,14 @@ mod version;
 
 pub use catalog::{
     CATALOG_FORMAT, Catalog, Languages, MAX_CATALOG_BYTES, MAX_PACK_DOWNLOAD, MAX_PACK_UNPACKED, MAX_PACKS, Pack,
+    is_pack_id,
 };
 pub use manifest::{
     Archive, Component, FORMAT, FileEntry, INSTALLED_PATH, Installed, InstalledComponent, MAX_MANIFEST_BYTES,
     MAX_NOTES, MAX_SIGNATURE_BYTES, MODE_EXEC, MODE_FILE, Manifest, component_hash, is_safe_path, sha256_hex,
 };
 pub use sign::{
-    catalog_keys, catalog_trusted_comment, release_key_names, release_keys, trusted_comment, verify_catalog,
+    Platform, catalog_keys, catalog_trusted_comment, release_key_names, release_keys, trusted_comment, verify_catalog,
     verify_manifest,
 };
 pub use version::{ParseVersionError, Version};

@@ -1,10 +1,16 @@
 //! The touchscreen, read straight from the Linux input device (evdev).
 //!
-//! What its events mean is in `platform/touch.rs`.
+//! What its events mean is in `platform/touch.rs`; what each device is for,
+//! from its capability bits, in `platform/input_scan.rs`.
 //!
-//! Page-turn buttons (Oasis) and remotes are separate key devices
-//! (`KeySource`), read alongside. Remotes come and go: `watch` follows
-//! `/dev/input` with inotify. Their rules are in `platform/remote.rs`.
+//! Page-turn buttons (Oasis, Kobo) and remotes are separate key devices
+//! (`KeySource`), read alongside. On a Kobo the device with the buttons also
+//! carries the gyro's reports, which become `Event::Turned` while
+//! auto-rotate is on, and the power button and the sleep cover, which go
+//! to the Kobo's sleep machine. A Kindle's frame double-tap device
+//! (`remote::FRAME_TAP`) is one more key source, grabbed like the buttons
+//! so the paused Kindle UI doesn't turn its own pages. Remotes come and go: `watch` follows `/dev/input`
+//! with inotify. Their rules are in `platform/remote.rs`.
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::CStr;
@@ -18,22 +24,23 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
+use crate::platform::input_scan::{self, Caps, KEY_BYTES, KEY_F1, KEY_H, KEY_POWER, KeyBits, MSC_RAW, RotationMap};
 use crate::platform::remote::{self, Gate, Kind};
 use crate::platform::touch::{
-    ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_SLOT, BTN_TOUCH, Decoder, MAX_SLOTS, Mapping,
+    ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_SLOT, BTN_TOUCH, Decoder, MAX_SLOTS, Mapping, Protocol,
 };
-use crate::platform::{Event, KeyAction, Orientation, PageButtons, Unsupported};
+use crate::platform::{Event, KeyAction, KeyFrom, Orientation, PageButtons, Unsupported};
 
 // Event types and codes from <linux/input-event-codes.h>.
 const EV_KEY: u16 = 0x01;
 const EV_ABS: u16 = 0x03;
+const EV_MSC: u16 = 0x04;
 const KEY_VOLUMEDOWN: u16 = 114;
-const KEY_POWER: u16 = 116;
 
 /// `struct input_event` on 32-bit ARM: the timestamp is two `long`s.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub(super) struct InputEvent {
+pub(in crate::platform) struct InputEvent {
     sec: libc::c_long,
     usec: libc::c_long,
     pub kind: u16,
@@ -44,7 +51,7 @@ pub(super) struct InputEvent {
 /// `struct input_absinfo`.
 #[repr(C)]
 #[derive(Default, Debug)]
-pub(super) struct AbsInfo {
+pub(in crate::platform) struct AbsInfo {
     pub value: i32,
     pub minimum: i32,
     pub maximum: i32,
@@ -72,11 +79,18 @@ const fn eviocgbit_abs(len: u32) -> u32 {
 const fn eviocgbit_key(len: u32) -> u32 {
     ioc(IOC_READ, 0x20 + EV_KEY as u32, len)
 }
+const fn eviocgbit_msc(len: u32) -> u32 {
+    ioc(IOC_READ, 0x20 + EV_MSC as u32, len)
+}
 const fn eviocgabs(axis: u16) -> u32 {
     ioc(IOC_READ, 0x40 + axis as u32, size_of::<AbsInfo>() as u32)
 }
 const EVIOCGKEY: u32 = ioc(IOC_READ, 0x18, KEY_BYTES as u32);
 const EVIOCGRAB: u32 = ioc(IOC_WRITE, 0x90, size_of::<libc::c_int>() as u32);
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+const EVIOCGREP: u32 = ioc(IOC_READ, 0x03, size_of::<[libc::c_uint; 2]>() as u32);
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+const EVIOCSREP: u32 = ioc(IOC_WRITE, 0x03, size_of::<[libc::c_uint; 2]>() as u32);
 
 pub struct TouchInput {
     file: File,
@@ -87,23 +101,24 @@ pub struct TouchInput {
 }
 
 impl TouchInput {
-    fn from_file(file: File, path: &Path, map: Mapping) -> Result<Self> {
+    /// `protocol`: the model's, or `None` to go by whether the panel has slots.
+    fn from_file(file: File, path: &Path, map: Mapping, caps: &Caps, protocol: Option<Protocol>) -> Result<Self> {
         let fd = file.as_raw_fd();
         let name = device_name(fd);
         let x = abs_info(fd, ABS_MT_POSITION_X)?;
         let y = abs_info(fd, ABS_MT_POSITION_Y)?;
-        // Exclusive grab: the paused Kindle UI must not collect our taps.
+        // Exclusive grab: the paused Kindle UI (or Nickel) must not collect our taps.
         // The kernel releases it automatically if we exit or crash.
         // SAFETY: EVIOCGRAB takes an int argument by value.
         if unsafe { libc::ioctl(fd, EVIOCGRAB as _, 1 as libc::c_int) } < 0 {
             bail!("can't grab {}: {}", path.display(), std::io::Error::last_os_error());
         }
-        let slotted = abs_bits(fd).is_some_and(|bits| has_abs(&bits, ABS_MT_SLOT));
+        let protocol = protocol.unwrap_or(Protocol::from_slots(caps.slotted()));
         let mut input = Self {
             file,
             path: path.display().to_string(),
             device_name: name,
-            touches: Decoder::new(map, (x.minimum, x.maximum), (y.minimum, y.maximum), slotted),
+            touches: Decoder::new(map, (x.minimum, x.maximum), (y.minimum, y.maximum), protocol),
             buf: vec![InputEvent::default(); 64],
         };
         input.reset_contacts();
@@ -111,9 +126,9 @@ impl TouchInput {
     }
 
     pub fn summary(&self) -> String {
-        let Decoder { map, x_range, y_range, slotted, .. } = &self.touches;
+        let Decoder { map, x_range, y_range, protocol, .. } = &self.touches;
         format!(
-            "{} ({}), x {}..{}, y {}..{}, swap={}, mirror_x={}, mirror_y={}, slots={slotted}",
+            "{} ({}), x {}..{}, y {}..{}, swap={}, mirror_x={}, mirror_y={}, protocol={protocol:?}",
             self.path,
             self.device_name,
             x_range.0,
@@ -205,6 +220,20 @@ pub struct KeySource {
     can_grab: bool,
     grabbed: bool,
     has_volume_down: bool,
+    /// A Kobo gyro's reports on this device, and how to read them.
+    gyro: Option<&'static RotationMap>,
+    /// Send the gyro's turns (auto-rotate is on).
+    pub rotate: bool,
+    /// The way the gyro last said the device is held.
+    pub held: Option<Orientation>,
+    /// A Kobo's power button and sleep cover on this device: their presses
+    /// go to `system` for the sleep machine (`kobo_sleep.rs`).
+    power: bool,
+    cover: bool,
+    pub system: VecDeque<SystemKey>,
+    /// The key repeat (delay, period) while it is switched off for sleep.
+    #[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+    saved_repeat: Option<[libc::c_uint; 2]>,
     counts: Counts,
     buf: Vec<InputEvent>,
 }
@@ -226,6 +255,13 @@ pub enum Remote {
     Page(KeyAction),
 }
 
+/// A Kobo's power button (`true`: down) or sleep cover (`true`: closed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemKey {
+    Power(bool),
+    Cover(bool),
+}
+
 /// The `Gate`'s id for the local port; devices count up from 1.
 pub const PORT_ID: u32 = 0;
 static NEXT_ID: AtomicU32 = AtomicU32::new(PORT_ID + 1);
@@ -241,8 +277,29 @@ fn event_paths() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-pub(super) fn open_device(path: &Path) -> std::io::Result<File> {
+pub(in crate::platform) fn open_device(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC).open(path)
+}
+
+/// The `/dev/input` device sysfs names `name`, found without opening any.
+#[cfg(feature = "kindle")]
+pub fn find_named(name: &str) -> Option<PathBuf> {
+    event_paths().ok()?.into_iter().find(|path| sysfs_name_bus(path).is_some_and(|(n, _)| n == name))
+}
+
+/// Opens and grabs the frame's double-tap device at `path`; `None`
+/// (logged) when it can't be opened or isn't one.
+#[cfg(feature = "kindle")]
+pub fn open_frame_tap(path: &Path) -> Option<KeySource> {
+    let file = open_device(path).map_err(|e| log::warn!("{}: can't open: {e}", path.display())).ok()?;
+    let Some(mut source) = KeySource::from_file(file, path, None).filter(|s| s.kind == Kind::FrameTap) else {
+        log::warn!("{}: {} without its double-tap key", path.display(), remote::FRAME_TAP);
+        return None;
+    };
+    if let Err(e) = source.grab(true) {
+        log::warn!("{e:#}");
+    }
+    Some(source)
 }
 
 /// Scans `/dev/input/event*` once to find the touchscreen and, when requested,
@@ -258,10 +315,11 @@ pub fn open(map: Mapping, layout: Option<PageButtons>) -> Result<(TouchInput, Op
             break;
         }
         let Ok(file) = open_device(&path) else { continue };
-        let fd = file.as_raw_fd();
-        if has_mt_position(fd) {
+        let caps = read_caps(file.as_raw_fd());
+        if caps.roles().touchscreen {
             if touch.is_none() {
-                touch = Some(TouchInput::from_file(file, &path, map.take().expect("touch opened once"))?);
+                let map = map.take().expect("touch opened once");
+                touch = Some(TouchInput::from_file(file, &path, map, &caps, None)?);
             }
             continue;
         }
@@ -276,6 +334,44 @@ pub fn open(map: Mapping, layout: Option<PageButtons>) -> Result<(TouchInput, Op
     }
     let touch = touch.ok_or_else(|| Unsupported("no touchscreen found in /dev/input".into()))?;
     Ok((touch, buttons))
+}
+
+/// Scans every `/dev/input/event*` on a Kobo, logging what each device is
+/// for (`input_scan`). Opens the touchscreen, read by the model's
+/// `protocol` (`None`: by its slots), and the devices with page buttons or,
+/// when the model has a `gyro`, its reports, and the power button and the
+/// sleep cover.
+#[cfg(feature = "kobo")]
+pub fn open_kobo(
+    map: Mapping,
+    protocol: Option<Protocol>,
+    gyro: Option<&'static RotationMap>,
+) -> Result<(TouchInput, Vec<KeySource>)> {
+    let mut touch: Option<TouchInput> = None;
+    let mut keys = Vec::new();
+    let mut map = Some(map);
+    for path in event_paths()? {
+        let file = match open_device(&path) {
+            Ok(file) => file,
+            Err(e) => {
+                log::info!("input device {}: can't open: {e}", path.display());
+                continue;
+            }
+        };
+        let caps = read_caps(file.as_raw_fd());
+        let roles = caps.roles();
+        log::info!("input device {} ({}): {}", path.display(), device_name(file.as_raw_fd()), roles.describe());
+        if roles.touchscreen {
+            if touch.is_none() {
+                let map = map.take().expect("touch opened once");
+                touch = Some(TouchInput::from_file(file, &path, map, &caps, protocol)?);
+            }
+        } else if roles.page_keys || (roles.rotation && gyro.is_some()) || roles.power || roles.cover {
+            keys.push(KeySource::kobo(file, &path, &caps, roles, gyro));
+        }
+    }
+    let touch = touch.ok_or_else(|| Unsupported("no touchscreen found in /dev/input".into()))?;
+    Ok((touch, keys))
 }
 
 /// Sends every remote there is and every one that appears later, until the
@@ -312,11 +408,37 @@ pub fn watch(held: &[&str], mut found: impl FnMut(KeySource)) {
         }
         // A new device isn't ready at once: udev sets its permissions, and
         // Bluetooth devices get their address (which `mapper_binds` needs) late.
-        for delay in [500, 2000] {
+        for (i, delay) in [500, 2000].into_iter().enumerate() {
             std::thread::sleep(Duration::from_millis(delay));
+            if i == 0 {
+                // These scans cover what arrived meanwhile; later events start
+                // another round.
+                drain(&notify, &mut events);
+            }
             scan(&mut seen, &mut found);
         }
     }
+}
+
+/// Reads the inotify events waiting, without blocking.
+fn drain(notify: &File, buf: &mut [u8]) {
+    let mut pfd = libc::pollfd { fd: notify.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: one initialized pollfd backed by a live descriptor; the buffer
+    // is as long as passed.
+    while unsafe { libc::poll(&mut pfd, 1, 0) } > 0 && pfd.revents & libc::POLLIN != 0 {
+        if unsafe { libc::read(pfd.fd, buf.as_mut_ptr().cast(), buf.len()) } <= 0 {
+            break;
+        }
+    }
+}
+
+/// A device's name and bus from sysfs, to skip opening one that can't be a
+/// remote; `None` if sysfs doesn't say.
+fn sysfs_name_bus(path: &Path) -> Option<(String, u16)> {
+    let device = Path::new("/sys/class/input").join(path.file_name()?).join("device");
+    let name = std::fs::read_to_string(device.join("name")).ok()?;
+    let bus = std::fs::read_to_string(device.join("id/bustype")).ok()?;
+    Some((name.trim_end().to_owned(), u16::from_str_radix(bus.trim(), 16).ok()?))
 }
 
 fn scan(seen: &mut HashMap<PathBuf, (u64, u64)>, found: &mut impl FnMut(KeySource)) {
@@ -330,6 +452,13 @@ fn scan(seen: &mut HashMap<PathBuf, (u64, u64)>, found: &mut impl FnMut(KeySourc
         if seen.get(&path) == Some(&id) {
             continue;
         }
+        if let Some((name, bus)) = sysfs_name_bus(&path)
+            && !remote::may_classify(&name, bus)
+        {
+            seen.insert(path.clone(), id);
+            log::info!("input device {}: {name}", path.display());
+            continue;
+        }
         let file = match open_device(&path) {
             Ok(file) => file,
             Err(e) => {
@@ -339,7 +468,7 @@ fn scan(seen: &mut HashMap<PathBuf, (u64, u64)>, found: &mut impl FnMut(KeySourc
         };
         seen.insert(path.clone(), id);
         log::info!("input device {}: {}", path.display(), device_name(file.as_raw_fd()));
-        if has_mt_position(file.as_raw_fd()) {
+        if read_caps(file.as_raw_fd()).roles().touchscreen {
             continue;
         }
         if let Some(source) = KeySource::from_file(file, &path, None) {
@@ -389,12 +518,51 @@ impl KeySource {
             file,
             path: path.display().to_string(),
             device_name,
-            can_grab: kind == Kind::Buttons && !keys.has(KEY_POWER),
+            can_grab: matches!(kind, Kind::Buttons | Kind::FrameTap) && !keys.has(KEY_POWER),
             grabbed: false,
             has_volume_down: keys.has(KEY_VOLUMEDOWN),
+            gyro: None,
+            rotate: false,
+            held: None,
+            power: false,
+            cover: false,
+            system: VecDeque::new(),
+            saved_repeat: None,
             counts: Counts::default(),
             buf: vec![InputEvent::default(); 16],
         })
+    }
+
+    /// A Kobo's own device with page buttons, gyro reports, the power button
+    /// or the sleep cover.
+    #[cfg(feature = "kobo")]
+    fn kobo(
+        file: File,
+        path: &Path,
+        caps: &Caps,
+        roles: input_scan::Roles,
+        gyro: Option<&'static RotationMap>,
+    ) -> Self {
+        Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            kind: Kind::Buttons,
+            layout: roles.page_keys.then_some(PageButtons::Named),
+            device_name: device_name(file.as_raw_fd()),
+            file,
+            path: path.display().to_string(),
+            can_grab: !caps.keys.has(KEY_POWER),
+            grabbed: false,
+            has_volume_down: false,
+            gyro: gyro.filter(|_| roles.rotation),
+            rotate: false,
+            held: None,
+            power: roles.power,
+            cover: roles.cover,
+            system: VecDeque::new(),
+            saved_repeat: None,
+            counts: Counts::default(),
+            buf: vec![InputEvent::default(); 16],
+        }
     }
 
     fn bound_in_mapper(&self) -> bool {
@@ -425,12 +593,16 @@ impl KeySource {
 
     /// For the log (`report.sh` picks lines by it).
     pub fn label(&self) -> String {
-        let what = if self.is_remote() { "remote" } else { "page buttons" };
+        let what = match self.kind {
+            Kind::Buttons => "page buttons",
+            Kind::FrameTap => "double-tap",
+            Kind::Virtual | Kind::Remote => "remote",
+        };
         format!("{what} {}", self.device_name)
     }
 
     pub fn is_remote(&self) -> bool {
-        self.kind != Kind::Buttons
+        matches!(self.kind, Kind::Virtual | Kind::Remote)
     }
 
     pub fn fd(&self) -> RawFd {
@@ -447,14 +619,15 @@ impl KeySource {
         }
         // SAFETY: EVIOCGRAB takes an int argument by value.
         if unsafe { libc::ioctl(self.fd(), EVIOCGRAB as _, i32::from(grab)) } < 0 {
-            bail!("can't change the page buttons' grab: {}", std::io::Error::last_os_error());
+            bail!("can't change the grab of {}: {}", self.label(), std::io::Error::last_os_error());
         }
         self.grabbed = grab;
         Ok(())
     }
 
     /// Reads everything available (without blocking) and queues a key
-    /// event for each page-key press. Releases and auto-repeat are ignored.
+    /// event for each page-key press. Releases and auto-repeat are ignored,
+    /// except the power button's and the cover's, which go to `system`.
     pub fn read(&mut self, orientation: Orientation, gate: &mut Gate, out: &mut VecDeque<Event>) -> Result<()> {
         loop {
             let n = self.read_batch()?;
@@ -463,8 +636,15 @@ impl KeySource {
             }
             for i in 0..n {
                 let ev = self.buf[i];
-                if ev.kind == EV_KEY && ev.value == 1 {
+                if ev.kind == EV_KEY
+                    && ev.value != 2
+                    && let Some(key) = self.system_key(ev.code, ev.value == 1)
+                {
+                    self.system.push_back(key);
+                } else if ev.kind == EV_KEY && ev.value == 1 {
                     self.press(ev.code, orientation, gate, out);
+                } else if ev.kind == EV_MSC && ev.code == MSC_RAW {
+                    self.gyro_report(ev.value, out);
                 }
             }
         }
@@ -478,6 +658,9 @@ impl KeySource {
                 let key = self.layout.and_then(|layout| KeyAction::from_evdev(code, layout, orientation));
                 ("page button", key, 0)
             }
+            // Forward only, however the device is held: a tap on the back
+            // has no "back" side.
+            Kind::FrameTap => ("double-tap", (code == remote::KEY_F7).then_some(KeyAction::PageNext), 0),
             Kind::Virtual | Kind::Remote => match remote::page_key(code, self.has_volume_down) {
                 Some((name, action)) => (name, Some(action), code),
                 None => ("", None, 0),
@@ -498,7 +681,72 @@ impl KeySource {
             KeyAction::PageNext => self.counts.forward += 1,
             KeyAction::PagePrev => self.counts.back += 1,
         }
-        out.push_back(Event::Key { action, button: self.kind == Kind::Buttons });
+        let from = match self.kind {
+            Kind::Buttons => KeyFrom::Button,
+            Kind::FrameTap => KeyFrom::FrameTap,
+            Kind::Virtual | Kind::Remote => KeyFrom::Remote,
+        };
+        out.push_back(Event::Key { action, from });
+    }
+
+    fn system_key(&self, code: u16, down: bool) -> Option<SystemKey> {
+        match code {
+            KEY_POWER if self.power => Some(SystemKey::Power(down)),
+            // A press is the cover closing (KOReader's `SleepCoverClosed`).
+            KEY_F1 | KEY_H if self.cover => Some(SystemKey::Cover(down)),
+            _ => None,
+        }
+    }
+
+    /// Whether this device has the sleep cover.
+    #[cfg(feature = "kobo")]
+    pub fn has_cover(&self) -> bool {
+        self.cover
+    }
+
+    /// Switches the key repeat off for sleep and back on: a closed cover is
+    /// a held key, which would otherwise repeat for as long as it stays
+    /// closed (KOReader does the same).
+    #[cfg(feature = "kobo")]
+    pub fn set_repeat(&mut self, on: bool) {
+        let fd = self.fd();
+        if on {
+            let Some(saved) = self.saved_repeat.take() else { return };
+            // SAFETY: EVIOCSREP reads two unsigned ints, the size in the request.
+            if unsafe { libc::ioctl(fd, EVIOCSREP as _, saved.as_ptr()) } < 0 {
+                log::warn!("{}: can't restore key repeat: {}", self.path, std::io::Error::last_os_error());
+            }
+            return;
+        }
+        if self.saved_repeat.is_some() {
+            return;
+        }
+        let mut saved: [libc::c_uint; 2] = [0; 2];
+        let off: [libc::c_uint; 2] = [0; 2];
+        // SAFETY: both requests carry two unsigned ints, the size encoded in them.
+        let ok = unsafe {
+            libc::ioctl(fd, EVIOCGREP as _, saved.as_mut_ptr()) >= 0
+                && libc::ioctl(fd, EVIOCSREP as _, off.as_ptr()) >= 0
+        };
+        if ok {
+            self.saved_repeat = Some(saved);
+        } else {
+            log::debug!("{}: can't switch key repeat off: {}", self.path, std::io::Error::last_os_error());
+        }
+    }
+
+    /// A Kobo gyro's report: the way the device is held now, sent on while
+    /// auto-rotate is on. The board's driver settles a turn before it
+    /// reports it, so there's no dwell here (KOReader turns at once too).
+    fn gyro_report(&mut self, value: i32, out: &mut VecDeque<Event>) {
+        let Some(to) = self.gyro.and_then(|map| input_scan::rotation(map, value)) else { return };
+        if self.held != Some(to) {
+            log::info!("gyro: {value:#x} ({to:?}), auto-rotate {}", if self.rotate { "on" } else { "off" });
+        }
+        self.held = Some(to);
+        if self.rotate {
+            out.push_back(Event::Turned(to));
+        }
     }
 
     /// The number of events now in `buf`; 0 when there are none waiting.
@@ -533,16 +781,6 @@ impl Drop for KeySource {
     }
 }
 
-/// A bit for each key (KEY_MAX is 0x2ff).
-const KEY_BYTES: usize = 96;
-struct KeyBits([u8; KEY_BYTES]);
-
-impl KeyBits {
-    fn has(&self, code: u16) -> bool {
-        self.0.get(code as usize / 8).is_some_and(|b| b & (1 << (code % 8)) != 0)
-    }
-}
-
 /// The keys a device has.
 fn key_bits(fd: RawFd) -> Option<KeyBits> {
     read_keys(fd, eviocgbit_key(KEY_BYTES as u32))
@@ -554,7 +792,7 @@ fn key_state(fd: RawFd) -> Option<KeyBits> {
 }
 
 fn read_keys(fd: RawFd, request: u32) -> Option<KeyBits> {
-    let mut bits = KeyBits([0; KEY_BYTES]);
+    let mut bits = KeyBits::default();
     // SAFETY: the buffer is as long as the size encoded in both requests.
     let rc = unsafe { libc::ioctl(fd, request as _, bits.0.as_mut_ptr()) };
     (rc >= 0).then_some(bits)
@@ -567,20 +805,17 @@ impl Drop for TouchInput {
     }
 }
 
-fn has_mt_position(fd: RawFd) -> bool {
-    abs_bits(fd).is_some_and(|bits| has_abs(&bits, ABS_MT_POSITION_X) && has_abs(&bits, ABS_MT_POSITION_Y))
+/// What `input_scan` classifies a device by; a bit set it can't read is empty.
+fn read_caps(fd: RawFd) -> Caps {
+    Caps { keys: key_bits(fd).unwrap_or_default(), abs: bits64(fd, eviocgbit_abs), msc: bits64(fd, eviocgbit_msc) }
 }
 
-/// The axes a device has (ABS_MAX is 0x3f, so 64 bits are enough).
-fn abs_bits(fd: RawFd) -> Option<[u8; 8]> {
+/// Up to 64 bits of one event type's codes (ABS_MAX is 0x3f, MSC_MAX 0x07).
+fn bits64(fd: RawFd, request: fn(u32) -> u32) -> u64 {
     let mut bits = [0u8; 8];
     // SAFETY: the buffer is as long as the size encoded in the request.
-    let rc = unsafe { libc::ioctl(fd, eviocgbit_abs(bits.len() as u32) as _, bits.as_mut_ptr()) };
-    (rc >= 0).then_some(bits)
-}
-
-fn has_abs(bits: &[u8; 8], code: u16) -> bool {
-    bits[code as usize / 8] & (1 << (code % 8)) != 0
+    let rc = unsafe { libc::ioctl(fd, request(bits.len() as u32) as _, bits.as_mut_ptr()) };
+    if rc < 0 { 0 } else { u64::from_le_bytes(bits) }
 }
 
 fn device_name(fd: RawFd) -> String {
@@ -610,7 +845,7 @@ fn bus(fd: RawFd) -> u16 {
     if rc < 0 { 0 } else { id[0] }
 }
 
-pub(super) fn abs_info(fd: RawFd, axis: u16) -> Result<AbsInfo> {
+pub(in crate::platform) fn abs_info(fd: RawFd, axis: u16) -> Result<AbsInfo> {
     let mut info = AbsInfo::default();
     // SAFETY: AbsInfo matches struct input_absinfo, whose size is in the request.
     if unsafe { libc::ioctl(fd, eviocgabs(axis) as _, &mut info as *mut AbsInfo) } < 0 {

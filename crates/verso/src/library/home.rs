@@ -1,6 +1,6 @@
 //! A bounded display cache, never the authoritative reading position.
-use super::Book;
 use super::format::TextFiles;
+use super::{Book, Metadata};
 use crate::store::BookState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -52,39 +52,110 @@ pub struct Entry {
 }
 impl Entry {
     pub fn new(book: &Book, state: &BookState) -> Self {
-        let mut book = book.clone();
-        book.fingerprint.clear();
-        book.metadata.identifier.clear();
-        book.metadata.language.clear();
-        book.metadata.cover = None;
-        book.metadata.series.clear();
-        book.metadata.series_index.clear();
-        book.metadata.author_sort.clear();
-        book.metadata.title_sort.clear();
-        book.metadata.creators.clear();
-        book.metadata.subjects.clear();
-        book.metadata.title = book.metadata.title.chars().take(512).collect();
-        book.metadata.authors = book.metadata.authors.chars().take(512).collect();
-        // Only whether there is one.
-        book.error = book.error.map(|_| String::new());
-        Self { book, status: state.into() }
+        Self::with_status(book, state.into())
     }
+    pub fn with_status(book: &Book, status: Status) -> Self {
+        Self { book: stripped(book), status }
+    }
+    #[cfg(test)]
     pub fn can_resume(&self) -> bool {
+        self.keys().can_resume()
+    }
+    /// Pinned to Home's Recent books row, available, and not hidden or did-not-finish.
+    pub fn is_pinned(&self) -> bool {
+        self.keys().is_pinned()
+    }
+    /// Pinned, or opened, not hidden or did-not-finish, and still in progress (or being re-read): eligible for Recent books.
+    pub fn can_recent(&self) -> bool {
+        self.keys().can_recent()
+    }
+}
+
+/// `book` without its source parsing fields. A struct literal without `..`,
+/// so a new field of `Book` or `Metadata` must be decided here.
+fn stripped(book: &Book) -> Book {
+    let m = &book.metadata;
+    Book {
+        path: book.path.clone(),
+        id: book.id.clone(),
+        annotation_id: book.annotation_id.clone(),
+        legacy_id: book.legacy_id.clone(),
+        fingerprint: String::new(),
+        fingerprint_attempted: book.fingerprint_attempted,
+        stamp: book.stamp.clone(),
+        metadata: Metadata {
+            identifier: String::new(),
+            title: m.title.chars().take(512).collect(),
+            title_sort: String::new(),
+            authors: m.authors.chars().take(512).collect(),
+            language: String::new(),
+            cover: None,
+            synopsis: m.synopsis,
+            series: String::new(),
+            series_index: String::new(),
+            author_sort: String::new(),
+            creators: Vec::new(),
+            subjects: Vec::new(),
+            length: m.length,
+            page_progression: m.page_progression,
+            version: m.version,
+        },
+        // Only whether there is one.
+        error: book.error.as_ref().map(|_| String::new()),
+        cover: book.cover.clone(),
+        available: book.available,
+        metadata_pending: book.metadata_pending,
+    }
+}
+
+/// A Home candidate as selection sees it: a book and its reading status.
+/// The full rebuild selects on borrowed books and builds an [`Entry`] only
+/// for the winners.
+pub(crate) trait Candidate {
+    fn book(&self) -> &Book;
+    fn status(&self) -> &Status;
+    fn keys(&self) -> Keys<'_> {
+        Keys { book: self.book(), status: self.status() }
+    }
+}
+impl Candidate for Entry {
+    fn book(&self) -> &Book {
+        &self.book
+    }
+    fn status(&self) -> &Status {
+        &self.status
+    }
+}
+impl Candidate for (&Book, Status) {
+    fn book(&self) -> &Book {
+        self.0
+    }
+    fn status(&self) -> &Status {
+        &self.1
+    }
+}
+
+/// What selection reads: availability, error, path, stamp, id and status.
+#[derive(Clone, Copy)]
+pub(crate) struct Keys<'a> {
+    book: &'a Book,
+    status: &'a Status,
+}
+impl Keys<'_> {
+    fn can_resume(self) -> bool {
         self.book.available
             && self.status.has_position
             && !self.status.did_not_finish
             && (!self.status.finished || self.status.rereading)
             && !self.status.hidden_from_continue
     }
-    /// Pinned to Home's Recent books row, available, and not hidden or did-not-finish.
-    pub fn is_pinned(&self) -> bool {
+    fn is_pinned(self) -> bool {
         self.book.available
             && self.status.pinned_at > 0
             && !self.status.did_not_finish
             && !self.status.hidden_from_continue
     }
-    /// Pinned, or opened, not hidden or did-not-finish, and still in progress (or being re-read): eligible for Recent books.
-    pub fn can_recent(&self) -> bool {
+    fn can_recent(self) -> bool {
         self.is_pinned()
             || (self.book.available
                 && self.status.last_opened > 0
@@ -93,7 +164,7 @@ impl Entry {
                 && (!self.status.finished || self.status.rereading))
     }
     /// Never opened, readable and not finished or did-not-finish elsewhere.
-    fn can_start(&self) -> bool {
+    fn can_start(self) -> bool {
         self.book.available
             && self.status.last_opened == 0
             && !self.status.has_position
@@ -152,11 +223,11 @@ impl Default for Summary {
 }
 /// The book Continue reading features: the one opened last that can resume.
 /// Pinned books sort first, so it isn't simply the first one.
-fn resume_of(books: &[Entry]) -> Option<&Entry> {
+fn resume_of<T: Candidate>(books: &[T]) -> Option<&T> {
     books
         .iter()
-        .filter(|entry| entry.can_resume())
-        .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
+        .filter(|c| c.keys().can_resume())
+        .max_by(|a, b| (a.status().last_opened, &a.book().id).cmp(&(b.status().last_opened, &b.book().id)))
 }
 impl Summary {
     pub const VERSION: u32 = 7;
@@ -200,41 +271,48 @@ impl Summary {
         if !self.recents(1).is_empty() {
             return Vec::new();
         }
-        self.books.iter().filter(|entry| entry.can_start()).take(limit).collect()
+        self.books.iter().filter(|entry| entry.keys().can_start()).take(limit).collect()
     }
     /// Keeps the recents and the resume book. Without recents it also keeps
     /// never-opened books, so an empty selection means an empty library.
     pub fn select(candidates: impl IntoIterator<Item = Entry>) -> Self {
-        let mut books: Vec<_> = candidates.into_iter().filter(|entry| entry.book.available).collect();
-        // Sort by recent-row priority: pinned books first (by pinned_at), then by last_opened.
-        // Deduplicate on the same order so the newest copy wins.
-        books.sort_by(|a, b| {
-            let a_pin = if a.is_pinned() { a.status.pinned_at } else { 0 };
-            let b_pin = if b.is_pinned() { b.status.pinned_at } else { 0 };
-            (b_pin, b.status.last_opened, &b.book.id).cmp(&(a_pin, a.status.last_opened, &a.book.id))
-        });
-        let mut seen = HashSet::new();
-        books.retain(|entry| seen.insert(entry.book.id.clone()));
-        let resume = resume_of(&books).map(|entry| entry.book.id.clone());
-        let is_resume = |entry: &Entry| Some(&entry.book.id) == resume.as_ref();
-        let (mut books, mut rest): (Vec<_>, Vec<_>) =
-            books.into_iter().partition(|entry| entry.can_recent() || is_resume(entry));
-        let mut recent = 0;
-        books.retain(|entry| {
-            let keep_recent = entry.can_recent() && recent < RECENT_CANDIDATES;
-            recent += usize::from(keep_recent);
-            keep_recent || is_resume(entry)
-        });
-        if books.iter().all(is_resume) {
-            // Newest first, the order pre-layout prepares unopened books in.
-            let newest = |e: &Entry| (e.book.stamp.modified_secs, e.book.stamp.modified_nanos);
-            rest.sort_by(|a, b| {
-                (!a.can_start(), newest(b), &a.book.path).cmp(&(!b.can_start(), newest(a), &b.book.path))
-            });
-            books.extend(rest.into_iter().take(SHELF));
-        }
-        Self { books, ..Default::default() }
+        Self { books: select(candidates), ..Default::default() }
     }
+}
+
+/// [`Summary::select`] over any candidates, in the order Home keeps them.
+pub(crate) fn select<T: Candidate>(candidates: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut books: Vec<_> = candidates.into_iter().filter(|c| c.book().available).collect();
+    // Sort by recent-row priority: pinned books first (by pinned_at), then by last_opened.
+    // Deduplicate on the same order so the newest copy wins.
+    let pin = |c: &T| if c.keys().is_pinned() { c.status().pinned_at } else { 0 };
+    books.sort_by(|a, b| {
+        (pin(b), b.status().last_opened, &b.book().id).cmp(&(pin(a), a.status().last_opened, &a.book().id))
+    });
+    let first: Vec<bool> = {
+        let mut seen = HashSet::new();
+        books.iter().map(|c| seen.insert(c.book().id.as_str())).collect()
+    };
+    let mut first = first.into_iter();
+    books.retain(|_| first.next().unwrap_or(false));
+    let resume = resume_of(&books).map(|c| c.book().id.clone());
+    let is_resume = |c: &T| Some(&c.book().id) == resume.as_ref();
+    let (mut books, mut rest): (Vec<_>, Vec<_>) =
+        books.into_iter().partition(|c| c.keys().can_recent() || is_resume(c));
+    let mut recent = 0;
+    books.retain(|c| {
+        let keep_recent = c.keys().can_recent() && recent < RECENT_CANDIDATES;
+        recent += usize::from(keep_recent);
+        keep_recent || is_resume(c)
+    });
+    if books.iter().all(is_resume) {
+        // Newest first, the order pre-layout prepares unopened books in.
+        let newest = |c: &T| (c.book().stamp.modified_secs, c.book().stamp.modified_nanos);
+        let start = |c: &T| c.keys().can_start();
+        rest.sort_by(|a, b| (!start(a), newest(b), &a.book().path).cmp(&(!start(b), newest(a), &b.book().path)));
+        books.extend(rest.into_iter().take(SHELF));
+    }
+    books
 }
 
 #[cfg(test)]
@@ -272,7 +350,7 @@ mod tests {
         assert!(!summary.books.iter().any(|e| e.book.id == "23"), "finished book is excluded from recents");
         assert!(!summary.books.iter().any(|e| e.book.id == "19"), "hidden book is excluded from recents");
         assert!(!summary.books.iter().any(|e| e.book.id == "18"), "did-not-finish book is excluded from recents");
-        assert!(!Entry::new(&book(18), &BookState { did_not_finish: true, ..Default::default() }).can_start());
+        assert!(!Entry::new(&book(18), &BookState { did_not_finish: true, ..Default::default() }).keys().can_start());
         assert!(!serde_json::to_string(&summary).unwrap().contains("saved"));
     }
 
@@ -384,6 +462,213 @@ mod tests {
         ]);
         assert_eq!(featured_pin.resume().unwrap().book.id, "1");
         assert_eq!(ids(featured_pin.recents(4)), ["4", "3", "2", "5"]);
+    }
+
+    /// `select` against a brute-force oracle for the documented rules:
+    /// unavailable books are filtered, duplicates keep the copy sorting first
+    /// by (pinned_at desc, last_opened desc, id desc), at most
+    /// `RECENT_CANDIDATES` recents plus the resume book are kept (or, with no
+    /// recents, a shelf of never-opened books), and re-selecting a summary is
+    /// a no-op. The resume book is the `can_resume` entry with the greatest
+    /// (last_opened, id); recents exclude it and cap at four.
+    #[tear_pbt::test]
+    fn select_matches_the_documented_selection_oracle() {
+        use tear_pbt::prelude::*;
+
+        // One generated candidate: a pool of four ids (duplicates forced),
+        // tiny timestamps and every flag combination independent, so copies of
+        // one id usually differ in some field. `error` and the stamp feed the
+        // shelf ordering (`can_start`, newest first).
+        #[derive(Clone, Debug)]
+        struct Cand {
+            id: String,
+            available: bool,
+            has_position: bool,
+            progress: u32,
+            last_opened: u64,
+            pinned_at: u64,
+            finished: bool,
+            rereading: bool,
+            did_not_finish: bool,
+            hidden_from_continue: bool,
+            error: bool,
+            modified_secs: u64,
+            modified_nanos: u32,
+        }
+        impl Cand {
+            fn entry(&self) -> Entry {
+                let mut book = book(0);
+                book.id = self.id.clone();
+                book.path = format!("/books/{}.epub", self.id).into();
+                book.available = self.available;
+                book.error = self.error.then(String::new);
+                book.stamp.modified_secs = self.modified_secs;
+                book.stamp.modified_nanos = self.modified_nanos;
+                Entry {
+                    book,
+                    status: Status {
+                        has_position: self.has_position,
+                        progress: self.progress,
+                        last_opened: self.last_opened,
+                        finished: self.finished,
+                        rereading: self.rereading,
+                        did_not_finish: self.did_not_finish,
+                        hidden_from_continue: self.hidden_from_continue,
+                        pinned_at: self.pinned_at,
+                    },
+                }
+            }
+            // The documented predicates, restated from the `Entry` docs (the
+            // `available` conjunct is `select`'s filter, applied before them).
+            fn can_resume(&self) -> bool {
+                self.has_position
+                    && !self.did_not_finish
+                    && (!self.finished || self.rereading)
+                    && !self.hidden_from_continue
+            }
+            fn is_pinned(&self) -> bool {
+                self.pinned_at > 0 && !self.did_not_finish && !self.hidden_from_continue
+            }
+            fn can_recent(&self) -> bool {
+                self.is_pinned()
+                    || (self.last_opened > 0
+                        && !self.did_not_finish
+                        && !self.hidden_from_continue
+                        && (!self.finished || self.rereading))
+            }
+            fn can_start(&self) -> bool {
+                self.last_opened == 0 && !self.has_position && !self.finished && !self.did_not_finish && !self.error
+            }
+            // Recent-row priority: pinned first by pinned_at, then last_opened.
+            // Ids are equal within one duplicate group, so the id tie-break of
+            // the spec never decides between copies.
+            fn pin_key(&self) -> (u64, u64) {
+                (if self.is_pinned() { self.pinned_at } else { 0 }, self.last_opened)
+            }
+        }
+
+        fn cand_gen() -> tear_pbt::r#gen::Gen<Cand> {
+            // `gen::tuple` stops at arity 8, so the flags come in a second tuple.
+            let flag = r#gen::bool();
+            let head = r#gen::tuple((
+                r#gen::constant_from(["a".to_string(), "b".to_string(), "c".to_string(), "d".to_string()]),
+                flag.clone(),
+                flag.clone(),
+                r#gen::u32_range(0..=3u32),
+                r#gen::u64_range(0..=3u64),
+                r#gen::u64_range(0..=3u64),
+            ));
+            let flags = r#gen::tuple((
+                flag.clone(),
+                flag.clone(),
+                flag.clone(),
+                flag.clone(),
+                flag.clone(),
+                r#gen::u64_range(0..=2u64),
+                r#gen::u32_range(0..=2u32),
+            ));
+            r#gen::tuple((head, flags)).map(
+                |(
+                    (id, available, has_position, progress, last_opened, pinned_at),
+                    (finished, rereading, dnf, hidden, error, secs, nanos),
+                )| Cand {
+                    id,
+                    available,
+                    has_position,
+                    progress,
+                    last_opened,
+                    pinned_at,
+                    finished: finished && !dnf,
+                    rereading: rereading && finished && !dnf,
+                    did_not_finish: dnf,
+                    hidden_from_continue: hidden,
+                    error,
+                    modified_secs: secs,
+                    modified_nanos: nanos,
+                },
+            )
+        }
+
+        // The oracle: filter unavailable, keep each id's pin-first copy, order
+        // by (pin, last_opened, id) desc, keep the first RECENT_CANDIDATES
+        // recents plus the resume book, else append up to SHELF shelf books
+        // (can_start first, then newest stamp, then path).
+        fn oracle(cands: &[Cand]) -> Vec<String> {
+            use std::collections::HashMap;
+            let mut best: HashMap<&str, &Cand> = HashMap::new();
+            for c in cands.iter().filter(|c| c.available) {
+                let keep = match best.get(c.id.as_str()) {
+                    Some(old) => c.pin_key() > old.pin_key(),
+                    None => true,
+                };
+                if keep {
+                    best.insert(c.id.as_str(), c);
+                }
+            }
+            let mut deduped: Vec<&Cand> = best.into_values().collect();
+            deduped.sort_by(|a, b| (b.pin_key(), &b.id).cmp(&(a.pin_key(), &a.id)));
+            let resume = deduped
+                .iter()
+                .filter(|c| c.can_resume())
+                .max_by(|a, b| (a.last_opened, &a.id).cmp(&(b.last_opened, &b.id)));
+            let resume_id = resume.map(|c| c.id.clone());
+            let mut recents_seen = 0usize;
+            let mut kept: Vec<&Cand> = Vec::new();
+            let mut rest: Vec<&Cand> = Vec::new();
+            for c in deduped {
+                let is_resume = resume_id.as_deref() == Some(c.id.as_str());
+                if c.can_recent() || is_resume {
+                    if c.can_recent() && recents_seen < RECENT_CANDIDATES {
+                        recents_seen += 1;
+                        kept.push(c);
+                    } else if is_resume {
+                        kept.push(c);
+                    }
+                } else {
+                    rest.push(c);
+                }
+            }
+            if kept.iter().all(|c| resume_id.as_deref() == Some(c.id.as_str())) {
+                rest.sort_by(|a, b| {
+                    let newest = |c: &Cand| (c.modified_secs, c.modified_nanos);
+                    let path = |c: &Cand| format!("/books/{}.epub", c.id);
+                    (!a.can_start(), newest(b), path(a)).cmp(&(!b.can_start(), newest(a), path(b)))
+                });
+                kept.extend(rest.into_iter().take(SHELF));
+            }
+            kept.iter().map(|c| c.id.clone()).collect()
+        }
+
+        let inputs = r#gen::vec(cand_gen(), 0..=14);
+        tear_pbt::property(inputs, |cx, cands| {
+            let _ = cx;
+            let entries: Vec<Entry> = cands.iter().map(Cand::entry).collect();
+            let summary = Summary::select(entries.iter().cloned());
+            let ids: Vec<&str> = summary.books.iter().map(|e| e.book.id.as_str()).collect();
+            let want = oracle(&cands);
+            prop_assert_eq!(ids, want.iter().map(String::as_str).collect::<Vec<_>>(), "select summary ids");
+
+            prop_assert!(summary.valid(), "select output invalid: {ids:?}");
+            prop_assert_eq!(summary.version, Summary::VERSION, "select output version");
+            prop_assert!(summary.books.iter().all(|e| e.book.available), "unavailable book kept: {ids:?}");
+            prop_assert!(summary.books.len() <= MAX_BOOKS, "over MAX_BOOKS: {ids:?}");
+            let recent_count = summary.books.iter().filter(|e| e.can_recent()).count();
+            prop_assert!(recent_count <= RECENT_CANDIDATES, "{recent_count} recents kept: {ids:?}");
+            if let Some(resume) = summary.resume() {
+                let resume_id = resume.book.id.clone();
+                prop_assert!(ids.contains(&resume_id.as_str()), "resume {resume_id} not kept: {ids:?}");
+                prop_assert!(
+                    !summary.recents(4).iter().any(|e| e.book.id == resume_id),
+                    "recents contain the resume book {resume_id}"
+                );
+            }
+            prop_assert!(summary.recents(4).len() <= 4, "recents(4) over the cap of 4");
+
+            // Re-selecting a summary's own books changes nothing: a save
+            // reselects this way, so drift here would churn home.json.
+            prop_assert_eq!(Summary::select(summary.books.clone()), summary, "select not idempotent");
+        })
+        .check();
     }
 
     #[test]

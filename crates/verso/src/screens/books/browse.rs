@@ -22,7 +22,9 @@
 //! moves at the next refresh.
 use super::opening::load_states;
 use super::*;
+use crate::i18n::L10n;
 use crate::library::groups::{self, Group, ReadingStatus};
+use crate::screens::format;
 
 /// A view name's letters at most, in the button's style (Inter SemiBold,
 /// `small`): its slot is sized without text measurement, which layout
@@ -41,17 +43,25 @@ pub(super) struct GroupTile {
     /// `collections::group_place` of that place, for previews and pages.
     pub(super) place: String,
     pub(super) name: String,
+    /// The group's sort text (`Group::sort`), for the Go to page slider.
+    pub(super) sort: String,
     /// Every book inside, sub-folders included, as index positions.
     pub(super) books: Vec<usize>,
 }
 impl GroupTile {
-    fn new(browse: Browse, group: &str, series: Option<&Group>, shown: &Group) -> Self {
+    fn new(browse: Browse, group: &str, series: Option<&Group>, shown: &Group, l10n: L10n) -> Self {
         let series_key = series.map(|s| s.key.clone());
+        let name = if series.is_some() {
+            shown.name.clone()
+        } else {
+            format::group_display_name(browse, shown, l10n).into_owned()
+        };
         Self {
             place: collections::group_place(browse, Some(group), series_key.as_deref()),
             group: group.to_owned(),
             series: series_key,
-            name: shown.name.clone(),
+            name,
+            sort: shown.sort.clone(),
             books: shown.all_books().collect(),
         }
     }
@@ -101,24 +111,27 @@ impl Books {
             return Some(groups.clone());
         }
         let members = groups::members(&self.collections);
-        let books = &self.index.books;
-        let missing: Vec<Book> = if self.states_loaded {
-            Vec::new()
-        } else {
-            members.iter().map(|&i| &books[i]).filter(|b| !self.states.contains_key(&b.id)).cloned().collect()
-        };
-        if missing.len() > LISTED_STATES {
-            self.request_states(missing.len());
-            return None;
+        if !self.states_loaded {
+            let books = &self.index.books;
+            let missing = members.iter().filter(|&&i| !self.states.contains_key(&books[i].id)).count();
+            if missing > LISTED_STATES {
+                self.request_states(missing);
+                return None;
+            }
+            load_states(
+                &self.store,
+                &mut self.states,
+                &mut self.states_loaded,
+                members.iter().map(|&i| books[i].id.as_str()),
+            );
         }
-        load_states(&self.store, &mut self.states, &mut self.states_loaded, &missing);
         let started = std::time::Instant::now();
         let default = BookState::default();
         let states = &self.states;
         let status =
             Groups::status(&members, |i| ReadingStatus::of(states.get(&self.index.books[i].id).unwrap_or(&default)));
         log::debug!("status groups built in {:?}", started.elapsed());
-        self.previews.forget_groups(Browse::Status.label());
+        self.previews.forget_groups(Browse::Status.place_key());
         let groups = Arc::new(Groups { status, ..Groups::default() });
         self.status_groups = Some(groups.clone());
         Some(groups)
@@ -133,7 +146,8 @@ impl Books {
         let nav = &self.navigation;
         let browse = nav.browse;
         let Some(key) = &nav.group else {
-            let tiles = groups.view(browse).iter().map(|g| GroupTile::new(browse, &g.key, None, g)).collect();
+            let tiles =
+                groups.view(browse).iter().map(|g| GroupTile::new(browse, &g.key, None, g, self.l10n)).collect();
             return GroupView { tiles, ..empty };
         };
         let Some(group) = groups.find(browse, key, None) else { return empty };
@@ -143,17 +157,20 @@ impl Books {
                 None => empty,
             },
             None => GroupView {
-                tiles: group.series.iter().map(|s| GroupTile::new(browse, key, Some(s), s)).collect(),
+                tiles: group.series.iter().map(|s| GroupTile::new(browse, key, Some(s), s, self.l10n)).collect(),
                 books: group.books.clone(),
-                in_series: browse == Browse::Series,
+                in_series: self.in_series(),
             },
         }
     }
     /// Inside a series, books keep series order and Sort is hidden.
     pub(super) fn in_series(&self) -> bool {
+        let nav = &self.navigation;
         self.in_groups()
-            && self.navigation.group.is_some()
-            && (self.navigation.series.is_some() || self.navigation.browse == Browse::Series)
+            && nav
+                .group
+                .as_ref()
+                .is_some_and(|key| nav.series.is_some() || (nav.browse == Browse::Series && !key.is_empty()))
     }
     /// A group or series that a rescan (or for Status, a state change)
     /// removed falls back: a series to its group, a group to its view's top.
@@ -173,11 +190,19 @@ impl Books {
         }
     }
     /// The location's names, from the view's: `Authors › Le Guin, Ursula K. › Earthsea`.
+    #[cfg(test)]
     pub(super) fn breadcrumb(&self) -> Vec<String> {
+        self.breadcrumb_with(self.l10n)
+    }
+    pub(super) fn breadcrumb_with(&self, l10n: L10n) -> Vec<String> {
         let nav = &self.navigation;
-        let mut parts = vec![nav.browse.label().to_owned()];
+        let mut parts = vec![format::browse_label(nav.browse, l10n).into_owned()];
         if let (Some(groups), Some(key)) = (self.built_groups(), &nav.group) {
-            parts.extend(groups.find(nav.browse, key, None).map(|g| g.name.clone()));
+            parts.extend(
+                groups
+                    .find(nav.browse, key, None)
+                    .map(|g| format::group_display_name(nav.browse, g, l10n).into_owned()),
+            );
             if let Some(series) = &nav.series {
                 parts.extend(groups.find(nav.browse, key, Some(series)).map(|s| s.name.clone()));
             }
@@ -185,37 +210,58 @@ impl Books {
         parts
     }
     /// The header's second line in a view of groups.
-    pub(super) fn group_subtitle(&self) -> String {
+    pub(super) fn group_subtitle(&self, l10n: L10n) -> String {
         if self.status_waiting() {
-            return "Loading reading states…".into();
+            return l10n.t("library-loading-states").into_owned();
         }
         if self.navigation.group.is_none() {
             let browse = self.navigation.browse;
             let count = if browse == Browse::Books { self.books.len() } else { self.tiles.len() };
-            return if count == 0 && self.scanning { "Scanning…".into() } else { browse.counted(count) };
+            if browse == Browse::Series
+                && let Some(last) = self.tiles.last().filter(|tile| tile.group.is_empty())
+            {
+                let standalone = l10n.count("library-count-standalones", last.books.len());
+                return if count == 1 {
+                    standalone
+                } else {
+                    format!("{} · {standalone}", format::browse_counted(browse, count - 1, l10n))
+                };
+            }
+            return if count == 0 && self.scanning {
+                l10n.t("library-scanning").into_owned()
+            } else {
+                format::browse_counted(browse, count, l10n)
+            };
         }
         let books = self.books.len() + self.tiles.iter().map(|t| t.books.len()).sum::<usize>();
         match self.tiles.len() {
-            0 => counted(books, "book"),
-            n => format!("{} · {}", Browse::Series.counted(n), counted(books, "book")),
+            0 => counted(books, CountNoun::Book, l10n),
+            n => format!(
+                "{} · {}",
+                format::browse_counted(Browse::Series, n, l10n),
+                counted(books, CountNoun::Book, l10n)
+            ),
         }
     }
     /// Shown when a view of groups has nothing in it.
+    #[cfg(test)]
     pub(super) fn groups_empty_message(&self) -> String {
+        self.groups_empty_message_with(self.l10n)
+    }
+    pub(super) fn groups_empty_message_with(&self, l10n: L10n) -> String {
         if self.scanning {
-            return "Finding books…".into();
+            return l10n.t("library-finding-books-ellipsis").into_owned();
         }
         if self.status_waiting() {
-            return "Loading reading states…".into();
+            return l10n.t("library-loading-states").into_owned();
         }
-        match (self.navigation.browse, self.navigation.group.is_some()) {
-            (_, true) => "This group is empty".into(),
-            (Browse::Series, _) => "No books in a series.".into(),
-            (Browse::Genres, _) => {
-                "No genres. They come from the books' own tags: EPUB subjects, calibre tags, Markdown tags.".into()
-            }
-            _ => "No books.".into(),
-        }
+        let key = match (self.navigation.browse, self.navigation.group.is_some()) {
+            (_, true) => "library-empty-group",
+            (Browse::Series, _) => "library-empty-series",
+            (Browse::Genres, _) => "library-empty-genres",
+            _ => "library-empty-books",
+        };
+        l10n.t(key).into_owned()
     }
     /// Goes to the top of `browse`, keeping each place's page.
     pub(super) fn set_browse(&mut self, browse: Browse, cx: &mut EventCx) {
@@ -269,8 +315,7 @@ impl Books {
     pub(super) fn group_scope(&self) -> Option<Scope> {
         self.navigation.group.as_ref()?;
         let paths = self
-            .books
-            .iter()
+            .shown_books()
             .map(|b| b.path.clone())
             .chain(
                 self.tiles
@@ -280,47 +325,49 @@ impl Books {
                     .map(|b| b.path.clone()),
             )
             .collect();
-        let name = self.breadcrumb().pop().unwrap_or_default();
+        let name = self.breadcrumb_with(self.l10n).pop().unwrap_or_default();
         Some(Scope::Group(name, Arc::new(paths)))
     }
-    fn tile_ids(&self, tile: &GroupTile) -> Vec<String> {
+    pub(super) fn tile_ids(&self, tile: &GroupTile) -> Vec<String> {
         tile.books.iter().filter_map(|&i| self.index.books.get(i)).map(|b| b.id.clone()).collect()
     }
     pub(super) fn open_group_menu(&mut self, i: usize, anchor: Point, t: &Theme) {
         let Some(tile) = self.tile(i) else { return };
         let ids = self.tile_ids(tile);
-        let all_finished = !ids.is_empty() && ids.iter().all(|id| self.is_finished(id));
+        let group = tile.group.clone();
+        let series = tile.series.clone();
+        let (mark_finished, mark_item) = self.mark_all_item(&ids, self.l10n);
+        let actions = vec![GroupAction::Open, GroupAction::MarkAll(mark_finished), GroupAction::Search];
         let items = vec![
-            (Some(Icon::Folder), "Open".into()),
-            if all_finished {
-                (Some(Icon::Close), "Mark all unfinished".into())
-            } else {
-                (Some(Icon::Check), "Mark all finished".into())
-            },
-            (Some(Icon::Search), "Search in this group".into()),
+            (Some(Icon::Folder), self.l10n.t("library-action-open").into_owned()),
+            mark_item,
+            (Some(Icon::Search), self.l10n.t("library-action-search-group").into_owned()),
         ];
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let menu = PopupMenu::open(items, anchor, area, t);
-        let target = Target::Group(tile.group.clone(), tile.series.clone());
-        self.overlay = Some(Overlay::Menu(target, menu));
+        self.overlay = Some(Overlay::Menu(MenuTarget::Group(group, series, actions), menu));
         self.grid.on_gesture(&Gesture::Cancel(anchor));
     }
     /// A group's menu choice; the tile is found again by where it leads.
-    pub(super) fn group_menu_chosen(&mut self, group: String, series: Option<String>, item: usize, cx: &mut EventCx) {
+    pub(super) fn group_menu_chosen(
+        &mut self,
+        group: String,
+        series: Option<String>,
+        action: GroupAction,
+        cx: &mut EventCx,
+    ) {
         let Some(tile) = self.tiles.iter().find(|t| t.group == group && t.series == series) else { return };
-        match item {
-            0 => self.open_group(Some(group), series, cx),
-            1 => {
+        match action {
+            GroupAction::Open => self.open_group(Some(group), series, cx),
+            GroupAction::MarkAll(finished) => {
                 let ids = self.tile_ids(tile);
-                let finished = !ids.iter().all(|id| self.is_finished(id));
                 let name = tile.name.clone();
                 self.ask_mark_books(name, ids, finished, false, cx);
             }
-            2 => {
+            GroupAction::Search => {
                 self.open_group(Some(group), series, cx);
                 self.toggle_search(cx);
             }
-            _ => {}
         }
     }
 
@@ -336,7 +383,7 @@ impl Books {
             self.browse_rect = Rect::default();
             return controls_right;
         }
-        let letters = self.navigation.browse.label().chars().count() as f32;
+        let letters = format::browse_label(self.navigation.browse, self.l10n).chars().count() as f32;
         let w = t.mm(letters * BROWSE_LETTER_MM + 1.0 + 2.0 * BROWSE_PAD_MM) + t.icon_small;
         let cy = self.sort_button.rect().center().y;
         self.browse_rect = Rect::new(controls_right - w, cy - t.target / 2, w, t.target);
@@ -347,11 +394,11 @@ impl Books {
             return;
         }
         let t = cx.theme;
-        let label = self.navigation.browse.label();
+        let label = format::browse_label(self.navigation.browse, cx.l10n);
         let style = t.small.weight(Weight::SemiBold);
         let chevron = t.icon_small;
         let pad = t.mm(BROWSE_PAD_MM);
-        let (outline, text_w) = self.browse_outline(cx.text, t);
+        let (outline, text_w) = self.browse_outline(cx.text, t, cx.l10n);
         let h = outline.h;
         let fg = if self.browse_press.is_down() {
             cx.canvas.fill_rounded_rect(outline, t.radius, INK_FILL);
@@ -362,29 +409,30 @@ impl Books {
             INK
         };
         let text = Rect::new(outline.x + pad, outline.y, text_w, h);
-        cx.line(label, style.gray(fg), text, HAlign::Left);
+        cx.line(&label, style.gray(fg), text, HAlign::Left);
         let icon = Rect::new(outline.right() - pad - chevron, outline.y, chevron, h);
         cx.icon(Icon::ChevronDown, icon, chevron, fg);
     }
     /// The button's outline at the right of its slot, and its label's width.
-    fn browse_outline(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> (Rect, i32) {
+    fn browse_outline(&self, text: &mut crate::gfx::TextRenderer, t: &Theme, l10n: L10n) -> (Rect, i32) {
         let style = t.small.weight(Weight::SemiBold);
-        let text_w = text.width(self.navigation.browse.label(), style).ceil() as i32 + 1;
+        let label = format::browse_label(self.navigation.browse, l10n);
+        let text_w = text.width(&label, style).ceil() as i32 + 1;
         let w = (text_w + t.mm(1.0) + t.icon_small + 2 * t.mm(BROWSE_PAD_MM)).min(self.browse_rect.w);
         let (r, h) = (self.browse_rect, t.mm(BROWSE_H_MM));
         (Rect::new(r.right() - w, r.center().y - h / 2, w, h), text_w)
     }
     /// The path's drawn width: up to the outline, which is often narrower
     /// than the slot sized by letter count (`All books` on a 6" screen).
-    pub(super) fn path_text_width(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> i32 {
+    pub(super) fn path_text_width(&self, text: &mut crate::gfx::TextRenderer, t: &Theme, l10n: L10n) -> i32 {
         if !self.show_browse() || self.browse_rect.w == 0 {
             return self.path_rect.w;
         }
-        let outline = self.browse_outline(text, t).0;
+        let outline = self.browse_outline(text, t, l10n).0;
         (outline.x - t.mm(1.0) - self.path_rect.x).max(self.path_rect.w)
     }
     pub(super) fn open_browse_menu(&mut self, t: &Theme) {
-        let items = Browse::ALL.iter().map(|b| (None, b.label().to_owned())).collect();
+        let items = Browse::ALL.iter().map(|&b| (None, format::browse_label(b, self.l10n).into_owned())).collect();
         let area = Rect { y: self.screen.y + t.top_bar, h: self.screen.h - t.top_bar, ..self.screen };
         let anchor = Point::new(self.browse_rect.center().x, self.browse_rect.bottom());
         let mut menu = PopupMenu::open_with_row(items, anchor, area, t, t.mm(SORT_ROW_MM));
@@ -414,7 +462,7 @@ impl Books {
             r,
             cell,
             name: &name,
-            subtitle: counted(count, "book"),
+            subtitle: counted(count, CountNoun::Book, cx.l10n),
             pressed: self.grid.pressed() == Some(i),
             ui_hint: self.grid.pressed() != Some(i) && self.selection.is_none(),
         };
@@ -430,11 +478,15 @@ pub(super) fn fit_breadcrumb(
     style: TextStyle,
     width: i32,
 ) -> String {
-    let joined = parts.join(" › ");
-    let [first, .., last] = parts else { return joined };
+    if parts.len() <= 1 {
+        return parts.first().cloned().unwrap_or_default();
+    }
+    let isolated: Vec<String> = parts.iter().map(|p| crate::gfx::isolate_bidi(p).into_owned()).collect();
+    let joined = isolated.join(" › ");
+    let [first, .., last] = isolated.as_slice() else { return joined };
     if text.width(&joined, style) <= width as f32 {
         return joined;
     }
     let middle = format!("{first} › … › {last}");
-    if parts.len() > 2 && text.width(&middle, style) <= width as f32 { middle } else { last.clone() }
+    if parts.len() > 2 && text.width(&middle, style) <= width as f32 { middle } else { parts.last().unwrap().clone() }
 }

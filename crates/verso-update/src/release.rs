@@ -1,9 +1,12 @@
 //! Writing releases: staged component folders → reproducible archives,
 //! `latest.json`, `installed.json`, the first-install zip and the KPM `.kpkg`.
+//! The zip also carries `latest.json` (at [`manifest_entry`]), and
+//! [`embed_signature`] appends its signature after signing, so an update from
+//! the zip alone can be verified.
 //! Used by `verso-release` (scripts/package.sh and scripts/deploy.sh).
 use crate::{
     Archive, Component, FORMAT, FileEntry, INSTALLED_PATH, Installed, InstalledComponent, MODE_EXEC, MODE_FILE,
-    Manifest, Version, component_hash, is_safe_path, sha256_hex, verify_manifest,
+    Manifest, Platform, Version, component_hash, files::RELEASE_DIR, is_safe_path, sha256_hex, verify_manifest,
 };
 use anyhow::{Context, Result, bail, ensure};
 use flate2::{Compression, GzBuilder, read::GzDecoder};
@@ -14,7 +17,7 @@ use std::{
     fs::{self, File},
     io::{self, BufWriter, Read, Write},
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 use zip::write::SimpleFileOptions;
 
@@ -97,15 +100,33 @@ pub fn archive_name(id: &str, version: &Version) -> String {
     format!("{id}-{version}.tar.gz")
 }
 
+/// The archive name of a component in a Kobo release. The prefix keeps it
+/// apart from the Kindle's archive of the same component in the flat asset
+/// list of a GitHub Release (`scripts/release-assets.sh`).
+pub fn kobo_archive_name(id: &str, version: &Version) -> String {
+    format!("kobo-{}", archive_name(id, version))
+}
+
 /// The first-install zip's name.
 pub fn zip_name(version: &Version) -> String {
     format!("verso-{version}.zip")
+}
+
+/// The Kobo's first-install zip's name.
+pub fn kobo_zip_name(version: &Version) -> String {
+    format!("verso-{version}-kobo.zip")
 }
 
 /// The KPM package's name.
 pub fn kpkg_name(version: &Version) -> String {
     format!("verso-{version}.kpkg")
 }
+
+/// The KPM repository manifest a release carries beside its `.kpkg`. The
+/// update mirror serves it at its root, where users add it with
+/// `kpm add-repo https://updates.verso-reader.app/kpm.json`; KPM resolves the
+/// artifact's relative URL against it, so it names the `.kpkg` beside it.
+pub const KPM_REPO_NAME: &str = "kpm.json";
 
 /// Lists the regular files under `dir`, sorted by path, with their sizes and
 /// hashes. A file with any execute bit gets [`MODE_EXEC`], others
@@ -176,14 +197,56 @@ pub struct PackOptions<'a> {
     /// become `details`, and the short `notes` are derived from them.
     pub notes: String,
     /// When set, holds the KPM hooks (`install.sh`, `launch.sh`, `uninstall.sh`)
-    /// and `pack` also emits `verso-<version>.kpkg`.
+    /// and `pack` also emits `verso-<version>.kpkg` (Kindle only) and, for a
+    /// plain version, the KPM repository manifest `kpm.json`.
     pub kpm: Option<&'a Path>,
+    pub zip: ZipLayout<'a>,
+}
+
+/// Where the first-install zip is unpacked, which decides its layout.
+pub enum ZipLayout<'a> {
+    /// At the root of the Kindle's storage (`/mnt/us`): `verso-<version>.zip`.
+    Kindle,
+    /// At the root of the Kobo's storage (`/mnt/onboard`):
+    /// `verso-<version>-kobo.zip`, the components under `.adds/` (the Kobo's
+    /// install root) and `root_files` (KFMon's icon) at the root, outside
+    /// any component, so updates leave them alone.
+    Kobo { root_files: &'a [PathBuf] },
+}
+
+/// The folder of the Kobo's storage that components install into.
+pub const KOBO_INSTALL_DIR: &str = ".adds";
+
+/// Where the zips hold the release manifest, under the install root:
+/// `verso/update/release/<version>/latest.json` (and `.minisig` beside it).
+/// No component may own anything under [`RELEASE_DIR`]. By version, so a kept
+/// manifest never replaces another release's.
+pub fn manifest_entry(version: &Version) -> String {
+    format!("{RELEASE_DIR}/{version}/latest.json")
+}
+
+/// `platform`'s zip name for `version`.
+fn platform_zip_name(version: &Version, platform: Platform) -> String {
+    match platform {
+        Platform::Kindle => zip_name(version),
+        Platform::Kobo => kobo_zip_name(version),
+    }
+}
+
+/// The entry's path within `platform`'s zip.
+fn zip_entry_path(version: &Version, platform: Platform) -> String {
+    match platform {
+        Platform::Kindle => manifest_entry(version),
+        Platform::Kobo => format!("{KOBO_INSTALL_DIR}/{}", manifest_entry(version)),
+    }
 }
 
 /// Builds a release in `out`: one archive per component, `latest.json`, the
-/// first-install zip (the required components plus `installed.json`), and
-/// optionally `verso-<version>.kpkg`. Signing is a separate step.
+/// first-install zip (the required components, `installed.json` and the
+/// unsigned manifest), and optionally `verso-<version>.kpkg` with its
+/// `kpm.json`. Signing is a separate step.
 pub fn pack(opts: &PackOptions) -> Result<Manifest> {
+    ensure!(opts.kpm.is_none() || matches!(opts.zip, ZipLayout::Kindle), "KPM packages are for the Kindle");
     check_stage(opts.specs, opts.stage)?;
     fs::create_dir_all(opts.out)?;
     ensure!(fs::read_dir(opts.out)?.next().is_none(), "{} isn't empty", opts.out.display());
@@ -191,7 +254,11 @@ pub fn pack(opts: &PackOptions) -> Result<Manifest> {
     for spec in opts.specs {
         let dir = opts.stage.join(&spec.id);
         let files = scan(&dir)?;
-        let archive = write_archive(&dir, &files, &opts.out.join(archive_name(&spec.id, &opts.version)))?;
+        let name = match opts.zip {
+            ZipLayout::Kindle => archive_name(&spec.id, &opts.version),
+            ZipLayout::Kobo { .. } => kobo_archive_name(&spec.id, &opts.version),
+        };
+        let archive = write_archive(&dir, &files, &opts.out.join(name))?;
         components.push(Component {
             id: spec.id.clone(),
             hash: component_hash(&spec.install, &files),
@@ -213,16 +280,49 @@ pub fn pack(opts: &PackOptions) -> Result<Manifest> {
         components,
     };
     manifest.validate()?;
+    for c in &manifest.components {
+        for f in &c.files {
+            // Folded like Manifest::validate: the Kindle's FAT ignores case.
+            let path = format!("{}/{}", c.install, f.path);
+            let folded = path.to_lowercase();
+            ensure!(
+                folded != RELEASE_DIR && !folded.starts_with(&format!("{RELEASE_DIR}/")),
+                "component {} owns {path}, under {RELEASE_DIR}/",
+                c.id
+            );
+        }
+    }
     let mut json = serde_json::to_vec_pretty(&manifest)?;
     json.push(b'\n');
-    fs::write(opts.out.join("latest.json"), json)?;
+    fs::write(opts.out.join("latest.json"), &json)?;
 
     let required: Vec<&str> = manifest.components.iter().filter(|c| c.required).map(|c| c.id.as_str()).collect();
     let installed = Installed::from_manifest(&manifest, &required, false);
     let entries = collect_install_entries(opts.stage, &manifest, &installed)?;
-    write_zip(&entries, &opts.out.join(zip_name(&opts.version)))?;
+    // The manifest goes in the zip only; the .kpkg shares `entries`.
+    let mut zipped = entries.clone();
+    zipped.insert(manifest_entry(&opts.version), (json, MODE_FILE));
+    match opts.zip {
+        ZipLayout::Kindle => write_zip(&zipped, &opts.out.join(zip_name(&opts.version)))?,
+        ZipLayout::Kobo { root_files } => {
+            let mut onboard: BTreeMap<String, (Vec<u8>, u32)> =
+                zipped.iter().map(|(path, file)| (format!("{KOBO_INSTALL_DIR}/{path}"), file.clone())).collect();
+            for path in root_files {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+                ensure!(is_safe_path(&name), "{} can't go at the root of the zip", path.display());
+                let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+                ensure!(onboard.insert(name, (bytes, MODE_FILE)).is_none(), "{} is in the zip twice", path.display());
+            }
+            write_zip(&onboard, &opts.out.join(kobo_zip_name(&opts.version)))?;
+        }
+    }
     if let Some(kpm_dir) = opts.kpm {
         write_kpkg(kpm_dir, &entries, &opts.version, &opts.out.join(kpkg_name(&opts.version)))?;
+        // KPM versions have no pre-release part, so a beta's would claim the
+        // release's number; pre-releases never reach the mirror anyway.
+        if opts.version.pre.is_empty() {
+            write_kpm_repo(&opts.version, &opts.out.join(KPM_REPO_NAME))?;
+        }
     }
     Ok(manifest)
 }
@@ -291,7 +391,15 @@ fn collect_install_entries(
     Ok(entries)
 }
 
-/// A zip that mirrors the Kindle's storage: unpacked at its root, it installs
+fn zip_options() -> SimpleFileOptions {
+    let time = zip::DateTime::from_date_and_time(2026, 1, 1, 0, 0, 0).unwrap();
+    SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(Some(9))
+        .last_modified_time(time)
+}
+
+/// A zip that mirrors the device's storage: unpacked at its root, it installs
 /// Verso. Folders, then files, sorted, with fixed times.
 fn write_zip(entries: &BTreeMap<String, (Vec<u8>, u32)>, out: &Path) -> Result<()> {
     let mut folders = BTreeSet::new();
@@ -302,11 +410,7 @@ fn write_zip(entries: &BTreeMap<String, (Vec<u8>, u32)>, out: &Path) -> Result<(
             p = parent;
         }
     }
-    let time = zip::DateTime::from_date_and_time(2026, 1, 1, 0, 0, 0).unwrap();
-    let options = SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated)
-        .compression_level(Some(9))
-        .last_modified_time(time);
+    let options = zip_options();
     let mut zip = zip::ZipWriter::new(BufWriter::new(File::create(out)?));
     for folder in folders {
         zip.add_directory(folder, options.unix_permissions(0o755))?;
@@ -335,6 +439,40 @@ struct KpmManifest<'a> {
     supported_platforms: [&'a str; 1],
 }
 
+const KPM_ID: &str = "verso";
+const KPM_NAME: &str = "Verso";
+const KPM_AUTHOR: &str = "Verso";
+const KPM_DESCRIPTION: &str = "A fast, modern e-reader for jailbroken Kindles";
+const KPM_PLATFORMS: [&str; 1] = ["kindlehf"];
+
+/// KPM v2 repository manifest (`kpm.json`): one package with this release's
+/// `.kpkg` as its only artifact, so `kpm install verso` and `kpm upgrade`
+/// fetch the newest release.
+fn write_kpm_repo(version: &Version, out: &Path) -> Result<()> {
+    let repo = serde_json::json!({
+        "manifest_version": 2,
+        "id": KPM_ID,
+        "name": KPM_NAME,
+        "description": "Verso releases",
+        "packages": {
+            KPM_ID: {
+                "name": KPM_NAME,
+                "author": KPM_AUTHOR,
+                "description": KPM_DESCRIPTION,
+                "artifacts": [{
+                    "url": kpkg_name(version),
+                    "version": [version.major, version.minor, version.patch],
+                    "dependencies": [],
+                    "supported_platforms": KPM_PLATFORMS,
+                }],
+            },
+        },
+    });
+    let mut json = serde_json::to_vec_pretty(&repo)?;
+    json.push(b'\n');
+    fs::write(out, json).with_context(|| format!("writing {}", out.display()))
+}
+
 const KPM_HOOKS: [&str; 3] = ["install.sh", "launch.sh", "uninstall.sh"];
 
 /// Reproducible KPM v2 `.kpkg` (`.tar.gz`) containing `manifest.json`,
@@ -352,13 +490,13 @@ fn write_kpkg(kpm_dir: &Path, entries: &BTreeMap<String, (Vec<u8>, u32)>, versio
 
     let kpm_manifest = KpmManifest {
         manifest_version: 2,
-        id: "verso",
-        name: "Verso",
-        author: "Verso",
-        description: "A fast, modern e-reader for jailbroken Kindles",
+        id: KPM_ID,
+        name: KPM_NAME,
+        author: KPM_AUTHOR,
+        description: KPM_DESCRIPTION,
         version: [version.major, version.minor, version.patch],
         dependencies: [],
-        supported_platforms: ["kindlehf"],
+        supported_platforms: KPM_PLATFORMS,
     };
     let mut manifest_json = serde_json::to_vec_pretty(&kpm_manifest)?;
     manifest_json.push(b'\n');
@@ -424,21 +562,97 @@ fn append_tar_dir<W: Write>(tar: &mut tar::Builder<W>, path: &str) -> Result<()>
     Ok(())
 }
 
-/// Checks a release folder before publishing: the signature with `keys`, then
-/// every archive's size and hash, and that each archive holds exactly the
-/// component's files with the listed hashes and modes.
-pub fn verify_release(dir: &Path, keys: &[&str]) -> Result<Manifest> {
+/// Checks `platform`'s release folder before publishing: the signature with
+/// `keys`, then every archive's size and hash, and that each archive holds
+/// exactly the component's files with the listed hashes and modes. Last, the
+/// first-install zip must carry `latest.json` and its signature
+/// ([`embed_signature`]).
+pub fn verify_release(dir: &Path, keys: &[&str], platform: Platform) -> Result<Manifest> {
     let manifest_bytes = fs::read(dir.join("latest.json"))?;
     let signature =
         fs::read_to_string(dir.join("latest.json.minisig")).context("reading latest.json.minisig (not signed yet?)")?;
-    let manifest = verify_manifest(&manifest_bytes, &signature, keys)?;
+    let manifest = verify_manifest(&manifest_bytes, &signature, keys, platform)?;
     for c in &manifest.components {
         let bytes = fs::read(dir.join(&c.archive.url)).with_context(|| format!("reading {}", c.archive.url))?;
         ensure!(bytes.len() as u64 == c.archive.size, "{}: size differs from the manifest", c.archive.url);
         ensure!(sha256_hex(&bytes) == c.archive.sha256, "{}: hash differs from the manifest", c.archive.url);
         check_archive(&bytes, c).with_context(|| c.archive.url.clone())?;
     }
+    let embedded = read_embedded(dir, &manifest.version, platform)?;
+    ensure!(
+        embedded.is_some_and(|sig| sig == signature.as_bytes()),
+        "the zip holds no signature equal to latest.json.minisig (run verso-release embed-signature)"
+    );
     Ok(manifest)
+}
+
+/// Reads `platform`'s zip in `dir`: its manifest must equal `dir/latest.json`;
+/// returns the signature beside it, if any.
+fn read_embedded(dir: &Path, version: &Version, platform: Platform) -> Result<Option<Vec<u8>>> {
+    let path = dir.join(platform_zip_name(version, platform));
+    let mut zip = zip::ZipArchive::new(File::open(&path).with_context(|| format!("reading {}", path.display()))?)
+        .with_context(|| path.display().to_string())?;
+    let entry = zip_entry_path(version, platform);
+    let mut read = |name: &str| -> Result<Option<Vec<u8>>> {
+        let file = match zip.by_name(name) {
+            Ok(file) => file,
+            Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("{} entry {name}", path.display())),
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_ZIPPED_MANIFEST + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= MAX_ZIPPED_MANIFEST, "{name} is too large");
+        Ok(Some(bytes))
+    };
+    let manifest = read(&entry)?.with_context(|| format!("{} holds no {entry}", path.display()))?;
+    ensure!(
+        manifest == fs::read(dir.join("latest.json"))?,
+        "{} holds a {entry} that differs from latest.json",
+        path.display()
+    );
+    read(&format!("{entry}.minisig"))
+}
+
+/// More than any real manifest, and a bound on what is read from a zip.
+const MAX_ZIPPED_MANIFEST: u64 = 4 << 20;
+
+/// Appends `latest.json.minisig` to `platform`'s zip in `dir`, beside the
+/// manifest `pack` put there, so the zip alone proves its release. Checks
+/// first that the zip's manifest equals `dir/latest.json` and that the
+/// signature verifies with `keys` for `platform`. The zip's existing entries
+/// keep their bytes. Returns false, changing nothing, when the zip already
+/// holds this signature; a different one is an error (package again).
+pub fn embed_signature(dir: &Path, keys: &[&str], platform: Platform) -> Result<bool> {
+    let manifest_bytes = fs::read(dir.join("latest.json"))?;
+    let signature =
+        fs::read_to_string(dir.join("latest.json.minisig")).context("reading latest.json.minisig (not signed yet?)")?;
+    let manifest = verify_manifest(&manifest_bytes, &signature, keys, platform)?;
+    let embedded = read_embedded(dir, &manifest.version, platform)?;
+    if let Some(existing) = embedded {
+        ensure!(existing == signature.as_bytes(), "the zip already holds another signature; package the release again");
+        return Ok(false);
+    }
+    let path = dir.join(platform_zip_name(&manifest.version, platform));
+    // Appended to a copy, renamed over the zip: appending overwrites the old
+    // central directory, so an interruption would leave a zip nothing reads.
+    let tmp = path.with_extension("zip.tmp");
+    fs::copy(&path, &tmp).with_context(|| format!("copying {}", path.display()))?;
+    let append = || -> Result<()> {
+        let file = fs::OpenOptions::new().read(true).write(true).open(&tmp)?;
+        let mut zip = zip::ZipWriter::new_append(file)?;
+        zip.start_file(
+            format!("{}.minisig", zip_entry_path(&manifest.version, platform)),
+            zip_options().unix_permissions(MODE_FILE),
+        )?;
+        zip.write_all(signature.as_bytes())?;
+        zip.finish()?.sync_all()?;
+        fs::rename(&tmp, &path)?;
+        Ok(())
+    };
+    append().with_context(|| format!("appending to {}", path.display())).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })?;
+    Ok(true)
 }
 
 /// Reads a component archive without unpacking it and checks it holds
@@ -479,6 +693,7 @@ impl Write for HashWriter<'_> {
 mod tests {
     use super::*;
     use crate::MAX_NOTES;
+    use tear_pbt::prelude::*;
 
     #[test]
     fn legacy_notes_drop_headings_and_cut_long_text_on_a_line() {
@@ -502,5 +717,84 @@ mod tests {
             let cut = legacy_notes(text);
             assert!(cut.len() <= LEGACY_BYTES && cut.len() <= MAX_NOTES && cut.ends_with(LEGACY_MORE), "{cut:?}");
         }
+    }
+
+    // --- Tear PBT: legacy_notes bounds ---
+
+    /// Independent re-derivation of the processed lines: trimmed input,
+    /// trailing whitespace off each line, headings dropped, blank runs
+    /// collapsed to one, trailing blanks removed.
+    fn processed_lines(full: &str) -> Vec<&str> {
+        let mut lines: Vec<&str> = Vec::new();
+        for line in full.trim().lines().map(str::trim_end) {
+            if is_heading(line) || (line.is_empty() && lines.last().is_none_or(|l| l.is_empty())) {
+                continue;
+            }
+            lines.push(line);
+        }
+        while lines.last() == Some(&"") {
+            lines.pop();
+        }
+        lines
+    }
+
+    fn is_subsequence(needle: &[&str], haystack: &[&str]) -> bool {
+        let mut it = haystack.iter();
+        needle.iter().all(|n| it.by_ref().any(|h| h == n))
+    }
+
+    #[tear_pbt::test]
+    fn legacy_notes_respects_bounds() {
+        let line_pool = r#gen::constant_from([
+            "".to_string(),
+            "## Head".to_string(),
+            "##".to_string(),
+            "- Faster pages.".to_string(),
+            "Plain text.".to_string(),
+            "trailing spaces   ".to_string(),
+            "x".repeat(700),
+            "é".repeat(400),
+            "word ".repeat(30),
+        ]);
+        let notes_gen = r#gen::vec(line_pool, 0..=12).map(|lines| lines.join("\n"));
+        property(notes_gen, |_cx, full| {
+            let out = legacy_notes(&full);
+            let processed = processed_lines(&full);
+            let processed_text = processed.join("\n");
+            let cut = out.ends_with(LEGACY_MORE);
+            // Bounds: at most LEGACY_BYTES bytes and LEGACY_LINES lines.
+            prop_assert!(out.len() <= LEGACY_BYTES, "output is {} bytes", out.len());
+            prop_assert!(out.len() <= MAX_NOTES);
+            if !out.is_empty() {
+                prop_assert!(out.lines().count() <= LEGACY_LINES, "output has {} lines", out.lines().count());
+            }
+            // No heading lines survive.
+            prop_assert!(out.lines().all(|l| !is_heading(l)), "heading leaked into output");
+            // Non-MORE output lines are a subsequence of the processed lines.
+            let mut out_lines: Vec<&str> = out.lines().collect();
+            if cut {
+                prop_assert_eq!(out_lines.last(), Some(&LEGACY_MORE));
+                out_lines.pop();
+            }
+            prop_assert!(
+                is_subsequence(&out_lines, &processed),
+                "output lines {:?} are not a subsequence of processed {:?}",
+                out_lines,
+                processed
+            );
+            // Uncut output equals the processed input; cut output ends with
+            // LEGACY_MORE and is a strict prefix-truncation of the lines.
+            if cut {
+                prop_assert!(processed_text.len() > LEGACY_BYTES || processed.len() > LEGACY_LINES);
+                prop_assert_ne!(out, processed_text);
+                // Whole lines only: every kept line is an original processed
+                // line (subsequence check above), and at most LEGACY_LINES-1
+                // content lines are kept.
+                prop_assert!(out_lines.len() < LEGACY_LINES);
+            } else {
+                prop_assert_eq!(out, processed_text);
+            }
+        })
+        .check();
     }
 }

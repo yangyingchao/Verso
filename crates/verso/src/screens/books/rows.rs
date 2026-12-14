@@ -1,22 +1,22 @@
 //! List view: Library and Search items as rows of text in the same `Grid`,
 //! one column (two in landscape) of one row height per view. Views with
-//! books use two-line rows (title, then author · series, status at the
+//! books use two-line rows (title, then author · series · format tag, status at the
 //! right; book rows add their progress bar below, from `progress`); views
 //! of only folders use one-line rows that touch, like the sort menu's. No covers or previews are drawn or requested, so pages refresh
 //! with `Ui` instead of `Clean`.
-use super::cover_draw::{library_grid_dims, library_grid_gaps};
+use super::cover_draw::{format_tag, library_grid_dims, library_grid_gaps};
 use super::progress::{self, Fill};
-use super::text::{counted, folder_subtitle, path_tail};
+use super::text::{CountNoun, counted, folder_subtitle, path_tail};
 use super::{Books, Target};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, Weight};
+use crate::i18n::L10n;
 use crate::library::{self, Book, collections};
 use crate::platform::RefreshMode;
 use crate::store::LibraryView;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Grid;
-use std::collections::HashSet;
 
 /// A row with a second line: a title over author and series, or a folder's
 /// name over its count.
@@ -61,18 +61,41 @@ pub(super) fn library_grid(
     }
 }
 
-/// Author, series and number in a book row's second line:
-/// `Brandon Sanderson · Mistborn · Book 3`.
-fn byline(book: &Book) -> String {
+/// A book row's second line: author, series and number, then the format
+/// tag if any: `Brandon Sanderson · Mistborn · Book 3 · PDF`.
+fn byline(book: &Book, l10n: L10n, tag: Option<&str>) -> String {
+    let line = author_series(book, l10n);
+    match tag {
+        Some(tag) if line.is_empty() => tag.to_owned(),
+        Some(tag) => format!("{line} · {tag}"),
+        None => line,
+    }
+}
+
+fn author_series(book: &Book, l10n: L10n) -> String {
     let m = &book.metadata;
-    let number = library::series_number(&m.series_index);
+    let authors = m.authors.trim();
     let series = m.series.trim();
-    let parts = [
-        m.authors.trim().to_owned(),
-        series.to_owned(),
-        if series.is_empty() || number.is_empty() { String::new() } else { format!("Book {number}") },
-    ];
-    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")
+    if series.is_empty() {
+        return authors.to_owned();
+    }
+    let number = library::series_number(&m.series_index);
+    let series_part = if !number.is_empty() {
+        let iso_series = crate::gfx::isolate_bidi(series);
+        l10n.fmt("book-series-number", &[("series", iso_series.into()), ("number", number.into())])
+    } else if !authors.is_empty() {
+        crate::gfx::isolate_bidi(series).into_owned()
+    } else {
+        series.to_owned()
+    };
+    if authors.is_empty() { series_part } else { format!("{} · {series_part}", crate::gfx::isolate_bidi(authors)) }
+}
+
+/// The strip a book row keeps clear at its right for the widest status, so
+/// bars by length compare across rows whatever their percent says.
+pub(super) fn status_width(cx: &mut DrawCx) -> i32 {
+    let t = cx.theme;
+    (cx.text.width("100%", t.small).ceil() as i32 + 1).max(t.icon_small)
 }
 
 impl Books {
@@ -87,8 +110,9 @@ impl Books {
     }
 
     /// Item `i` as a row in `cell`: a hairline below, inverted while pressed,
-    /// the selection tick at the left.
-    pub(super) fn draw_row(&self, cx: &mut DrawCx, i: usize, cell: Rect, shared_names: &HashSet<String>) {
+    /// the selection tick at the left. `status` is `status_width`, measured
+    /// once per draw.
+    pub(super) fn draw_row(&self, cx: &mut DrawCx, i: usize, cell: Rect, status: i32) {
         let t = cx.theme;
         let pressed = self.grid.pressed() == Some(i);
         let (fg, sub) = if pressed {
@@ -103,19 +127,24 @@ impl Books {
         let left = cell.x + t.mm(if ticked { TICK_MM } else { PAD_MM });
         let inner = Rect::new(left, cell.y, (cell.right() - t.mm(PAD_MM) - left).max(0), cell.h);
         let one_line = self.folders_only();
+        // Targets are built only while selecting, the only time ticks draw.
+        let selecting = self.selection.is_some();
         let target = if let Some(path) = self.folders.get(i) {
-            self.draw_folder_row(cx, path, inner, one_line, shared_names.contains(&collections::name(path)), fg, sub);
-            Target::Folder(path.clone())
+            let parent_line = self.shared_names.contains(&collections::name(path));
+            self.draw_folder_row(cx, path, inner, one_line, parent_line, fg, sub);
+            selecting.then(|| Target::Folder(path.clone()))
         } else if let Some(tile) = self.tile(i) {
             // Groups aren't selected: no tick.
-            self.draw_named_row(cx, &tile.name, &counted(tile.books.len(), "book"), inner, one_line, fg, sub);
+            let count = counted(tile.books.len(), CountNoun::Book, cx.l10n);
+            self.draw_named_row(cx, &tile.name, &count, inner, one_line, fg, sub);
             return;
         } else if let Some(book) = self.grid_book(i) {
-            self.draw_book_row(cx, book, inner, pressed, fg, sub);
-            Target::Book(book.id.clone())
+            self.draw_book_row(cx, book, inner, pressed, status, fg, sub);
+            selecting.then(|| Target::Book(book.id.clone()))
         } else {
             return;
         };
+        let Some(target) = target else { return };
         // The tick's badge sits in the row's left, centred on it.
         let size = t.mm(4.4);
         let front = Rect::new(cell.x + t.mm(PAD_MM) - t.mm(1.0), cell.center().y - size / 2 - t.mm(1.0), size, size);
@@ -135,7 +164,7 @@ impl Books {
     ) {
         let Some(folder) = self.collections.folders.get(path) else { return };
         let name = collections::name(path);
-        let (end, rest) = self.draw_named_row(cx, &name, &folder_subtitle(folder), r, one_line, fg, sub);
+        let (end, rest) = self.draw_named_row(cx, &name, &folder_subtitle(folder, cx.l10n), r, one_line, fg, sub);
         // Two roots with one name: the parent tells them apart.
         let t = cx.theme;
         if one_line && parent_line && rest > t.mm(8.0) {
@@ -180,7 +209,8 @@ impl Books {
         (r.right(), 0)
     }
 
-    fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, pressed: bool, fg: u8, sub: u8) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_book_row(&self, cx: &mut DrawCx, book: &Book, r: Rect, pressed: bool, status: i32, fg: u8, sub: u8) {
         let t = cx.theme;
         let state = self.states.get(&book.id);
         // A check when finished, DNF when did not finish, the percent while reading, nothing unopened.
@@ -190,9 +220,10 @@ impl Books {
             cx.icon(Icon::Check, Rect::new(r.right() - size, r.y, size, r.h), size, fg);
             right -= size + t.mm(3.0);
         } else if state.is_some_and(|s| s.did_not_finish) {
+            let dnf = cx.l10n.t("library-row-dnf");
             let style = t.small.gray(sub);
-            let w = cx.text.width("DNF", style).ceil() as i32 + 1;
-            cx.line("DNF", style, Rect::new(r.right() - w, r.y, w, r.h), HAlign::Right);
+            let w = cx.text.width(&dnf, style).ceil() as i32 + 1;
+            cx.line(&dnf, style, Rect::new(r.right() - w, r.y, w, r.h), HAlign::Right);
             right -= w + t.mm(3.0);
         } else if let Some(state) = state.filter(|s| !s.position.0.is_empty()) {
             let percent = format!("{}%", state.progress.min(10000) / 100);
@@ -204,11 +235,9 @@ impl Books {
         let w = (right - r.x).max(0);
         let (top, bottom, bar) = book_lines(r, t);
         cx.line(&book.metadata.title, t.body.weight(Weight::SemiBold).gray(fg), Rect { w, ..top }, HAlign::Left);
-        cx.line(&byline(book), t.small.gray(sub), Rect { w, ..bottom }, HAlign::Left);
+        let tag = format_tag(book).filter(|_| self.format_tags);
+        cx.line(&byline(book, cx.l10n, tag), t.small.gray(sub), Rect { w, ..bottom }, HAlign::Left);
         if let Some(fill) = Fill::of(state, self.progress) {
-            // One strip for every row, clear of the widest status, so bars
-            // by length compare across rows whatever their percent says.
-            let status = (cx.text.width("100%", t.small).ceil() as i32 + 1).max(t.icon_small);
             let bar = Rect { w: (r.w - status - t.mm(3.0)).max(0), ..bar };
             progress::draw(cx, bar, book.metadata.length, fill, self.progress, pressed);
         }
@@ -236,16 +265,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bylines_join_author_series_and_number() {
+    fn bylines_join_author_series_number_and_format() {
+        let l10n = L10n::default();
         let mut book = crate::library::selection_tests::book(0);
         let m = &mut book.metadata;
         (m.authors, m.series, m.series_index) = ("Brandon Sanderson".into(), "Mistborn".into(), "3".into());
-        assert_eq!(byline(&book), "Brandon Sanderson · Mistborn · Book 3");
+        assert_eq!(byline(&book, l10n, None), "Brandon Sanderson · Mistborn · Book 3");
+        assert_eq!(byline(&book, l10n, Some("PDF")), "Brandon Sanderson · Mistborn · Book 3 · PDF");
         book.metadata.series_index.clear();
-        assert_eq!(byline(&book), "Brandon Sanderson · Mistborn");
+        assert_eq!(byline(&book, l10n, None), "Brandon Sanderson · Mistborn");
         book.metadata.authors.clear();
         book.metadata.series.clear();
         book.metadata.series_index = "3".into();
-        assert_eq!(byline(&book), "");
+        assert_eq!(byline(&book, l10n, None), "");
+        assert_eq!(byline(&book, l10n, Some("PDF")), "PDF");
+        // Only books that aren't EPUB are tagged.
+        book.path = "a/Saga.cbt".into();
+        assert_eq!(format_tag(&book), Some("CBT"));
+        book.path = "a/Saga.epub".into();
+        assert_eq!(format_tag(&book), None);
+        (book.metadata.authors, book.metadata.series, book.metadata.series_index) =
+            ("نجيب محفوظ".into(), "الثلاثية".into(), "1".into());
+        assert_eq!(byline(&book, l10n, None), "\u{2068}نجيب محفوظ\u{2069} · \u{2068}الثلاثية\u{2069} · Book 1");
+        book.metadata.authors.clear();
+        book.metadata.series_index.clear();
+        assert_eq!(byline(&book, l10n, None), "الثلاثية");
     }
 }

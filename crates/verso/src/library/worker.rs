@@ -15,10 +15,10 @@ use super::previews;
 use super::sort::{self, Sort};
 use super::{Book, Cover, LibraryIndex, Metadata, PathChange, Stamp, assign_ids, covers, read_metadata, sleep};
 use crate::platform::Waker;
-use crate::store::{BookState, FolderPreview, Store, book_id};
+use crate::store::{BookState, FolderPreview, Store, book_id_with_size};
 use anyhow::Result;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -36,8 +36,11 @@ pub(crate) use scan::stamp;
 #[cfg(test)]
 pub(crate) use scan::{fingerprint_for_test, scan};
 pub(crate) use types::LISTED_STATES;
-use types::{Channel, Shared, SyncState};
-pub use types::{Snapshot, Status, WarmRequest, WarmResult, WarmTile};
+use types::{Channel, Shared, SleepCoverRequest, SyncState};
+pub use types::{
+    DeleteOperation, DeleteRequest, DeleteResult, MarkFinishedRequest, MarkFinishedResult, Snapshot, Status,
+    WarmRequest, WarmResult, WarmTile,
+};
 
 const REPAIR_LIMIT: usize = 32;
 /// A page of book covers plus a page of folder previews (8 tiles × 4) and
@@ -55,14 +58,22 @@ struct Background {
     /// The sizes tile thumbnails are kept at, most recently drawn first.
     tile_sizes: Vec<(u32, u32)>,
     index: LibraryIndex,
+    /// Why `library.json` couldn't be read (a passing I/O failure, or a newer
+    /// Verso's index). `index` is then a rebuild whose book ids were never
+    /// matched against the file, so it's shown but never saved, and each pass
+    /// reads the file again first.
+    index_unread: Option<String>,
     /// Content changes not yet delivered to the UI / written to `library.json`.
     unpublished: bool,
     unsaved: bool,
     /// Displayed metadata or covers changed since the Home summary was refreshed.
     home_stale: bool,
-    /// Pending cover generation (from added books, new tile sizes, or an
+    /// Pending full cover pass (from new tile sizes, stretch change, or an
     /// interrupted cover pass), run once cover work isn't paused, without a scan.
     covers_needed: bool,
+    /// Book ids added through `PathChange::Add` whose covers are generated from
+    /// each book's own shard listing, without a full cover pass or orphan sweep.
+    pending_covers: VecDeque<String>,
     /// The last status sent to the UI; identical updates are not resent.
     status: Status,
     last_errors: Vec<String>,
@@ -88,6 +99,9 @@ struct Background {
     /// A sleep pictures pass is due (asked for, or interrupted), run once
     /// cover work isn't paused, without a scan.
     sleep_needed: bool,
+    /// Shard listing built by the startup `covers::sweep`, reused once by the
+    /// first cover pass so the shard folders aren't walked twice.
+    startup_listing: Option<covers::Listing>,
 }
 
 pub(crate) struct WorkerInner {
@@ -166,7 +180,13 @@ impl Worker {
             .spawn(move || {
                 let _exit = exit;
                 let startup = Instant::now();
-                let index = store.library();
+                let (index, index_unread) = match store.library_to_edit() {
+                    Ok(index) => (index, None),
+                    Err(e) => {
+                        log::warn!("not saving the library index until it reads: {e:#}");
+                        (LibraryIndex::default(), Some(format!("{e:#}")))
+                    }
+                };
                 Background {
                     channel,
                     store,
@@ -175,10 +195,12 @@ impl Worker {
                     stretch_covers,
                     tile_sizes: Vec::new(),
                     index,
+                    index_unread,
                     unpublished: false,
                     unsaved: false,
                     home_stale: false,
                     covers_needed: false,
+                    pending_covers: VecDeque::new(),
                     status: Status::default(),
                     last_errors: Vec::new(),
                     missing: Vec::new(),
@@ -191,6 +213,7 @@ impl Worker {
                     roots_changed: false,
                     sleep: sleep::Sleep::default(),
                     sleep_needed: false,
+                    startup_listing: None,
                 }
                 .run()
             })
@@ -214,6 +237,11 @@ impl Worker {
             state = self.inner.shared.applied.wait(state).unwrap();
         }
         state.current.clone().unwrap_or_else(|| Arc::new(LibraryIndex::default()))
+    }
+    /// The worker's current index when one has been published, without
+    /// waiting for the first publish: the UI thread must never block here.
+    pub fn current_nowait(&self) -> Option<Arc<LibraryIndex>> {
+        self.state().current.clone()
     }
     /// Pauses cover and fingerprint work until the returned guard is dropped.
     pub fn pause_covers(&self) -> CoverPause {
@@ -401,6 +429,19 @@ impl Worker {
         self.state().sleep_requested = true;
         self.inner.shared.wake.notify_all();
     }
+    /// Prepares an opening book's sleep cover off the UI thread. This one-shot
+    /// request runs while scans and ordinary cover work are paused for reading.
+    pub fn prepare_sleep_cover(&self, book: Book) {
+        self.request_sleep_cover(SleepCoverRequest::Book(Box::new(book)));
+    }
+    /// Prepares the last-read book's cover at launch or after its fit changes.
+    pub fn prepare_last_sleep_cover(&self) {
+        self.request_sleep_cover(SleepCoverRequest::LastRead);
+    }
+    fn request_sleep_cover(&self, request: SleepCoverRequest) {
+        self.state().sleep_cover_request = Some(request);
+        self.inner.shared.wake.notify_all();
+    }
     /// The ready sleep pictures and the skipped count, from the latest pass:
     /// none before the first.
     pub fn sleep_pictures(&self) -> Arc<sleep::Pictures> {
@@ -410,9 +451,46 @@ impl Worker {
     pub fn set_sleep_pictures(&self, pictures: sleep::Pictures) {
         self.state().sleep_pictures = Arc::new(pictures);
     }
+    /// Whether a sleep-cover prepare is pending, as [`Self::prepare_last_sleep_cover`] leaves it.
+    #[cfg(test)]
+    pub fn sleep_cover_pending(&self) -> bool {
+        self.state().sleep_cover_request.is_some()
+    }
+    /// The book whose sleep cover a pending prepare is for, if it names one.
+    #[cfg(test)]
+    pub fn sleep_cover_book(&self) -> Option<String> {
+        match &self.state().sleep_cover_request {
+            Some(SleepCoverRequest::Book(book)) => Some(book.id.clone()),
+            _ => None,
+        }
+    }
+    /// Whether a sleep-picture pass is pending, as [`Self::prepare_sleep_pictures`] leaves it.
+    #[cfg(test)]
+    pub fn sleep_pictures_pending(&self) -> bool {
+        self.state().sleep_requested
+    }
     /// The finished Home warm-up, if any.
     pub fn take_warm(&self) -> Option<WarmResult> {
         self.state().warm_result.take()
+    }
+    /// Queues a finished-state batch off the UI thread. Unlike warm-up reads,
+    /// batches aren't coalesced: every confirmed write runs and replies in order.
+    pub fn mark_finished(&self, request: MarkFinishedRequest) {
+        self.state().mark_finished_requests.push_back(request);
+        self.inner.shared.wake.notify_all();
+    }
+    /// The oldest finished-state batch reply not yet applied by the UI.
+    pub fn take_mark_finished(&self) -> Option<MarkFinishedResult> {
+        self.state().mark_finished_results.pop_front()
+    }
+    /// Queues a recursive count or confirmed delete off the UI thread.
+    pub fn delete_files(&self, request: DeleteRequest) {
+        self.state().delete_requests.push_back(request);
+        self.inner.shared.wake.notify_all();
+    }
+    /// The oldest delete reply not yet applied by the UI.
+    pub fn take_delete(&self) -> Option<DeleteResult> {
+        self.state().delete_results.pop_front()
     }
     pub fn change_paths(&self, changes: Vec<PathChange>) -> Vec<(u64, PathChange)> {
         let mut state = self.state();
@@ -462,6 +540,11 @@ impl Worker {
             }
         }
         self.inner.shared.wake.notify_all();
+    }
+    /// Marks `ids` repaired for the UI, as a cover pass does.
+    #[cfg(test)]
+    pub fn post_repaired(&self, ids: Vec<String>) {
+        self.state().repaired.extend(ids);
     }
     /// Ids of repaired thumbnails; their visible load can be retried once.
     pub fn take_repaired(&self) -> Vec<String> {

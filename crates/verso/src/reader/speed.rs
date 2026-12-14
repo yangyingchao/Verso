@@ -11,6 +11,9 @@ pub const MAX_SAMPLE: Duration = Duration::from_secs(5 * 60);
 pub const MAX_CHARS_PER_SEC: f32 = 80.0;
 /// Samples before an average is trusted. A seed counts as this many.
 pub const ESTABLISHED: u32 = 5;
+/// A typical adult's silent reading speed, about 1,000 characters a minute
+/// (200-230 words), for estimates until the reader's own speed is known.
+pub const TYPICAL_CHARS_PER_SEC: f32 = 17.0;
 /// Weight of a new sample once the average has ten or more.
 const ALPHA: f32 = 0.1;
 
@@ -96,17 +99,6 @@ impl Sampler {
     /// Menus, selection, lookups and sleep: the page shown now isn't timed.
     pub fn reset(&mut self) {
         self.start = None;
-    }
-}
-
-/// `< 1 min`, `12 min`, `1 h 5 min`, `2 h`.
-pub fn format_duration(seconds: f32) -> String {
-    let minutes = (seconds / 60.0).round() as u64;
-    match (minutes / 60, minutes % 60) {
-        (0, 0) => "< 1 min".into(),
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
     }
 }
 
@@ -204,16 +196,5 @@ mod tests {
         let skewed = ReadingSpeed { chars_per_sec: 269.0, samples: 6 };
         assert_eq!(ReadingSpeed::start(Some(skewed), Some(skewed)), ReadingSpeed::default());
         assert_eq!(ReadingSpeed::start(Some(skewed), Some(global)), started);
-    }
-
-    #[test]
-    fn durations_read_naturally() {
-        assert_eq!(format_duration(0.0), "< 1 min");
-        assert_eq!(format_duration(29.0), "< 1 min");
-        assert_eq!(format_duration(31.0), "1 min");
-        assert_eq!(format_duration(12.0 * 60.0), "12 min");
-        assert_eq!(format_duration(59.0 * 60.0 + 40.0), "1 h");
-        assert_eq!(format_duration(65.0 * 60.0), "1 h 5 min");
-        assert_eq!(format_duration(320.0 * 60.0), "5 h 20 min");
     }
 }

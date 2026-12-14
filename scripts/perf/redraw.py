@@ -72,7 +72,9 @@ def app_pid(executable, seconds=30):
 def patch_launcher(app_dir, prefix, repo=None):
     """Build an isolated copy of Verso's launcher, failing loudly if markers move."""
     root = Path(repo) if repo is not None else Path(__file__).resolve().parents[2]
-    text = (root / 'dist/kindle/verso/verso.sh').read_text()
+    # The launcher as installed: the Kindle part with the shared part in.
+    text = subprocess.run(['bash', str(root / 'scripts/stage.sh'), '--launcher', 'kindle'], cwd=root,
+                          stdout=subprocess.PIPE, check=True).stdout.decode()
     app_marker = 'APP_DIR="${ROOT}/verso"'
     tmp_marker = '${TMP}/verso-launcher'
     assert app_marker in text, f'Missing {app_marker} in verso.sh'
@@ -265,7 +267,7 @@ def main():
                         help='With --memory-check, compare RSS before/after reading the executable digest')
     parser.add_argument('--turn-delay-us', type=int, default=850000,
                         help='Delay after each 50 ms contact (default: 850000)')
-    parser.add_argument('--experiment', choices=['redraw', 'persistence', 'annotations'], default='redraw')
+    parser.add_argument('--experiment', choices=['redraw', 'persistence', 'annotations', 'stablepages'], default='redraw')
     parser.add_argument('--position-check', action='store_true',
                         help='Verify saved page, close/reopen, sleep and normal-exit completion')
     parser.add_argument('--failure-check', action='store_true',
@@ -275,6 +277,8 @@ def main():
                         default='portrait')
     parser.add_argument('--page-flash', type=int, default=6,
                         help='Periodic full-refresh interval; 0 disables periodic flashes')
+    parser.add_argument('--page-numbers', choices=['screen', 'book'], default='screen',
+                        help='Settings page_numbers mode (outside-bar labels)')
     parser.add_argument('--font-size-pt', type=float, default=10.,
                         help='Controlled book font size; use a new size to measure layout-cache misses')
     parser.add_argument('--idle-seconds', type=int, default=0,
@@ -299,6 +303,8 @@ def main():
                         help='Copy STATE/dictionary-cache (e.g. a dictionary.py cold state) into the run state')
     parser.add_argument('--dark-mode', action='store_true', help='Enable Settings::dark_mode')
     parser.add_argument('--page-animation', action='store_true', help='Enable Settings::page_animation')
+    parser.add_argument('--rtl', action='store_true',
+                        help='Page forward on the left and seek from the right (for RTL books)')
     parser.add_argument('--env', action='append', default=[], metavar='KEY=VALUE',
                         help='Extra environment variable exported by the wrapper')
     args = parser.parse_args()
@@ -324,7 +330,12 @@ def main():
     tools = [('probe', args.probe), (args.variant + '/verso', args.binary)]
     for name, source in tools + ([('probe.so', args.preload)] if args.preload else []):
         remote(f'mkdir -p {APP}/bin/{args.variant}')
-        upload(APP + '/bin/' + name, source.read_bytes())
+        # A 24 MB binary over ssh can exceed the upload timeout on eMMC;
+        # reuse an identical file already in place.
+        local_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+        present = remote(f'test -f {Q(APP + "/bin/" + name)} && sha256sum {Q(APP + "/bin/" + name)} || true').split()
+        if present[:1] != [local_sha]:
+            upload(APP + '/bin/' + name, source.read_bytes())
     binary_sha256 = remote(f'sha256sum {APP}/bin/{args.variant}/verso').split()[0]
     assert binary_sha256 == hashlib.sha256(args.binary.read_bytes()).hexdigest()
     book_sha256 = remote(f'sha256sum {APP}/books/book.epub').split()[0]
@@ -338,7 +349,8 @@ def main():
         copy_dictionary_cache(args.dictionary_cache, state)
     typography = {'font': 'Literata', 'size_pt': args.font_size_pt, 'spacing': 0, 'alignment': 'book'}
     settings = {'typography': typography, 'library_folders': [APP + '/books'], 'library_sort': 'title',
-                'orientation': args.orientation, 'page_flash': args.page_flash, 'setup_done': True}
+                'orientation': args.orientation, 'page_flash': args.page_flash, 'setup_done': True,
+                'page_numbers': 'book' if args.page_numbers == 'book' else 'screen'}
     if args.dark_mode:
         settings['dark_mode'] = True
     if args.page_animation:
@@ -396,14 +408,15 @@ def main():
             x, y = panel_point(args.orientation, x, y)
             return f'{probe} {x} {y} {label}'
         center = (848, 550) if landscape else (636, 848)
-        forward = (1500, 600) if landscape else (1100, 1000)
+        forward = ((196, 600) if landscape else (172, 1000)) if args.rtl else ((1500, 600) if landscape else (1100, 1000))
+        seek_x = (1256 if landscape else 934) if args.rtl else (440 if landscape else 338)
         # Prime axes: evdev can omit unchanged ABS values between sessions.
         # Verso launches on Home; tap the bottom Library card before opening the first book.
         home = tap(848 if landscape else 338, 1135 if landscape else 1559, 'library') + '; sleep 2; '
         remote(f'{tap(1, 1, "prime")}; sleep 2; {home}{tap(200, 550, "open")}; sleep 5')
         wait_for(f'grep -q "page .* rendered in" {APP}/verso.log', 120)
         remote(f'{tap(*center, "seek_menu")}; sleep 1; '
-               f'{tap(440 if landscape else 338, 1046 if landscape else 1458, "seek")}; sleep 2; '
+               f'{tap(seek_x, 1046 if landscape else 1458, "seek")}; sleep 2; '
                f'{tap(*center, "seek_close")}; sleep 2')
         def position():
             records = json.loads(remote(f'cat {state}/books/*.json'))
@@ -429,7 +442,7 @@ def main():
                f'head -c 1928352 /dev/fb0 | tail -c 1699392 | sha256sum > {APP}/{run}.body.hash')
         # Keep private logs on-device. Export numeric frame/gesture data only.
         frames = remote(f'grep -E "frame: drawn|Down\\(|Tap\\(|presented [0-9]+ update|copied [0-9]+x" {APP}/verso.log')
-        results = {'variant': args.variant, 'run': run, 'frames': frames,
+        results = {'variant': args.variant, 'run': run, 'frames': frames, 'page_numbers': args.page_numbers,
                    'dictionary_cache_seeded': bool(args.dictionary_cache),
                    'binary_sha256': binary_sha256, 'identity_check_timing': 'before_launch',
                    'book_sha256': book_sha256,

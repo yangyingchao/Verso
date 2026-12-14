@@ -1,6 +1,7 @@
 //! The boundary between Verso and the device. Everything above this module is
-//! the same on the Kindle and in the desktop simulator.
+//! the same on the Kindle, the Kobo and in the desktop simulator.
 
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -8,49 +9,94 @@ use anyhow::Result;
 use crate::geom::{Point, Rect};
 use crate::gfx::{Canvas, ColorMode};
 
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+pub mod ambient;
 pub mod awake;
 pub mod bluetooth;
 #[cfg(feature = "desktop")]
 mod desktop;
-#[cfg(any(feature = "kindle", test))]
+#[cfg(any(feature = "kindle", feature = "kobo"))]
+mod eink;
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
 pub mod firewall;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod flash;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod framebuffer;
 #[cfg(feature = "desktop")]
 mod headless;
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
+mod input_scan;
 #[cfg(feature = "desktop")]
 mod kaleido;
 #[cfg(feature = "kindle")]
 mod kindle;
 #[cfg(any(feature = "kindle", test))]
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+mod kindle_light;
+#[cfg(any(feature = "kindle", test))]
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod kindle_profiles;
-#[cfg(feature = "kindle")]
+#[cfg(feature = "kobo")]
+mod kobo;
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_light;
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_power;
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_profiles;
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_sleep;
+#[cfg(any(feature = "kobo", test))]
+#[cfg_attr(not(feature = "kobo"), allow(dead_code))]
+mod kobo_wifi;
+#[cfg(any(feature = "kindle", feature = "kobo"))]
 pub mod mdns;
 #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
 mod motion;
 #[cfg(any(feature = "kindle", test))]
 mod power;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod process;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod remote;
 #[cfg(feature = "desktop")]
 mod sim_device;
 pub mod ssh;
 pub mod storage;
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+pub mod sysinfo;
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 mod touch;
 pub mod waveform;
 pub use waveform::{DarkPictures, DarkRefresh, TurnDirection};
 pub mod wifi;
+
+/// A Wi-Fi, Bluetooth or SSH switch that failed, shown as a toast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetError {
+    WifiOff,
+    WifiOn,
+    /// The Bluetooth thread didn't start.
+    BluetoothSwitch,
+    BluetoothOn,
+    BluetoothOff,
+    /// The Wi-Fi and SSH thread didn't start.
+    WifiOrSsh,
+    /// Turning Wi-Fi off stopped at SSH, which wouldn't stop.
+    SshStopWifiLeftOn,
+    SshStart,
+    SshStop,
+}
 
 /// How an area of the e-ink screen should be refreshed. The app states its
 /// intent; each backend picks the matching waveform. Ordered from weakest to
@@ -190,8 +236,9 @@ pub struct DeviceInfo {
     pub color: ColorMode,
 }
 
-/// The top step of the light controls, in powerd's own scale (`flIntensity`
-/// and `currentAmberLevel`). Every Kindle so far uses 0..=24.
+/// The top step of the light controls, in the platform's own scale: on a
+/// Kindle powerd's (`flIntensity` and `currentAmberLevel`), 0..=24 on every
+/// model so far; on a Kobo `kobo_profiles::RANGE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LightRange {
     pub brightness: u8,
@@ -204,8 +251,31 @@ impl Default for LightRange {
     }
 }
 
-/// What people call the device in Verso's text ("on the Kindle").
-pub const DEVICE_NAME: &str = "Kindle";
+/// What people call the device in Verso's text ("on the Kindle"): "Kindle",
+/// "Kobo" or "Tolino". The platform sets it when it opens (the simulator
+/// from its preset); until then, and in unit tests, it is the build's.
+pub fn device_name() -> &'static str {
+    DEVICE_NAME.get().copied().unwrap_or(if cfg!(feature = "kobo") { "Kobo" } else { "Kindle" })
+}
+
+static DEVICE_NAME: OnceLock<&'static str> = OnceLock::new();
+
+/// Whose releases this device takes: the manifest it reads and the platform
+/// its signature must name. A Kobo or Tolino build takes the Kobo's, a
+/// Kindle build the Kindle's; the simulator takes its preset's, so a Kobo
+/// preset checks the Kobo's releases.
+pub fn release_platform() -> verso_update::Platform {
+    let kobo = if cfg!(feature = "desktop") { device_name() != "Kindle" } else { cfg!(feature = "kobo") };
+    if kobo { verso_update::Platform::Kobo } else { verso_update::Platform::Kindle }
+}
+
+/// Called once, before anything shows text; a later call is ignored.
+#[cfg_attr(feature = "kindle", allow(dead_code))] // the build's default is right
+fn set_device_name(name: &'static str) {
+    if DEVICE_NAME.set(name).is_err() {
+        log::warn!("device name already set; ignoring {name:?}");
+    }
+}
 
 /// Another program (Amazon's UI) can draw over Verso's frame, so
 /// `frame_watch` checks that it stayed on screen.
@@ -224,6 +294,10 @@ pub struct DeviceModel {
     pub light_range: LightRange,
     /// It has page-turn buttons: Settings offers to swap them.
     pub page_buttons: bool,
+    /// It reports double-taps on its frame as a key (the `gesture_tap`
+    /// device of the Paperwhite 6 Signature Edition and the Colorsoft):
+    /// Settings offers Double-tap to turn pages.
+    pub frame_tap: bool,
     /// The panel has eclipse waveforms: Settings offers dark mode's Updates row.
     pub eclipse_waveforms: bool,
     /// It has a motion sensor with an orientation interrupt
@@ -232,17 +306,20 @@ pub struct DeviceModel {
     /// The display controller can swipe a page turn across the panel
     /// (MediaTek): Settings offers Page turn animation.
     pub page_animation: bool,
+    /// The light can't be read back (Kobo): Verso keeps its levels in
+    /// `Settings::light` and sets them at start.
+    pub keeps_light: bool,
 }
 
-/// The device has a screen or input Verso can't drive yet. The Kindle
-/// backend has already said so on screen; Verso exits with
+/// The device has a screen or input Verso can't drive yet. The backend has
+/// already said so on screen; Verso exits with
 /// `EXIT_UNSUPPORTED` and the launcher saves a problem report.
 #[derive(Debug)]
 pub struct Unsupported(pub String);
 
 impl std::fmt::Display for Unsupported {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "this {DEVICE_NAME} isn't supported yet: {}", self.0)
+        write!(f, "this {} isn't supported yet: {}", device_name(), self.0)
     }
 }
 
@@ -286,13 +363,18 @@ pub enum Event {
     PowerChanged,
     Usb(bool),
     /// Asynchronous startup frontlight reading from hardware.
-    Frontlight(Option<Frontlight>),
-    /// A page-turn button or remote was pressed (or PgUp/PgDn in the
-    /// simulator), already turned to the way the device is held. `button`:
-    /// one of the device's own, which `Settings::swap_page_buttons` applies to.
+    Frontlight(StartupLight),
+    /// Auto brightness: a room-light reading in lux (`Platform::set_auto_brightness`).
+    Ambient(u32),
+    /// While auto brightness runs, once a minute: the level the light is
+    /// at by powerd's reading, to spot another controller moving it.
+    LightLevel(u8),
+    /// A page-turn button or remote was pressed, or the frame double-tapped
+    /// (PgUp/PgDn and T in the simulator), already turned to the way the
+    /// device is held.
     Key {
         action: KeyAction,
-        button: bool,
+        from: KeyFrom,
     },
     /// Auto-rotate: the device is held another way (`Platform::set_auto_rotate`).
     Turned(Orientation),
@@ -300,6 +382,24 @@ pub enum Event {
     Quit,
     /// `Platform::request_sleep` didn't put the device to sleep.
     SleepRefused(SleepRefusal),
+    /// The simulator's key for an in-app screenshot.
+    #[cfg(feature = "desktop")]
+    Screenshot,
+}
+
+/// What a wakeup of a backend's shared waker delivers. `wakes`: how many
+/// wakeups its counter held. `sent`: what the threads that also send
+/// something had (`Some(None)`: something read, nothing to deliver). Worker
+/// threads send nothing, so a wakeup nothing explains is theirs:
+/// `Background`. With several wakeups a worker's may be among them, so a
+/// `Background` follows (the bool) what was sent.
+#[cfg(any(feature = "kindle", test))]
+#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+pub fn after_wake(wakes: u64, sent: Option<Option<Event>>) -> (Option<Event>, bool) {
+    match sent {
+        None => (Some(Event::Background), false),
+        Some(event) => (event, wakes > 1),
+    }
 }
 
 /// Why the device didn't go to sleep when asked.
@@ -313,6 +413,19 @@ pub enum SleepRefusal {
     Failed,
 }
 
+/// Where a page key came from, which decides the settings that apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyFrom {
+    /// The device's own buttons: `Settings::swap_page_buttons` applies.
+    Button,
+    /// A remote, its virtual keyboard or the local port.
+    #[cfg_attr(feature = "desktop", allow(dead_code))] // the simulator has none
+    Remote,
+    /// A double-tap on the frame: forward only, and only while
+    /// `Settings::double_tap_turn` is on.
+    FrameTap,
+}
+
 /// What a hardware button asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyAction {
@@ -320,15 +433,16 @@ pub enum KeyAction {
     PagePrev,
 }
 
-/// How a model's page-turn buttons use the Kindle's page keys.
-#[cfg(any(feature = "kindle", test))]
-#[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+/// How a model's page-turn buttons use the page keys.
+#[cfg(any(feature = "kindle", feature = "kobo", test))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageButtons {
     /// As FBInk's input scan names them: `KEY_PAGEUP` and `KEY_F23` go back,
-    /// `KEY_PAGEDOWN` and `KEY_YEN` forward. "Back" is the upper one, which a
-    /// quarter turn clockwise (`Landscape`) moves to the right, where forward
-    /// belongs, so the two swap.
+    /// `KEY_PAGEDOWN`, `KEY_YEN` and `KEY_F24` (Kobo) forward. "Back" is
+    /// the upper one, which a quarter turn clockwise (`Landscape`) moves to
+    /// the right, where forward belongs, so the two swap. On the Forma and
+    /// the Libras the buttons are on the right edge, `KEY_F23` the upper one.
     Named,
     /// The Oasis: the top button sends `KEY_PAGEUP` but goes forward, as in
     /// Amazon's reader and KOReader. `Landscape` moves it to the right of the
@@ -340,16 +454,17 @@ impl KeyAction {
     /// The page-turn meaning of a Kindle button's evdev key code, held in
     /// `orientation` (remotes: `remote::page_key`). The flipped orientations
     /// swap what their unflipped counterparts do.
-    #[cfg(any(feature = "kindle", test))]
-    #[cfg_attr(not(feature = "kindle"), allow(dead_code))]
+    #[cfg(any(feature = "kindle", feature = "kobo", test))]
+    #[cfg_attr(not(any(feature = "kindle", feature = "kobo")), allow(dead_code))]
     pub fn from_evdev(code: u16, buttons: PageButtons, orientation: Orientation) -> Option<Self> {
         const KEY_PAGEUP: u16 = 104;
         const KEY_PAGEDOWN: u16 = 109;
         const KEY_YEN: u16 = 124;
         const KEY_F23: u16 = 193;
+        const KEY_F24: u16 = 194;
         let named = match code {
             KEY_PAGEUP | KEY_F23 => Self::PagePrev,
-            KEY_PAGEDOWN | KEY_YEN => Self::PageNext,
+            KEY_PAGEDOWN | KEY_YEN | KEY_F24 => Self::PageNext,
             _ => return None,
         };
         let upright = match (buttons, orientation.is_landscape()) {
@@ -410,6 +525,15 @@ pub struct Frontlight {
     pub warmth: Option<u8>,
 }
 
+/// One startup frontlight reading: the light, and whether the device has an
+/// ambient light sensor (for auto brightness). `light` is `None` when the
+/// device has no frontlight; the sensor was probed only with a light reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartupLight {
+    pub light: Option<Frontlight>,
+    pub sensor: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Battery {
     pub percent: u8,
@@ -418,9 +542,28 @@ pub struct Battery {
 
 pub trait Platform {
     fn waker(&self) -> Waker;
+    /// Whether `set_busy` is wanted: `App::busy` takes locks.
+    fn tracks_busy(&self) -> bool {
+        false
+    }
     fn set_busy(&mut self, _busy: bool) {}
     fn battery(&mut self) -> Option<Battery> {
         None
+    }
+    /// Raw sysfs charge counter, if the device exposes one. Only read for diagnostics.
+    fn charge_now(&self) -> Option<u64> {
+        None
+    }
+    /// Keep lifecycle readings in the session summary even when the detailed log rolls over.
+    fn battery_snapshot(&mut self, event: &str) -> Option<Battery> {
+        let battery = self.battery();
+        if let Some(Battery { percent, charging }) = battery {
+            let charge = self.charge_now().map_or_else(|| "?".to_owned(), |n| n.to_string());
+            log::info!("battery: {event} percent={percent} charging={charging} charge_now={charge}");
+        } else {
+            log::info!("battery: {event} unavailable");
+        }
+        battery
     }
     fn usb_connected(&mut self) -> Option<bool> {
         None
@@ -447,12 +590,15 @@ pub trait Platform {
     /// Non-blocking startup frontlight read. Immediate backends return `Some`;
     /// backends that query hardware off-thread return `None` until ready and
     /// deliver `Event::Frontlight` when the read completes.
-    fn initial_frontlight(&mut self) -> Option<Option<Frontlight>> {
-        Some(self.frontlight())
+    fn initial_frontlight(&mut self) -> Option<StartupLight> {
+        Some(StartupLight { light: self.frontlight(), sensor: false })
     }
     fn set_frontlight(&mut self, _value: Frontlight) -> Result<()> {
         Ok(())
     }
+    /// Follows the ambient light sensor while on and awake, sending
+    /// `Event::Ambient` readings. Only with a sensor (probed at startup).
+    fn set_auto_brightness(&mut self, _on: bool) {}
 
     fn info(&self) -> &DeviceInfo;
 
@@ -542,7 +688,7 @@ impl std::fmt::Display for FrameCheck {
 
 /// A scripted touch, for screenshots without a window.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "kindle", allow(dead_code))] // screenshots are simulator-only
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))] // screenshots are simulator-only
 pub enum ScriptStep {
     Text(TextInput),
     /// A page-turn button press.
@@ -557,6 +703,10 @@ pub enum ScriptStep {
     Settle,
     /// The power button, after settling: the sleep screen comes last.
     Sleep,
+    /// Keeps running after the other steps instead of quitting, until the
+    /// process is stopped: the Wi-Fi transfer page stays served for
+    /// browser captures (`scripts/sim.py`'s `WebApp`).
+    Hold,
 }
 
 /// A platform without a window that plays `script`, saves what's on its
@@ -568,8 +718,8 @@ pub fn open_headless(
     device: Option<&str>,
 ) -> Result<Box<dyn Platform>> {
     #[cfg(feature = "desktop")]
-    return Ok(Box::new(headless::Headless::new(path, script, sim_device::SimDevice::from_env(device)?)?));
-    #[cfg(feature = "kindle")]
+    return Ok(Box::new(headless::Headless::new(path, script, sim_device(device)?)?));
+    #[cfg(not(feature = "desktop"))]
     {
         let _ = (path, script, device);
         anyhow::bail!("screenshots only work in the simulator")
@@ -577,21 +727,37 @@ pub fn open_headless(
 }
 
 /// Opens the platform this binary was built for. `device`: the simulator
-/// preset from `--device` (the Kindle ignores it).
+/// preset from `--device` (devices ignore it).
 pub fn open(device: Option<&str>) -> Result<Box<dyn Platform>> {
     #[cfg(feature = "desktop")]
-    return Ok(Box::new(desktop::Desktop::open(sim_device::SimDevice::from_env(device)?)?));
+    return Ok(Box::new(desktop::Desktop::open(sim_device(device)?)?));
     #[cfg(feature = "kindle")]
     {
         let _ = device;
         Ok(Box::new(kindle::Kindle::open()?))
     }
+    #[cfg(feature = "kobo")]
+    {
+        let _ = device;
+        kobo::open()
+    }
 }
 
-/// Restores the framebuffer's 8-bit grayscale mode (called by the launcher on crash cleanup).
+/// The simulator's preset, which also names the device.
+#[cfg(feature = "desktop")]
+fn sim_device(flag: Option<&str>) -> Result<sim_device::SimDevice> {
+    let device = sim_device::SimDevice::from_env(flag)?;
+    set_device_name(device.device_name());
+    Ok(device)
+}
+
+/// Restores the framebuffer's 8-bit grayscale mode, or on a Kobo the
+/// driver's night mode (called by the launcher on crash cleanup).
 pub fn restore_fb_grayscale(value: u8) {
     #[cfg(feature = "kindle")]
     kindle::restore_fb_grayscale(value);
+    #[cfg(feature = "kobo")]
+    kobo::restore_fb_grayscale(value);
     #[cfg(feature = "desktop")]
     let _ = value;
 }
@@ -600,7 +766,31 @@ pub fn restore_fb_grayscale(value: u8) {
 pub fn restore_fb_rotate(value: u32) {
     #[cfg(feature = "kindle")]
     kindle::restore_fb_rotate(value);
+    #[cfg(feature = "kobo")]
+    kobo::restore_fb_rotate(value);
     #[cfg(feature = "desktop")]
+    let _ = value;
+}
+
+/// Powers a Kobo's Wi-Fi chip on or off through ntx_io (`verso
+/// --wifi-chip`, for the Wi-Fi scripts). False when it failed or there is
+/// no such switch.
+pub fn wifi_chip(on: bool) -> bool {
+    #[cfg(feature = "kobo")]
+    return kobo::wifi_chip(on);
+    #[cfg(not(feature = "kobo"))]
+    {
+        let _ = on;
+        false
+    }
+}
+
+/// Restores the framebuffer's bit depth (called by the Kobo launcher on
+/// crash cleanup; Verso doesn't change it on a Kindle).
+pub fn restore_fb_bpp(value: u32) {
+    #[cfg(feature = "kobo")]
+    kobo::restore_fb_bpp(value);
+    #[cfg(not(feature = "kobo"))]
     let _ = value;
 }
 
@@ -612,9 +802,13 @@ mod tests {
     fn page_keys_follow_the_way_the_kindle_is_held() {
         use KeyAction::*;
         use Orientation::*;
-        for (code, named, other) in
-            [(104, PagePrev, PageNext), (193, PagePrev, PageNext), (109, PageNext, PagePrev), (124, PageNext, PagePrev)]
-        {
+        for (code, named, other) in [
+            (104, PagePrev, PageNext),
+            (193, PagePrev, PageNext),
+            (109, PageNext, PagePrev),
+            (124, PageNext, PagePrev),
+            (194, PageNext, PagePrev),
+        ] {
             for (buttons, portrait, landscape) in
                 [(PageButtons::Named, named, other), (PageButtons::Oasis, other, other)]
             {
@@ -633,6 +827,19 @@ mod tests {
             assert_eq!(KeyAction::from_evdev(code, PageButtons::Named, Portrait), None);
         }
         assert_eq!((PageNext.step(), PagePrev.step()), (1, -1));
+    }
+
+    #[test]
+    fn a_wakeup_is_one_event_and_a_workers_is_background() {
+        // A worker's: the fallback `Background`.
+        assert_eq!(after_wake(1, None), (Some(Event::Background), false));
+        // A hal, motion or remote thread's: what it sent, or nothing.
+        let turned = Some(Event::Turned(Orientation::Landscape));
+        assert_eq!(after_wake(1, Some(turned.clone())), (turned.clone(), false));
+        assert_eq!(after_wake(1, Some(None)), (None, false));
+        // With a worker's among them, `Background` follows.
+        assert_eq!(after_wake(2, Some(turned.clone())), (turned, true));
+        assert_eq!(after_wake(2, Some(None)), (None, true));
     }
 
     #[test]

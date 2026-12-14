@@ -1,12 +1,15 @@
 //! The KOReader sync protocol (kosync), which BookOrbit serves under
-//! `/api/v1/koreader`. A book is named by KOReader's partial MD5 of its
-//! file, so only byte-identical copies match across devices. Requests carry
+//! `/api/v1/koreader`. A book is named as KOReader's *Document matching
+//! method* says ([`Matching`]): by the partial MD5 of its file, so only
+//! byte-identical copies match across devices, or by the MD5 of its file
+//! name. Requests carry
 //! the username and the password's MD5 in `x-auth-user` and `x-auth-key`.
 //! A record's `progress` is an XPointer, or for paged formats KOReader's
 //! 1-based page number as text, which maps to Verso's 0-based `pdf:<page>`.
-//! Only an `http://` address gets a client that allows plain HTTP; any
-//! other refuses it, redirects included.
-use super::{Config, Key, Local, Preset, Remote, Server, SyncError};
+//! A push may carry the book's `metadata` ([`Details`]). Only an `http://`
+//! address gets a client that allows plain HTTP; any other refuses it,
+//! redirects included.
+use super::{Config, Details, Key, Local, Matching, Preset, Remote, Server, SyncError};
 use crate::document::{Position, pdf};
 use crate::net::{Answer, Client, FetchError};
 use md5::{Digest, Md5};
@@ -19,6 +22,8 @@ use std::time::Duration;
 pub const BOOKORBIT_PATH: &str = "/api/v1/koreader";
 /// KOReader's public sync server.
 pub const KOREADER_SERVER: &str = "https://sync.koreader.rocks";
+/// CrossPoint Sync's hosted server, kosync at its root.
+pub const CROSSPOINT_SERVER: &str = "https://sync.crosspointreader.com";
 /// The `device` our records carry.
 const DEVICE: &str = "Verso";
 /// What KOReader's client asks for.
@@ -34,6 +39,7 @@ pub fn base(config: &Config) -> String {
     match config.preset {
         Preset::BookOrbit => format!("{address}{BOOKORBIT_PATH}"),
         Preset::Koreader => KOREADER_SERVER.to_owned(),
+        Preset::CrossPoint => CROSSPOINT_SERVER.to_owned(),
         Preset::Other => address.to_owned(),
     }
 }
@@ -52,6 +58,7 @@ pub struct Kosync {
     key: String,
     /// This device's id (`State::device_id`), sent with every push.
     device_id: String,
+    matching: Matching,
 }
 
 impl Kosync {
@@ -69,6 +76,7 @@ impl Kosync {
             username: config.username.clone(),
             key: config.key.clone(),
             device_id: device_id.to_owned(),
+            matching: config.matching,
         }
     }
 
@@ -84,7 +92,10 @@ impl Kosync {
 
 impl Server for Kosync {
     fn book_key(&self, path: &Path) -> io::Result<Key> {
-        partial_md5(path)
+        match self.matching {
+            Matching::Contents => partial_md5(path),
+            Matching::Filename => filename_md5(path),
+        }
     }
 
     /// An empty record (`{}`) or a 404 is no progress.
@@ -97,21 +108,24 @@ impl Server for Kosync {
         }
     }
 
-    fn push(&self, key: &Key, local: &Local) -> Result<u64, SyncError> {
-        let body = serde_json::json!({
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<u64, SyncError> {
+        let mut body = serde_json::json!({
             "document": key.0,
             "progress": progress(&local.position),
             "percentage": f64::from(local.progress) / 10_000.0,
             "device": DEVICE,
             "device_id": self.device_id,
         });
+        if let Some(metadata) = details.and_then(metadata) {
+            body["metadata"] = metadata;
+        }
         let url = format!("{}/syncs/progress", self.base);
         let answer =
             self.client.put_json(&url, &self.headers(), body.to_string().as_bytes(), MAX_REPLY).map_err(fetch_error)?;
         if !matches!(answer.status, 200 | 202) {
             return Err(status_error(&answer));
         }
-        let timestamp = serde_json::from_slice::<Value>(&answer.body).ok().and_then(|v| v.get("timestamp")?.as_u64());
+        let timestamp = serde_json::from_slice::<Value>(&answer.body).ok().and_then(|v| timestamp(v.get("timestamp")?));
         match timestamp {
             Some(timestamp) => Ok(timestamp),
             // Not every server answers with the record's time: read it back.
@@ -169,14 +183,47 @@ fn remote(body: &[u8]) -> Result<Option<Remote>, SyncError> {
     if position.is_none() && percent.is_none() {
         return Ok(None);
     }
-    let timestamp = record.get("timestamp").and_then(Value::as_u64).ok_or(SyncError::Unreadable)?;
+    let timestamp = record.get("timestamp").and_then(timestamp).ok_or(SyncError::Unreadable)?;
     Ok(Some(Remote {
         position,
         percent,
         device: text("device_name").or_else(|| text("device")).unwrap_or_default().to_owned(),
         device_id: text("device_id").unwrap_or_default().to_owned(),
         timestamp,
+        ..Default::default()
     }))
+}
+
+/// A record's `timestamp` in whole seconds. A negative one is 0, never newer
+/// than anything: Kavita gives a book nobody has read .NET's `DateTime.MinValue`
+/// (-62135596800).
+fn timestamp(value: &Value) -> Option<u64> {
+    if let Some(t) = value.as_u64() {
+        return Some(t);
+    }
+    if value.as_i64().is_some() {
+        return Some(0);
+    }
+    // Whole seconds of a fractional time; saturating, so negative is 0.
+    value.as_f64().filter(|t| t.is_finite()).map(|t| t as u64)
+}
+
+/// KOReader's `metadata` (filename, title, authors) plus CrossPoint's
+/// `language`, without the empty fields; None when all are empty. Servers
+/// that don't know it ignore it.
+fn metadata(details: &Details) -> Option<Value> {
+    let fields = [
+        ("filename", &details.filename),
+        ("title", &details.title),
+        ("authors", &details.authors),
+        ("language", &details.language),
+    ];
+    let object: serde_json::Map<String, Value> = fields
+        .into_iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .map(|(k, v)| (k.to_owned(), Value::String(v.clone())))
+        .collect();
+    (!object.is_empty()).then_some(Value::Object(object))
 }
 
 fn status_error(answer: &Answer) -> SyncError {
@@ -195,7 +242,7 @@ fn fetch_error(e: FetchError) -> SyncError {
     match e {
         FetchError::TooLarge(_) => SyncError::Unreadable,
         FetchError::Status(code) => SyncError::Status(code),
-        e => SyncError::Network(e.to_string()),
+        e => SyncError::Network(e.reason()),
     }
 }
 
@@ -218,6 +265,13 @@ pub fn partial_md5(path: &Path) -> io::Result<Key> {
         hash.update(&sample);
     }
     Ok(Key(hash.finalize().iter().map(|b| format!("{b:02x}")).collect()))
+}
+
+/// KOReader's Filename matching: the MD5 of the file's name with its
+/// extension, as the file system stores it.
+pub fn filename_md5(path: &Path) -> io::Result<Key> {
+    let name = path.file_name().ok_or_else(|| io::Error::other("no file name"))?;
+    Ok(Key(Md5::digest(name.as_encoded_bytes()).iter().map(|b| format!("{b:02x}")).collect()))
 }
 
 #[cfg(test)]

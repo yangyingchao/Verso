@@ -14,17 +14,15 @@
 
 use crate::lock::MutexExt;
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::http::{Body, Conn, HeadError, Request, Response, SOCKET_TIMEOUT, STALL};
+use super::http::{Body, Conn, HeadError, MIN_RATE, Request, Response, SOCKET_TIMEOUT, STALL};
 
 /// Browsers open up to 6 connections to a host.
 pub const MAX_PER_CLIENT: usize = 6;
@@ -52,11 +50,13 @@ pub trait Handler: Send + Sync + 'static {
 pub struct Timeouts {
     pub keep_alive: Duration,
     pub stall: Duration,
+    /// Bytes a second, see `MIN_RATE`.
+    pub min_rate: f64,
 }
 
 impl Default for Timeouts {
     fn default() -> Self {
-        Self { keep_alive: KEEP_ALIVE, stall: STALL }
+        Self { keep_alive: KEEP_ALIVE, stall: STALL, min_rate: MIN_RATE }
     }
 }
 
@@ -297,7 +297,7 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>, handler: &Arc<dyn H
 /// Serves requests on one connection until it closes, goes quiet or the
 /// server stops.
 fn serve(stream: TcpStream, client: IpAddr, shared: &Shared, handler: &dyn Handler) {
-    let mut conn = Conn::new(stream, shared.cancel.clone(), shared.timeouts.stall);
+    let mut conn = Conn::new(stream, shared.cancel.clone(), shared.timeouts.stall, shared.timeouts.min_rate);
     loop {
         let mut request = match conn.read_head(shared.timeouts.keep_alive) {
             Ok(request) => request,
@@ -341,7 +341,7 @@ fn serve(stream: TcpStream, client: IpAddr, shared: &Shared, handler: &dyn Handl
                 progress(received, request.content_length, started.elapsed()),
                 // Stopping shuts the socket down, which reads as the client closing.
                 failure.map_or_else(String::new, |why| if shared.cancelled() {
-                    " (Wi-Fi transfer stopped on the Kindle)".to_owned()
+                    format!(" (Wi-Fi transfer stopped on the {})", crate::platform::device_name())
                 } else {
                     format!(" ({why})")
                 }),
@@ -381,126 +381,14 @@ fn progress(done: u64, total: u64, took: Duration) -> String {
     format!("{of}{:.1} MB in {secs:.1} s{rate}", mb(total))
 }
 
-/// A file being received: written under a temporary name, and deleted
-/// unless it's finished, however its handler ends (an error, a broken
-/// connection, the server stopping).
-pub struct PartFile {
-    path: PathBuf,
-    file: Option<File>,
-    /// Its real path, while it's in `PARTS`.
-    live: Option<PathBuf>,
-}
-
-/// The real paths of the part files being written, which a sweep of
-/// stale ones must leave alone whatever their dates say: the clock can
-/// jump forward while Wi-Fi brings the time.
-static PARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
-fn parts() -> MutexGuard<'static, Vec<PathBuf>> {
-    PARTS.lock_unpoisoned()
-}
-
-/// Removes `path`, a part file nothing has written to for a long time,
-/// unless one of this process's uploads is writing it.
-pub fn remove_stale_part(path: &Path) -> io::Result<bool> {
-    let parts = parts();
-    if fs::canonicalize(path).is_ok_and(|real| parts.contains(&real)) {
-        return Ok(false);
-    }
-    fs::remove_file(path)?;
-    Ok(true)
-}
-
-/// Renames without replacing what's at `to`. Where the storage can't
-/// refuse that itself (the Kindle's), `rename_free` checks first; the lock
-/// keeps two of this server's handlers from passing that check together.
-pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-    static RENAMES: Mutex<()> = Mutex::new(());
-    let _one_at_a_time = RENAMES.lock_unpoisoned();
-    crate::library::files::rename_free(from, to)
-}
-
-impl PartFile {
-    /// Creates `path`, which must not exist yet.
-    pub fn create(path: PathBuf) -> io::Result<Self> {
-        let mut parts = parts();
-        let file = File::options().write(true).create_new(true).open(&path)?;
-        let live = fs::canonicalize(&path).ok();
-        parts.extend(live.clone());
-        Ok(Self { path, file: Some(file), live })
-    }
-
-    /// No longer protected from a sweep: renamed or about to be deleted.
-    fn retire(&mut self) {
-        if let Some(live) = self.live.take() {
-            parts().retain(|p| *p != live);
-        }
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Flushes and closes the write handle while keeping the part file
-    /// guarded for cleanup until renamed.
-    pub fn sync_and_close(&mut self) -> io::Result<()> {
-        if let Some(mut file) = self.file.take() {
-            file.flush()?;
-            file.sync_all()?;
-        }
-        Ok(())
-    }
-
-    /// Flushes the file to storage and renames it to `to`.
-    pub fn finish(mut self, to: &Path) -> io::Result<()> {
-        self.sync_and_close()?;
-        std::fs::rename(&self.path, to)?;
-        self.path = PathBuf::new();
-        self.retire();
-        Ok(())
-    }
-
-    /// Renames to `to` without overwriting an existing file. On error, keeps
-    /// the part file path so a caller can retry on `AlreadyExists` or let Drop
-    /// delete it.
-    pub fn try_finish_noreplace(&mut self, to: &Path) -> io::Result<()> {
-        self.sync_and_close()?;
-        rename_noreplace(&self.path, to)?;
-        self.path = PathBuf::new();
-        self.retire();
-        Ok(())
-    }
-}
-
-impl Write for PartFile {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.file.as_mut().ok_or(io::ErrorKind::NotConnected)?.write(data)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.as_mut().map_or(Ok(()), |f| f.flush())
-    }
-}
-
-impl Drop for PartFile {
-    fn drop(&mut self) {
-        drop(self.file.take());
-        self.retire();
-        if !self.path.as_os_str().is_empty()
-            && let Err(e) = std::fs::remove_file(&self.path)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            log::warn!("web app: deleting {}: {e}", self.path.display());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::intake::PartFile;
     use std::io::{Read, Write};
+    use std::path::PathBuf;
 
-    /// Answers "ok" to GET; PUT /upload streams the body into a part file
+    /// Answers "ok" to GET, 16 MB of zeros to GET /big; PUT /upload streams the body into a part file
     /// in the folder and keeps it as "upload" when complete.
     struct Test {
         dir: PathBuf,
@@ -519,6 +407,9 @@ mod tests {
                     }
                     Err(e) => Response::text(400, &e.to_string()),
                 };
+            }
+            if request.path == "/big" {
+                return Response::new(200).body("application/octet-stream", vec![0; 16 << 20]);
             }
             Response::text(200, &format!("ok {}", request.path))
         }
@@ -579,7 +470,8 @@ mod tests {
 
     #[test]
     fn refuses_malformed_truncated_and_oversized_requests() {
-        let (server, handler, _dir) = server(Timeouts { keep_alive: Duration::from_millis(300), stall: STALL });
+        let (server, handler, _dir) =
+            server(Timeouts { keep_alive: Duration::from_millis(300), ..Timeouts::default() });
         let mut c = connect(&server);
         c.write_all(b"GET / HTTP/1.1\r\nBroken header\r\n\r\n").unwrap();
         assert_eq!(response(&mut c).0, 400);
@@ -680,7 +572,7 @@ mod tests {
     #[test]
     fn a_client_that_stops_sending_is_given_up() {
         let stall = Duration::from_millis(500);
-        let (server, handler, _dir) = server(Timeouts { keep_alive: KEEP_ALIVE, stall });
+        let (server, handler, _dir) = server(Timeouts { stall, ..Timeouts::default() });
         let mut c = connect(&server);
         c.write_all(b"PUT /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\nabc").unwrap();
         let (status, _) = response(&mut c);
@@ -692,7 +584,7 @@ mod tests {
     #[test]
     fn a_client_that_sends_a_byte_now_and_then_is_given_up() {
         let stall = Duration::from_millis(500);
-        let (server, handler, _dir) = server(Timeouts { keep_alive: KEEP_ALIVE, stall });
+        let (server, handler, _dir) = server(Timeouts { stall, ..Timeouts::default() });
         let mut c = connect(&server);
         c.write_all(b"PUT /upload HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n").unwrap();
         let started = Instant::now();
@@ -706,6 +598,37 @@ mod tests {
         }
         assert!(started.elapsed() < Duration::from_secs(3), "held for {:?}", started.elapsed());
         assert!(!handler.dir.join("upload.part").exists());
+    }
+
+    #[test]
+    fn a_client_that_sends_only_blank_lines_is_given_up() {
+        let (server, _handler, _dir) =
+            server(Timeouts { keep_alive: Duration::from_millis(300), ..Timeouts::default() });
+        let mut c = connect(&server);
+        let started = Instant::now();
+        // Blank lines may lead a request, but never stop the idle time.
+        while c.write_all(&b"\r\n".repeat(512)).is_ok() && started.elapsed() < Duration::from_secs(5) {}
+        assert!(started.elapsed() < Duration::from_secs(3), "held for {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_client_that_reads_too_slowly_is_given_up() {
+        // A high rate, so what the loopback socket buffers hold earns little time.
+        let timeouts = Timeouts { stall: Duration::from_millis(500), min_rate: 10e6, ..Timeouts::default() };
+        let (server, _handler, _dir) = server(timeouts);
+        let mut c = connect(&server);
+        c.write_all(b"GET /big HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        assert_eq!(c.read(&mut [0]).unwrap(), 1, "the response started");
+        assert!(server.idle_since().is_none(), "the response is in flight");
+        let started = Instant::now();
+        // Never quiet for a whole STALL (each read opens the window enough for
+        // the server to write again), but far below the minimum rate.
+        let mut chunk = vec![0; 64 * 1024];
+        while server.idle_since().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(5), "held for {:?}", started.elapsed());
+            let _ = c.read(&mut chunk);
+            std::thread::sleep(Duration::from_millis(300));
+        }
     }
 
     /// Connects from `from`, one of the loopback addresses.

@@ -25,11 +25,27 @@ pub(super) struct SettingsList {
     columns: Vec<List>,
     /// The summaries and the update dot as last drawn.
     shown: (Vec<String>, bool),
+    /// What `shown` was made from (`inputs`), as last drawn.
+    inputs_seen: Option<Inputs>,
+}
+
+/// Everything the summaries and the dot are read from, beyond what never
+/// changes on a device: a change to any of them changes this. Cheap to
+/// read on every wake, unlike the summaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Inputs {
+    settings: u64,
+    /// The orientation shown (Display, without auto-rotate).
+    orientation: crate::platform::Orientation,
+    /// Wi-Fi on or off (Wi-Fi).
+    wifi: Option<bool>,
+    /// An update check or download (Updates, the dot).
+    updates: u64,
 }
 
 impl SettingsList {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let mut top = TopBar::new("Settings", true);
+        let mut top = TopBar::new(env.store.l10n().t("settings-title"), true);
         top.place(screen, t);
         // At the right end, as the back arrow is at the left; the battery
         // beside it.
@@ -37,7 +53,7 @@ impl SettingsList {
         let x = screen.right() - t.margin - t.target / 2 + t.mm(2.0);
         search.place_at(Point::new(x, top.rect().center().y), t);
         top.trailing = screen.right() - search.rect().x + t.mm(32.0);
-        let mut this = Self { top, search, env, columns: Vec::new(), shown: (Vec::new(), false) };
+        let mut this = Self { top, search, env, columns: Vec::new(), shown: (Vec::new(), false), inputs_seen: None };
         this.place(t, screen);
         this
     }
@@ -60,16 +76,55 @@ impl SettingsList {
             })
             .collect();
         let per = self.per_column();
+        let l10n = self.env.store.l10n();
         for (i, list) in self.columns.iter_mut().enumerate() {
             list.rows = PageId::CATEGORIES[i * per..((i + 1) * per).min(ROWS)]
                 .iter()
-                .map(|id| list::Row::new(id.title()).icon(id.icon()).chevron())
+                .map(|id| list::Row::new(id.title(l10n)).icon(id.icon()).chevron())
                 .collect();
         }
     }
 
+    /// What the back arrow, 🔍 and the rows show pressed.
+    fn pressed(&self) -> (bool, bool, Option<(usize, usize)>) {
+        let row = self
+            .columns
+            .iter()
+            .enumerate()
+            .find_map(|(c, list)| (0..list.rows.len()).find(|&k| list.is_pressed(k)).map(|k| (c, k)));
+        (self.top.is_pressed(), self.search.is_pressed(), row)
+    }
+
+    /// A touch to the top bar, 🔍 and the rows: the page it opens, or Back.
+    fn route(&mut self, g: &Gesture, cx: &mut EventCx) -> Action {
+        if self.top.on_gesture(g) {
+            return Action::Pop;
+        }
+        if self.search.on_gesture(g) {
+            return Action::Push(Box::new(SettingsSearch::new(cx.theme, cx.screen, self.env.clone(), "")));
+        }
+        let per = self.per_column();
+        for (c, list) in self.columns.iter_mut().enumerate() {
+            if let Some(ListEvent::Tapped(k)) = list.on_gesture(g) {
+                let id = PageId::CATEGORIES[c * per + k];
+                return Action::Push(id.open(cx.theme, cx.screen, &self.env));
+            }
+        }
+        Action::None
+    }
+
     fn per_column(&self) -> usize {
         ROWS.div_ceil(self.columns.len().max(1))
+    }
+
+    fn inputs(&self) -> Inputs {
+        let store = &self.env.store;
+        Inputs {
+            settings: store.settings_saves(),
+            orientation: store.orientation(),
+            wifi: store.wifi().status().enabled(),
+            updates: store.updates().revision(),
+        }
     }
 
     /// The summaries and the dot as they are now.
@@ -127,42 +182,48 @@ impl Screen for SettingsList {
         self.search.draw(cx);
         let bar = self.top.rect().inset_xy(t.margin, 0);
         cx.battery(Rect { w: self.search.rect().x - t.mm(1.0) - bar.x, ..bar });
-        self.shown = self.current();
-        let per = self.per_column();
-        let (summaries, dot) = &self.shown;
-        for (c, list) in self.columns.iter_mut().enumerate() {
-            for (k, row) in list.rows.iter_mut().enumerate() {
-                let i = c * per + k;
-                row.sub = Some(summaries[i].clone());
-                row.dot = *dot && PageId::CATEGORIES[i] == PageId::Updates;
+        // Read before the summaries: a change between the two only costs
+        // another look on the next wake.
+        let inputs = self.inputs();
+        if self.inputs_seen != Some(inputs) {
+            self.inputs_seen = Some(inputs);
+            self.shown = self.current();
+            let per = self.per_column();
+            let (summaries, dot) = &self.shown;
+            for (c, list) in self.columns.iter_mut().enumerate() {
+                for (k, row) in list.rows.iter_mut().enumerate() {
+                    let i = c * per + k;
+                    row.sub = Some(summaries[i].clone());
+                    row.dot = *dot && PageId::CATEGORIES[i] == PageId::Updates;
+                }
             }
+        }
+        for list in &self.columns {
             list.draw(cx);
         }
     }
 
+    /// Redraws only for a press shown or lifted, or a page opening.
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        cx.redraw();
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+        let before = self.pressed();
+        let action = self.route(&g, cx);
+        if !matches!(action, Action::None) || self.pressed() != before {
+            cx.redraw();
         }
-        if self.search.on_gesture(&g) {
-            return Action::Push(Box::new(SettingsSearch::new(cx.theme, cx.screen, self.env.clone(), "")));
-        }
-        let per = self.per_column();
-        for (c, list) in self.columns.iter_mut().enumerate() {
-            if let Some(ListEvent::Tapped(k)) = list.on_gesture(&g) {
-                let id = PageId::CATEGORIES[c * per + k];
-                return Action::Push(id.open(cx.theme, cx.screen, &self.env));
-            }
-        }
-        Action::None
+        action
     }
 
     /// A summary or the update dot changed: a setting saved elsewhere, a
     /// finished update check, Wi-Fi turning on.
     fn on_background(&mut self, cx: &mut EventCx) {
+        let inputs = self.inputs();
+        if self.inputs_seen == Some(inputs) {
+            return;
+        }
         if self.current() != self.shown {
             cx.redraw();
+        } else {
+            self.inputs_seen = Some(inputs);
         }
     }
 }

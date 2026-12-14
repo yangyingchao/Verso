@@ -14,12 +14,22 @@ pub struct DevicePaths {
     /// shown relative to it. On the desktop `$VERSO_STORAGE` plays it when
     /// set; None otherwise.
     pub storage: Option<PathBuf>,
+    /// The same storage under another mount (`/mnt/base-us`, the ext4
+    /// partition under the Kindle's FUSE `/mnt/us`). KOReader can name
+    /// folders through it; [`on_storage`] spells them under `storage`.
+    pub storage_alias: Option<PathBuf>,
     /// The root that release components install relative to; None in the
     /// simulator and in unit tests (also those built for the Kindle, which
     /// must not touch its real state).
     pub install_root: Option<PathBuf>,
     /// The library folders before the user changes them.
     pub library_folders: Vec<PathBuf>,
+    /// Folders of `storage` that belong to the device or to apps, lowercase:
+    /// the library scan and setup's discovery skip them when a library folder
+    /// is the storage root itself (`library::discovery::is_app_folder`).
+    /// Elsewhere such names are ordinary folders, as the Kindle's are on a
+    /// Kobo, whose library is the whole storage.
+    pub app_folders: &'static [&'static str],
     /// The folder picker never goes above `browse_root` and starts at
     /// `browse_start`.
     pub browse_root: PathBuf,
@@ -43,6 +53,13 @@ pub struct DevicePaths {
     /// subfolders of the user's `/mnt/us/fonts` would register fonts nobody
     /// set up and lay every book out again.
     pub font_packs: Option<PathBuf>,
+    /// The device's own font folder in `font_dirs`: the font menus list
+    /// only the fonts from it they know (`screens::text_sheet`).
+    pub system_fonts: Option<PathBuf>,
+    /// The Scripts download's folder (`fonts-scripts`): the interface falls
+    /// back to it for scripts the Kindle lacks, and the font menus list its
+    /// fonts only over a book in their script.
+    pub script_fonts: Option<PathBuf>,
     /// KOReader's folder, where it would be installed; None where there is
     /// no KOReader to import from (the simulator).
     pub koreader: Option<PathBuf>,
@@ -53,19 +70,93 @@ pub struct DevicePaths {
     pub sleep_cache: PathBuf,
 }
 
+impl DevicePaths {
+    /// Verso's own folder on a device (`/mnt/us/verso`, `.adds/verso`):
+    /// the one above `data`, holding the binary, `bin/`, `tools/` and
+    /// `ssh/`.
+    pub fn app(&self) -> &Path {
+        self.data.parent().unwrap_or(&self.data)
+    }
+}
+
 /// This device's folders.
 pub fn paths() -> &'static DevicePaths {
     static PATHS: LazyLock<DevicePaths> = LazyLock::new(device);
     &PATHS
 }
 
+#[cfg(feature = "kobo")]
+fn device() -> DevicePaths {
+    let mut paths = kobo(Path::new("/mnt/onboard"));
+    // Unit tests built for the Kobo must not touch its real state.
+    if cfg!(test) {
+        paths.install_root = None;
+    }
+    paths
+}
+
+/// The Kobo's folders on its storage at `onboard`. Verso keeps everything in
+/// `.adds/verso`, the usual place for apps (KOReader is in `.adds/koreader`);
+/// the library is the whole storage, whose dot folders the scan skips.
+/// Components install relative to `.adds`, so `verso/` is that folder.
+#[cfg(any(feature = "kobo", test))]
+pub(crate) fn kobo(onboard: &Path) -> DevicePaths {
+    let adds = onboard.join(".adds");
+    let verso = adds.join("verso");
+    DevicePaths {
+        storage: Some(onboard.into()),
+        storage_alias: None,
+        install_root: Some(adds.clone()),
+        library_folders: vec![onboard.into()],
+        // Its apps keep to dot folders, which the scan skips anyway.
+        app_folders: &["fonts", "lost+found"],
+        browse_root: onboard.into(),
+        browse_start: onboard.into(),
+        data: verso.join("data"),
+        wordforms: verso.join("wordforms"),
+        dictionary_downloads: verso.join("dictionaries"),
+        engine_data: verso.join("data/cre"),
+        cache: verso.join("cache"),
+        // Kobo's own folder for sideloaded fonts.
+        font_dirs: vec![verso.join("fonts"), onboard.join("fonts")],
+        font_packs: Some(verso.join("fonts")),
+        // No system font folder in `font_dirs` on the Kobo.
+        system_fonts: None,
+        script_fonts: Some(verso.join("fonts/scripts")),
+        koreader: Some(adds.join("koreader")),
+        temp: "/tmp".into(),
+        sleep: verso.join("sleep"),
+        sleep_cache: verso.join("cache/sleep"),
+    }
+}
+
+/// The Kindle's own and its apps' folders in `/mnt/us`.
+#[cfg(not(feature = "kobo"))]
+const KINDLE_APP_FOLDERS: [&str; 12] = [
+    "system",
+    "extensions",
+    "koreader",
+    "verso",
+    "fonts",
+    "audible",
+    "voice",
+    "screenshots",
+    "lost+found",
+    "mrpackages",
+    "libkh",
+    // KPM's database and unpacked packages, Verso's guide and licenses among them.
+    "kmc",
+];
+
 #[cfg(feature = "kindle")]
 fn device() -> DevicePaths {
     let us = Path::new("/mnt/us");
     DevicePaths {
         storage: Some(us.into()),
+        storage_alias: Some("/mnt/base-us".into()),
         install_root: (!cfg!(test)).then(|| us.into()),
         library_folders: vec![us.join("documents")],
+        app_folders: &KINDLE_APP_FOLDERS,
         browse_root: us.into(),
         browse_start: us.into(),
         data: us.join("verso/data"),
@@ -75,6 +166,8 @@ fn device() -> DevicePaths {
         cache: us.join("verso/cache"),
         font_dirs: vec![us.join("verso/fonts"), "/usr/java/lib/fonts".into(), us.join("fonts")],
         font_packs: Some(us.join("verso/fonts")),
+        system_fonts: Some("/usr/java/lib/fonts".into()),
+        script_fonts: Some(us.join("verso/fonts/scripts")),
         koreader: Some(us.join("koreader")),
         temp: "/tmp".into(),
         sleep: us.join("verso/sleep"),
@@ -97,7 +190,10 @@ fn device() -> DevicePaths {
     DevicePaths {
         library_folders: vec![storage.as_ref().map_or_else(|| repo.join("testbooks"), |s| s.join("documents"))],
         storage,
+        storage_alias: None,
         install_root: None,
+        // `$VERSO_STORAGE` plays the Kindle's storage.
+        app_folders: &KINDLE_APP_FOLDERS,
         browse_root: "/".into(),
         browse_start: home.unwrap_or_else(|| "/".into()),
         data: data_home.join("verso"),
@@ -114,11 +210,30 @@ fn device() -> DevicePaths {
             "/usr/share/fonts/liberation-mono-fonts".into(),
         ],
         font_packs: None,
+        // Stand-ins for the Kindle's script fonts, under the same names.
+        system_fonts: Some(repo.join("assets/fonts/sim-scripts")),
+        script_fonts: Some(repo.join("assets/font-packs/scripts")),
         koreader: None,
         temp: std::env::temp_dir().join("verso-simulator"),
         // Inside Verso's own folders, not loose in the XDG data folder.
         sleep: data_home.join("verso/sleep"),
         sleep_cache: std::env::temp_dir().join("verso-cache/sleep"),
+    }
+}
+
+/// `path` spelled under the storage (`DevicePaths::storage`) when it names
+/// a place through `storage_alias`, so one folder has one path: two
+/// spellings would list it twice and scan its books twice.
+pub fn on_storage(path: &Path) -> PathBuf {
+    let p = paths();
+    respelled(path, p.storage.as_deref(), p.storage_alias.as_deref())
+}
+
+fn respelled(path: &Path, storage: Option<&Path>, alias: Option<&Path>) -> PathBuf {
+    match (storage, alias.and_then(|alias| path.strip_prefix(alias).ok())) {
+        (Some(storage), Some(rest)) if rest.as_os_str().is_empty() => storage.to_path_buf(),
+        (Some(storage), Some(rest)) => storage.join(rest),
+        _ => path.to_path_buf(),
     }
 }
 
@@ -144,5 +259,44 @@ pub fn sync_storage(dir: &Path) -> Result<()> {
         // SAFETY: sync(2) takes no arguments and cannot fail.
         unsafe { libc::sync() };
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_storage_alias_is_spelled_under_the_storage() {
+        let (us, base) = (Some(Path::new("/mnt/us")), Some(Path::new("/mnt/base-us")));
+        for (path, expected) in [
+            ("/mnt/base-us/FB2", "/mnt/us/FB2"),
+            ("/mnt/base-us", "/mnt/us"),
+            ("/mnt/us/FB2", "/mnt/us/FB2"),
+            // Whole components only.
+            ("/mnt/base-usb/FB2", "/mnt/base-usb/FB2"),
+        ] {
+            assert_eq!(respelled(Path::new(path), us, base), Path::new(expected), "{path}");
+        }
+        assert_eq!(respelled(Path::new("/mnt/base-us/FB2"), us, None), Path::new("/mnt/base-us/FB2"));
+    }
+
+    #[test]
+    fn kobo_keeps_verso_in_its_app_folder_and_reads_books_from_all_storage() {
+        let onboard = Path::new("/mnt/onboard");
+        let p = kobo(onboard);
+        assert_eq!(p.storage.as_deref(), Some(onboard));
+        assert_eq!(p.library_folders, [onboard]);
+        assert!(!p.app_folders.contains(&"extensions"), "the Kindle's folder names are the user's on a Kobo");
+        assert_eq!((p.browse_root.as_path(), p.browse_start.as_path()), (onboard, onboard));
+        let verso = Path::new("/mnt/onboard/.adds/verso");
+        for dir in [&p.data, &p.wordforms, &p.dictionary_downloads, &p.engine_data, &p.cache, &p.sleep, &p.sleep_cache]
+        {
+            assert!(dir.starts_with(verso), "{}", dir.display());
+        }
+        assert_eq!(p.font_packs.as_deref(), Some(verso.join("fonts").as_path()));
+        assert_eq!(p.koreader.as_deref(), Some(Path::new("/mnt/onboard/.adds/koreader")));
+        assert_eq!(p.install_root.as_deref(), Some(Path::new("/mnt/onboard/.adds")));
+        assert_eq!(p.app(), verso, "components installed to verso/ are Verso's folder");
     }
 }

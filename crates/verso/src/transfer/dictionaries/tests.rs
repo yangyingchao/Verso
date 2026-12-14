@@ -2,12 +2,12 @@
 //! limits, clashes and delete, through the real server.
 
 use super::*;
+use crate::library::intake::FREE_SPACE_RESERVE;
 use crate::platform::Waker;
 use crate::transfer::api::{Api, Context};
 use crate::transfer::auth::Auth;
 use crate::transfer::device::FreeSpace;
 use crate::transfer::server::{Server, Timeouts};
-use crate::transfer::upload::FREE_SPACE_RESERVE;
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
@@ -66,8 +66,8 @@ impl Env {
         });
         let changed = Arc::new(AtomicBool::new(false));
         let activity = Arc::new(Recorded::default());
-        let dictionaries =
-            Dictionaries::with_limits(store.clone(), Space::new(free), activity.clone(), changed.clone(), limits);
+        store.with_space_free(free);
+        let dictionaries = Dictionaries::with_limits(store.clone(), activity.clone(), changed.clone(), limits);
         let api = Arc::new(Api::new(
             Auth::with_code("4827".into()),
             Context {
@@ -79,7 +79,9 @@ impl Env {
                 dictionaries: Some(dictionaries),
                 files: None,
                 translate: None,
+                screenshots: None,
                 progress_sync: None,
+                catalogs: None,
             },
         ));
         let server = Server::start("127.0.0.1:0".parse().unwrap(), api.clone(), Timeouts::default()).unwrap();
@@ -518,7 +520,7 @@ fn loose_files_install_through_a_batch_with_safe_names_and_clashes() {
 }
 
 #[test]
-fn abandoned_batches_are_deleted_on_cancel_stop_and_at_the_next_start() {
+fn abandoned_batches_are_capped_and_deleted_on_cancel_stop_and_at_the_next_start() {
     let env = Env::new();
     // Explicit cancellation removes staging immediately.
     let (_, batch) = env.json("POST", "/api/dictionaries/batch", b"");
@@ -531,6 +533,16 @@ fn abandoned_batches_are_deleted_on_cancel_stop_and_at_the_next_start() {
     assert!(!staging.exists());
     assert_eq!(env.json("DELETE", &format!("/api/dictionaries/batch/{cancelled}"), b"").0, 404);
     assert_eq!(env.json("POST", &format!("/api/dictionaries/batch/{cancelled}/commit"), b"").0, 404);
+
+    // Abandoned batches are capped until one is cancelled.
+    let open: Vec<String> = (0..super::MAX_BATCHES)
+        .map(|_| env.json("POST", "/api/dictionaries/batch", b"").1["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(env.json("POST", "/api/dictionaries/batch", b"").0, 429);
+    assert_eq!(env.json("DELETE", &format!("/api/dictionaries/batch/{}", open[0]), b"").0, 200);
+    let (status, again) = env.json("POST", "/api/dictionaries/batch", b"");
+    assert_eq!(status, 201);
+    assert_eq!(env.json("DELETE", &format!("/api/dictionaries/batch/{}", again["id"].as_str().unwrap()), b"").0, 200);
 
     let (_, batch) = env.json("POST", "/api/dictionaries/batch", b"");
     let id = batch["id"].as_str().unwrap().to_owned();
@@ -545,9 +557,7 @@ fn abandoned_batches_are_deleted_on_cancel_stop_and_at_the_next_start() {
     let leftover = env.store.root().join("dictionary-staging/batch-b7");
     fs::create_dir_all(&leftover).unwrap();
     fs::write(leftover.join("x.ifo"), b"x").unwrap();
-    let free: FreeSpace = Arc::new(|_| Ok(PLENTY));
-    let _fresh =
-        Dictionaries::new(env.store.clone(), Space::new(free), env.activity.clone(), Arc::new(AtomicBool::new(false)));
+    super::sweep_staging(&env.store.root());
     assert!(!staging.exists());
 }
 
@@ -585,6 +595,29 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
             .unwrap_or(0)
     };
     assert_eq!(indexes(), 1);
+    // Put the dictionary in a second set too (off there), so the delete below
+    // has to forget it everywhere, not just in Default.
+    use crate::dictionary::sets::{DEFAULT, Edit};
+    let wait = |id: u64| {
+        let started = Instant::now();
+        loop {
+            if let Some(reply) = worker.receive()
+                && reply.id == id
+            {
+                return reply;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "worker edit timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let bits = wait(worker.edit(Edit::Create { id: "bits".into(), name: "Bits".into() }));
+    assert!(bits.change_error.is_none() && bits.save_error.is_none(), "{:?} {:?}", bits.change_error, bits.save_error);
+    let reply = wait(worker.catalog_in("bits", false));
+    assert!(
+        reply.sets.iter().any(|s| s.id == "bits" && s.dictionaries.iter().any(|p| p.id == "Gone/g.ifo" && p.disabled)),
+        "{:?}",
+        reply.sets
+    );
 
     // An external folder's dictionary is listed but can't be deleted here.
     let external = env.dir.path().join("koreader-dict");
@@ -600,6 +633,11 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
     assert_eq!((native["native"].clone(), outside["native"].clone()), (json!(true), json!(false)));
     let id = |d: &Value| encode(d["id"].as_str().unwrap());
     assert_eq!(env.json("DELETE", &format!("/api/dictionaries?id={}", id(outside)), b"").0, 403);
+    // An id is only ever a listed one, never a path resolved from the native folder.
+    assert_eq!(
+        env.json("DELETE", &format!("/api/dictionaries?id={}", encode("../../koreader-dict/o.ifo")), b"").0,
+        404
+    );
     assert!(external.join("o.ifo").is_file());
     assert_eq!(env.json("DELETE", "/api/dictionaries?id=missing.ifo", b"").0, 404);
 
@@ -610,6 +648,12 @@ fn delete_closes_files_removes_cache_and_only_touches_verso_folder() {
     assert_eq!(indexes(), 0, "its cache file went with it");
     assert!(env.changed.load(Ordering::SeqCst));
     assert!(env.activity.events.lock().unwrap().iter().any(|a| *a == Activity::Deleted { name: "Gone".into() }));
+    // The worker forgot it in every set, and the saved preferences agree.
+    let reply = wait(worker.catalog_in(DEFAULT, false));
+    assert!(reply.dictionaries.iter().all(|d| d.id != "Gone/g.ifo"), "{:?}", reply.dictionaries);
+    assert!(reply.sets.iter().all(|s| s.dictionaries.iter().all(|p| p.id != "Gone/g.ifo")), "{:?}", reply.sets);
+    let saved = fs::read_to_string(env.store.dictionary_preferences()).unwrap();
+    assert!(!saved.contains("Gone/g.ifo"), "{saved}");
 }
 
 #[test]
@@ -660,7 +704,7 @@ fn a_batch_file_being_received_holds_its_name_and_the_batch() {
 fn unpacking_and_copying_give_up_when_the_server_stops() {
     // Stopping joins handler threads: work after the body must notice it.
     let dir = tempfile::tempdir().unwrap();
-    let space = Space::new(Arc::new(|_| Ok(u64::MAX)));
+    let space = crate::library::intake::Space::with_free(Arc::new(|_| Ok(u64::MAX)));
     let mut tracker = UnpackTracker::new(Limits::default(), &space, dir.path(), Stop::stopped());
     let response = copy_limited(&mut &[1u8; 100][..], &mut io::sink(), &mut tracker).unwrap_err();
     assert_eq!(response.status, 503);

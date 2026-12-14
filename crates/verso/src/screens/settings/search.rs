@@ -8,7 +8,9 @@
 //! A row's name (its label, or a longer `Row::search` name) and keywords
 //! are folded as in the library's search; every word typed must start a
 //! word of them. Matches by name come first, then keyword-only ones, each
-//! in page order.
+//! in page order. Under another language the walk runs again in English,
+//! and each entry takes its English name (ranked as a name) and keywords,
+//! so the English words of the user guide still find it.
 //!
 //! The screen: the field in the top bar, results below in one column (two
 //! held sideways, where the keyboard leaves little height) and the
@@ -20,6 +22,7 @@ use std::time::Instant;
 
 use crate::geom::Rect;
 use crate::gfx::HAlign;
+use crate::i18n::L10n;
 use crate::library::search::fold;
 use crate::platform::TextInput;
 use crate::screens::{Action, EventCx, RelayoutState, SEARCH_DEBOUNCE, Screen};
@@ -35,7 +38,7 @@ use super::{Env, PageId, SettingsScreen};
 /// The keyboard in the settings' layouts, its submit key Done.
 fn keyboard(t: &Theme, screen: Rect, env: &Env) -> Keyboard {
     let mut keyboard = Keyboard::new(&env.store.settings().keyboard_layouts);
-    keyboard.set_submit("Done");
+    keyboard.set_submit(env.store.l10n().t("action-done"));
     keyboard.place(screen, t);
     keyboard
 }
@@ -51,38 +54,53 @@ pub(super) struct Entry {
     value: Option<String>,
     /// The name's words, folded.
     words: Vec<String>,
+    /// Its English name's words, under another language (`index`).
+    english: Vec<String>,
     keywords: Vec<String>,
 }
 
 impl Entry {
-    fn new(page: PageId, row: Option<RowId>, name: &str, value: Option<String>, keywords: &[&str]) -> Self {
+    fn new(page: PageId, row: Option<RowId>, name: &str, value: Option<String>, keywords: &[String]) -> Self {
         Self {
             page,
             row,
             name: name.to_owned(),
             value,
             words: words(name),
+            english: Vec::new(),
             keywords: keywords.iter().flat_map(|k| words(k)).collect(),
         }
     }
 
-    /// The line under its name: the pages it's on, and its value.
-    pub(super) fn sub(&self) -> String {
+    /// The line under its name: the pages it's on, what the page holds, and
+    /// its value. A page's own entry names its contents where the value
+    /// alone would hide them (Interface, Lookup); for a row the path already
+    /// says the page.
+    pub(super) fn sub(&self, l10n: L10n) -> String {
         let mut path = self.page.path();
+        // A page's own entry ("Interface") stops above itself, so it doesn't
+        // repeat its name; a row's path keeps its page ("Display › Interface").
         if self.row.is_none() {
             path.pop();
         }
-        let path = path.iter().map(|id| id.title()).collect::<Vec<_>>().join(" › ");
-        [Some(path).filter(|p| !p.is_empty()), self.value.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        let path = path.iter().map(|id| id.title(l10n)).collect::<Vec<_>>().join(" › ");
+        let held = self.row.is_none().then(|| self.page.page_sub(l10n)).flatten();
+        [Some(path).filter(|p| !p.is_empty()), held, self.value.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
     }
 
-    /// 0 when every word of `query` starts a word of the name, 1 when it
-    /// takes the keywords too, None when it doesn't match.
+    /// 0 when every word of `query` starts a word of the name (or of the
+    /// English name), 1 when it takes the keywords too, None when it doesn't
+    /// match.
     fn rank(&self, query: &[&str]) -> Option<u8> {
         let starts = |words: &[String], q: &str| words.iter().any(|w| w.starts_with(q));
-        if query.iter().all(|q| starts(&self.words, q)) {
+        if query.iter().all(|q| starts(&self.words, q)) || query.iter().all(|q| starts(&self.english, q)) {
             Some(0)
-        } else if query.iter().all(|q| starts(&self.words, q) || starts(&self.keywords, q)) {
+        } else if query.iter().all(|q| starts(&self.words, q) || starts(&self.english, q) || starts(&self.keywords, q))
+        {
             Some(1)
         } else {
             None
@@ -106,6 +124,27 @@ fn words(text: &str) -> Vec<String> {
 
 /// Every category, page and named row, in page order.
 pub(super) fn index(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
+    let mut entries = walk(t, screen, env);
+    if env.store.l10n() != L10n::english() {
+        let english = Env { store: env.store.with_l10n(L10n::english()), ..env.clone() };
+        let mut words: std::collections::HashMap<_, (Vec<String>, Vec<String>)> = Default::default();
+        for entry in walk(t, screen, &english) {
+            let (name, keywords) = words.entry((entry.page, entry.row)).or_default();
+            name.extend(entry.words);
+            keywords.extend(entry.keywords);
+        }
+        for entry in &mut entries {
+            if let Some((name, keywords)) = words.get(&(entry.page, entry.row)) {
+                entry.english.extend(name.iter().cloned());
+                entry.keywords.extend(keywords.iter().cloned());
+            }
+        }
+    }
+    entries
+}
+
+/// `index` in the store's language only.
+fn walk(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
     let mut entries = Vec::new();
     for id in PageId::CATEGORIES {
         entries.push(page_entry(id, &env.store));
@@ -115,13 +154,15 @@ pub(super) fn index(t: &Theme, screen: Rect, env: &Env) -> Vec<Entry> {
 }
 
 fn page_entry(id: PageId, store: &Store) -> Entry {
-    Entry::new(id, None, id.title(), Some(id.summary(store)), id.keywords())
+    let l10n = store.l10n();
+    Entry::new(id, None, &id.title(l10n), Some(id.summary(store)), &id.keywords(l10n))
 }
 
 /// Page `id`'s rows, and the pages its links open with theirs. A page
 /// under `id` whose link is hidden now (the sync server while sync is Off)
 /// comes after them, so search still finds it.
 fn add_rows(id: PageId, t: &Theme, screen: Rect, env: &Env, out: &mut Vec<Entry>) {
+    let l10n = env.store.l10n();
     let mut linked = Vec::new();
     for row in id.sections(t, screen, env).iter().flat_map(|s| &s.rows) {
         if let Some(page) = row.opens {
@@ -129,7 +170,7 @@ fn add_rows(id: PageId, t: &Theme, screen: Rect, env: &Env, out: &mut Vec<Entry>
             out.push(page_entry(page, &env.store));
             add_rows(page, t, screen, env, out);
         } else if let Some(name) = row.search_name() {
-            out.push(Entry::new(id, Some(row.id), name, row.current(), row.keywords));
+            out.push(Entry::new(id, Some(row.id), name, row.current(l10n), &row.keywords));
         }
     }
     for page in PageId::ALL.into_iter().filter(|p| p.parent() == Some(id) && !linked.contains(p)) {
@@ -169,7 +210,12 @@ pub(super) struct SettingsSearch {
     columns: Vec<List>,
     /// The rows a column holds.
     per: usize,
+    /// `(start, per, columns)` for which `columns` was built; `None` when
+    /// the index or results changed and rows must be rebuilt.
+    rows_for: Option<(usize, usize, usize)>,
     pager: Pager,
+    #[cfg(test)]
+    row_rebuilds: usize,
 }
 
 impl SettingsSearch {
@@ -177,7 +223,7 @@ impl SettingsSearch {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env, query: &str) -> Self {
         let mut top = TopBar::new("", true);
         top.place(screen, t);
-        let mut field = TextField::new("Search settings");
+        let mut field = TextField::new(env.store.l10n().t("settings-search-placeholder"));
         field.edit(&TextInput::Insert(query.to_owned()));
         // Where the title would be, to the right margin.
         let x = screen.x + t.margin + t.target - t.mm(1.0);
@@ -198,7 +244,10 @@ impl SettingsSearch {
             debounce_at: None,
             columns: Vec::new(),
             per: 1,
+            rows_for: None,
             pager: Pager::new(1),
+            #[cfg(test)]
+            row_rebuilds: 0,
         };
         this.results = find(&this.index, query);
         this.place(t);
@@ -218,6 +267,7 @@ impl SettingsSearch {
         }
         self.index = index(t, self.screen, &self.env);
         self.results = find(&self.index, &self.query);
+        self.rows_for = None;
         self.place(t);
     }
 
@@ -228,6 +278,7 @@ impl SettingsSearch {
             self.query = self.field.value().to_owned();
             self.results = find(&self.index, &self.query);
             self.pager.page = 0;
+            self.rows_for = None;
             self.place(t);
         }
     }
@@ -246,9 +297,34 @@ impl SettingsSearch {
         cx.redraw();
     }
 
+    /// Rebuilds the column lists for `(start, per, columns)`.
+    fn rebuild_rows(&mut self, start: usize, per: usize, columns: usize) {
+        let l10n = self.env.store.l10n();
+        self.columns = (0..columns)
+            .map(|c| {
+                let from = (start + c * per).min(self.results.len());
+                let to = (from + per).min(self.results.len());
+                let rows = self.results[from..to]
+                    .iter()
+                    .map(|&i| {
+                        let entry = &self.index[i];
+                        list::Row::new(entry.name.clone()).sub(entry.sub(l10n)).icon(entry.page.icon()).chevron()
+                    })
+                    .collect();
+                List::new(rows)
+            })
+            .collect();
+        self.rows_for = Some((start, per, columns));
+        #[cfg(test)]
+        {
+            self.row_rebuilds += 1;
+        }
+    }
+
     /// Rows of `t.row2` between the top bar and the keyboard (or the bottom
     /// margin), in one column or two held sideways, and the pager below
-    /// them when the keyboard is down and they don't fit.
+    /// them when the keyboard is down and they don't fit. Rebuilds the
+    /// column rows only when the shown slice changed or was invalidated.
     fn place(&mut self, t: &Theme) {
         let s = self.screen;
         let top = s.y + t.top_bar + t.mm(2.0);
@@ -265,32 +341,16 @@ impl SettingsSearch {
         }
         self.pager.set(self.pager.page, pages);
         let area = Rect::new(s.x, top, s.w, per as i32 * t.row2);
-        let rects = if columns == 2 {
-            let (left, right) = area.split_left(area.w / 2);
-            vec![left, right]
-        } else {
-            vec![area]
-        };
+        let (left, right) = area.split_left(area.w / 2);
+        let rects = if columns == 2 { &[left, right][..] } else { &[area][..] };
         self.per = per;
-        let start = self.first();
-        self.columns = rects
-            .into_iter()
-            .enumerate()
-            .map(|(c, rect)| {
-                let from = (start + c * per).min(self.results.len());
-                let to = (from + per).min(self.results.len());
-                let rows = self.results[from..to]
-                    .iter()
-                    .map(|&i| {
-                        let entry = &self.index[i];
-                        list::Row::new(entry.name.clone()).sub(entry.sub()).icon(entry.page.icon()).chevron()
-                    })
-                    .collect();
-                let mut list = List::new(rows);
-                list.place(rect, t.row2, t.margin);
-                list
-            })
-            .collect();
+        let start = self.pager.page * per * columns;
+        if self.rows_for != Some((start, per, columns)) {
+            self.rebuild_rows(start, per, columns);
+        }
+        for (list, &rect) in self.columns.iter_mut().zip(rects) {
+            list.place(rect, t.row2, t.margin);
+        }
     }
 
     /// The first result on the page shown.
@@ -365,7 +425,7 @@ impl Screen for SettingsSearch {
         if self.results.is_empty() && !self.query.trim().is_empty() {
             let top = self.screen.y + t.top_bar + t.mm(2.0);
             let line = Rect::new(self.screen.x + t.margin, top, self.screen.w - 2 * t.margin, t.row);
-            cx.line("No settings match", t.body.gray(INK2), line, HAlign::Left);
+            cx.line(&cx.l10n.t("settings-no-match"), t.body.gray(INK2), line, HAlign::Left);
         }
         if self.keyboard.visible {
             self.keyboard.draw(cx);
@@ -383,7 +443,63 @@ impl Screen for SettingsSearch {
     }
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        cx.redraw();
+        let before = self.visual_state();
+        let action = self.gesture(g, cx);
+        if !matches!(g, Gesture::Move(_)) || !matches!(action, Action::None) || self.visual_state() != before {
+            cx.redraw();
+        }
+        action
+    }
+
+    fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if !self.field.focused {
+            return false;
+        }
+        self.edit(input, cx);
+        true
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.debounce_at
+    }
+
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.debounce_at.is_some_and(|at| cx.now >= at) {
+            self.apply(cx.theme);
+            cx.redraw();
+        }
+        Action::None
+    }
+
+    /// Scripted screenshots wait for the results.
+    fn busy(&self) -> bool {
+        self.debounce_at.is_some()
+    }
+}
+
+impl SettingsSearch {
+    /// What shows pressed or open: the keyboard and its pressed key, the
+    /// back arrow, the field, the pager and each results column.
+    #[allow(clippy::type_complexity)]
+    fn visual_state(
+        &self,
+    ) -> (
+        (bool, Rect, (bool, usize, bool, u8, Option<usize>)),
+        bool,
+        bool,
+        (usize, usize, bool, bool, bool),
+        Vec<(usize, Option<usize>, bool)>,
+    ) {
+        (
+            (self.keyboard.visible, self.keyboard.rect(), self.keyboard.visual_state()),
+            self.top.is_pressed(),
+            self.field.focused,
+            self.pager.visual_state(),
+            self.columns.iter().map(|c| c.visual_state()).collect(),
+        )
+    }
+
+    fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         let t = cx.theme;
         if self.keyboard.visible
             && let Some(input) = self.keyboard.on_gesture_inside(&g, t)
@@ -420,31 +536,6 @@ impl Screen for SettingsSearch {
             }
         }
         Action::None
-    }
-
-    fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
-        if !self.field.focused {
-            return false;
-        }
-        self.edit(input, cx);
-        true
-    }
-
-    fn deadline(&self) -> Option<Instant> {
-        self.debounce_at
-    }
-
-    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
-        if self.debounce_at.is_some_and(|at| cx.now >= at) {
-            self.apply(cx.theme);
-            cx.redraw();
-        }
-        Action::None
-    }
-
-    /// Scripted screenshots wait for the results.
-    fn busy(&self) -> bool {
-        self.debounce_at.is_some()
     }
 }
 
@@ -492,7 +583,7 @@ mod tests {
         let index = index(&t, SCREEN, &env);
         let mut kinds = Vec::new();
         for id in PageId::ALL {
-            assert!(found(&index, id.title()).contains(&(id, None)), "{id:?}");
+            assert!(found(&index, &id.title(L10n::default())).contains(&(id, None)), "{id:?}");
             for row in id.sections(&t, SCREEN, &env).iter().flat_map(|s| &s.rows) {
                 kinds.push(std::mem::discriminant(&row.kind));
                 let Some(name) = row.search_name().filter(|_| row.opens.is_none()) else { continue };
@@ -522,8 +613,8 @@ mod tests {
         let index = index(&t, SCREEN, &env(&store));
         let names = |query| find(&index, query).into_iter().map(|i| index[i].name.as_str()).collect::<Vec<_>>();
         assert_eq!(names("night"), ["Dark mode", "Use dark mode"]);
-        // "font" is in Interface font's title, a keyword of Text.
-        assert_eq!(names("font")[..2], ["Interface font", "Text"]);
+        // "font" is in two titles, then a keyword of Text.
+        assert_eq!(names("font")[..3], ["Font’s own hinting", "Interface font", "Text"]);
         assert_eq!(names("ui")[0], "Interface font");
         assert_eq!(names("interface")[..2], ["Interface", "Interface font"]);
         assert!(names("typeface").contains(&"Interface font"));
@@ -549,7 +640,7 @@ mod tests {
         }
         assert!(names("bars").contains(&"Page layout"));
         assert_eq!(names("stardict"), ["Dictionaries"]);
-        assert_eq!(names("ghosting")[0], "Full page refresh");
+        assert_eq!(names("ghosting")[0], "Full refresh");
         assert_eq!(names("terminal"), ["SSH server"]);
         assert_eq!(names("screensaver")[0], "Sleep screen");
         assert_eq!(names("drawer"), ["Top Drawer"]);
@@ -558,7 +649,9 @@ mod tests {
             names("flash"),
             [
                 "Flash chapter starts in dark mode",
-                "Full page refresh",
+                "Full refresh",
+                "Full refresh of book pages",
+                "Full refresh of menus and library",
                 "Full refresh in dark mode",
                 "Pictures and covers in dark mode"
             ]
@@ -569,6 +662,78 @@ mod tests {
             assert_eq!(names(query), wifi, "{query}");
         }
         assert!(names("ifi").is_empty() && names("").is_empty());
+    }
+
+    /// The Pictures page's Picture row indexes the picker as a page, never
+    /// as a row — reachable even while the row is disabled (Shuffle, or
+    /// Book cover). Order, Fit and Background are rows of the Pictures
+    /// page now.
+    #[test]
+    fn the_sleep_picture_picker_is_a_page_entry_not_a_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        // Book cover and Shuffle: the row is disabled, the page is found.
+        let index = index(&t, SCREEN, &env(&store));
+        assert!(found(&index, "Sleep picture").contains(&(PageId::SleepPicture, None)));
+        assert!(!found(&index, "Picture").contains(&(PageId::SleepOptions, Some("picture"))));
+        assert!(found(&index, "photo").contains(&(PageId::SleepPicture, None)), "by its keywords");
+        assert!(found(&index, "Pictures").contains(&(PageId::SleepOptions, None)), "the Pictures page");
+        // Selected: still a page entry, not a row.
+        store.update_settings(|s| s.sleep_order = crate::store::SleepOrder::Selected).unwrap();
+        let index = super::index(&t, SCREEN, &env(&store));
+        assert!(found(&index, "Sleep picture").contains(&(PageId::SleepPicture, None)));
+        assert!(!found(&index, "Picture").contains(&(PageId::SleepOptions, Some("picture"))));
+        assert!(found(&index, "single").contains(&(PageId::SleepOptions, Some("order"))), "Order's own entry");
+    }
+
+    /// Under Russian, the English names and keywords still find their
+    /// pages and rows, which keep their Russian names.
+    #[test]
+    fn english_words_find_entries_in_another_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let english = index(&t, SCREEN, &env(&store));
+        let named = |name| english.iter().find(|e| e.name == name).map(|e| (e.page, e.row)).unwrap();
+        let use_dark = named("Use dark mode");
+        let first = |index: &[Entry], query| found(index, query)[0];
+        let firsts = ["language", "dark mode"].map(|query| first(&english, query));
+        store.update_settings(|s| s.language = "ru".into()).unwrap();
+        let index = index(&t, SCREEN, &env(&store));
+        for (query, entry) in [
+            ("use dark mode", use_dark),
+            ("dark mode", (PageId::DarkMode, None)),
+            ("screensaver", (PageId::SleepScreen, None)),
+        ] {
+            assert!(found(&index, query).contains(&entry), "{query}");
+        }
+        // An English name ranks as a name, before keyword-only matches.
+        assert_eq!(["language", "dark mode"].map(|query| first(&index, query)), firsts);
+        let dark = index.iter().find(|e| (e.page, e.row) == (PageId::DarkMode, None)).unwrap();
+        assert_eq!(dark.name, PageId::DarkMode.title(crate::i18n::locale("ru")));
+        assert_ne!(dark.name, "Dark mode");
+    }
+
+    /// A page's own result names what it holds where its value alone would
+    /// hide it: "Display · Font, Dark mode, … · Inter" for Interface, and
+    /// the dictionaries and Translate for Lookup. A row's sub stays its
+    /// path and value.
+    #[test]
+    fn a_pages_result_names_what_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let index = index(&t, SCREEN, &env(&store));
+        let en = L10n::default();
+        let page = |id| index.iter().find(|e| (e.page, e.row) == (id, None)).unwrap().sub(en);
+        assert_eq!(
+            page(PageId::Interface),
+            "Display · Font, Dark mode, Top Drawer, Keyboard layouts and Language · Inter"
+        );
+        assert_eq!(page(PageId::Lookup), "Dictionaries, Get dictionaries and Translate · Translate: Google");
+        let dark = index.iter().find(|e| (e.page, e.row) == (PageId::DarkMode, None)).unwrap();
+        assert_eq!(dark.sub(en), "Display › Interface · Off", "other pages keep their path and value");
     }
 
     /// Rows their page hides now aren't found.
@@ -650,5 +815,66 @@ mod tests {
             let names: Vec<_> = pages.iter().map(|p| p.name()).collect();
             assert_eq!(names, expected, "{query}");
         }
+    }
+
+    /// Key down, move and tap on the keyboard lay out geometry without
+    /// rebuilding result rows; rows rebuild once when the debounced query
+    /// changes, and a relayout still places the rows in their new rect.
+    #[test]
+    fn typing_rebuilds_rows_once_per_changed_query_and_relayout_places_them() {
+        use crate::geom::Point;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        let t = Theme::for_dpi(300);
+        let mut search = SettingsSearch::new(&t, SCREEN, env(&store), "");
+        let baseline = search.row_rebuilds;
+        let kb = search.keyboard.rect();
+        // Top row of QWERTY: 'w' and 'i' -> "wi" matches Wi-Fi settings.
+        let key_w = Point::new(kb.x + kb.w * 3 / 20, kb.y + kb.h / 8);
+        let key_i = Point::new(kb.x + kb.w * 15 / 20, kb.y + kb.h / 8);
+        let mut redraw = false;
+        with_cx(&t, SCREEN, &mut redraw, |cx| {
+            // Down + Move cancels without rebuilding rows.
+            search.on_gesture(Gesture::Down(key_w), cx);
+            search.on_gesture(Gesture::Move(Point::new(key_w.x + 1, key_w.y)), cx);
+            // Down + Tap types each letter without rebuilding rows yet.
+            for p in [key_w, key_i] {
+                search.on_gesture(Gesture::Down(p), cx);
+                search.on_gesture(Gesture::Tap(p), cx);
+            }
+        });
+        assert_eq!(search.field.value(), "wi");
+        assert_eq!(search.row_rebuilds, baseline, "key down/move/tap should not rebuild rows");
+
+        with_cx(&t, SCREEN, &mut redraw, |cx| {
+            cx.now += SEARCH_DEBOUNCE;
+            search.on_tick(cx);
+        });
+        assert_eq!(search.row_rebuilds, baseline + 1, "debounced query change rebuilds once");
+        assert!(!search.shown().is_empty());
+
+        // Another key down/move that doesn't change the query doesn't rebuild.
+        with_cx(&t, SCREEN, &mut redraw, |cx| {
+            search.on_gesture(Gesture::Down(key_w), cx);
+            search.on_gesture(Gesture::Move(key_w), cx);
+        });
+        assert_eq!(search.row_rebuilds, baseline + 1);
+
+        // Relayout with the same slice still places the columns into the new rect.
+        let before_rect = search.columns[0].rect();
+        search.screen.y += 20;
+        search.place(&t);
+        assert_eq!(search.row_rebuilds, baseline + 1, "same slice does not rebuild rows");
+        assert_eq!(search.columns[0].rect().y, before_rect.y + 20, "relayout still places rows");
+        search.screen.y -= 20;
+
+        // Dismissing the keyboard grows the list area and places the rows over it.
+        let before_bottom = search.columns[0].rect().bottom();
+        with_cx(&t, SCREEN, &mut redraw, |cx| {
+            assert!(search.on_text_input(&TextInput::Submit, cx));
+        });
+        assert!(search.columns[0].rect().bottom() > before_bottom);
+        assert!(!search.shown().is_empty());
     }
 }

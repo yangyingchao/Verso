@@ -18,11 +18,12 @@ fn covers_use_tile_or_small_thumbnails_and_fall_back_to_the_full_one() -> anyhow
     let mut draw = |rect: Rect, cache: &mut Thumbnails| {
         cache.clear();
         draw_cover(
-            &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
+            &mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
             &book,
             rect,
             &store,
             cache,
+            None,
         );
         cache.images.get(&("k".to_owned(), rect.w, rect.h, Fit::Cover)).map(|e| e.cover.sample_pixel(50, 50))
     };
@@ -83,9 +84,9 @@ fn folder_previews_pick_visible_folders_only_and_follow_a_book_just_read() -> an
     assert_eq!(picked(&books, "/books").unwrap(), ["5", "20", "0", "1"]);
     assert!(books.previews.leads("5"));
     // A new index clears the picks; the visible ones are picked again.
-    let index = books.index.clone();
-    books.pending = Some(Snapshot { index, ..Default::default() });
-    with_cx(&t, screen, |cx| books.apply_pending(cx));
+    let index = (*books.index).clone();
+    books.pending = Some(Snapshot { index: Arc::new(index), ..Default::default() });
+    with_cx(&t, screen, |cx| assert!(books.apply_pending(cx)));
     assert_eq!(picked(&books, "/books").unwrap(), ["5", "20", "0", "1"]);
     drop(books);
     std::fs::remove_dir_all(root)?;
@@ -112,7 +113,7 @@ fn decoded_covers_keep_nearby_pages_within_their_budget() -> anyhow::Result<()> 
     for page in 0..2 {
         books.pager.page = page;
         books.refresh(&t);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
         seen.extend(books.grid.cells().iter().map(|(i, _)| books.grid_book(*i).unwrap().id.clone()));
         let cached: HashSet<_> = books.thumbnails.images.keys().map(|(key, ..)| key.clone()).collect();
         assert_eq!(cached, seen, "earlier pages stay decoded");
@@ -125,7 +126,7 @@ fn decoded_covers_keep_nearby_pages_within_their_budget() -> anyhow::Result<()> 
     let moved = root.join("covers-away");
     std::fs::rename(&covers, &moved)?;
     with_cx(&t, screen, |cx| books.go_to_page(0, cx));
-    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     assert!(books.thumbnails.failed.is_empty());
     std::fs::rename(&moved, &covers)?;
     drop(books);
@@ -147,7 +148,7 @@ fn home_prepares_the_remembered_library_page_and_stays_as_it_was() -> anyhow::Re
     let mut draw = |books: &mut Books| {
         let mut hints = Vec::new();
         canvas.fill(255);
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         canvas.gray_data().to_vec()
     };
     // Not before the worker's index is in, the scan is done and Home was
@@ -291,7 +292,7 @@ fn folder_previews_decode_one_page_per_mode_and_icon_decodes_nothing() -> anyhow
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     let mut draw = |books: &mut Books| {
         let mut hints = Vec::new();
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         hints.iter().filter(|h| h.mode == RefreshMode::Ui).count()
     };
     // Pixel values tell the small file (51) from the full one (136).
@@ -384,7 +385,7 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     assert!(books.is_home());
     let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
     let mut draw = |books: &mut Books| {
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
     };
     draw(&mut books);
     assert_eq!(books.thumbnails.images.len(), 2, "only Home's visible covers are decoded");
@@ -396,7 +397,10 @@ fn failed_home_cover_shows_title_requests_one_repair_and_retries_after_reply() -
     assert!(books.thumbnails.requests.is_empty() && books.thumbnails.failed.len() == 2, "no reload loop");
     image::GrayImage::from_pixel(288, 432, image::Luma([136]))
         .save(crate::library::covers::in_shard(store.cover_path("1")))?;
-    books.thumbnails.repaired(&["1".into()]);
+    books.library.post_repaired(vec!["1".into()]);
+    books.neighbours_due = false;
+    with_cx(&t, screen, |cx| books.on_background(cx));
+    assert!(books.neighbours_due, "repaired neighbours are prefetched again");
     draw(&mut books);
     assert_eq!(books.thumbnails.images.len(), 3);
     assert_eq!(books.thumbnails.failed.len(), 1);
@@ -449,7 +453,7 @@ fn home_startup_prefetches_exact_first_draw_covers_and_draw_keeps_queue() -> any
         std::fs::remove_dir_all(&cover_dir)?;
         let (mut canvas, mut text, mut icons) = renderers(w, h);
         let mut hints = Vec::new();
-        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        books.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         assert!(books.thumbnails.failed.is_empty(), "{w}x{h}: every Home cover must hit prefetch");
         assert!(books.thumbnails.requests.is_empty());
         assert_eq!(books.thumbnails.images.len(), specs.len());

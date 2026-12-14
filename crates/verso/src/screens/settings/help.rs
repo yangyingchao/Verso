@@ -1,5 +1,6 @@
-//! Settings → Help: run first-time setup again, and create a problem
-//! report (built on its own thread; a sheet says where it was saved).
+//! Settings → Help: read the user guide as a book, run first-time setup
+//! again, and create a problem report (built on its own thread; a sheet
+//! says where it was saved).
 use crate::report::Building;
 use crate::screens::setup::SetupScreen;
 use crate::screens::{Action, EventCx};
@@ -34,32 +35,45 @@ impl Page for HelpPage {
     }
 
     fn sections(&self) -> Vec<Section> {
+        let l10n = self.env.store.l10n();
         let creating = self.report.is_some();
-        let label = if creating { "Creating report…" } else { "Create problem report" };
+        let label = l10n.t(if creating { "help-creating-report" } else { "help-create-report" });
         vec![
             Section::new(vec![
-                Row::button("setup", "Run setup again", ButtonKind::Secondary)
-                    .keywords(&["first-time", "welcome"])
-                    .note("The first-time pages again: library folders, turning pages, your page and KOReader."),
+                Row::button("guide", l10n.t("help-open-guide"), ButtonKind::Secondary)
+                    .keywords(l10n.keywords("help-kw-guide"))
+                    .note(l10n.t("help-open-guide-note")),
+            ]),
+            Section::new(vec![
+                Row::button("setup", l10n.t("help-run-setup"), ButtonKind::Secondary)
+                    .keywords(l10n.keywords("help-kw-setup"))
+                    .note(l10n.t("help-run-setup-note")),
             ]),
             Section::new(vec![
                 Row::button("report", label, ButtonKind::Secondary)
-                    .search("Create problem report")
-                    .keywords(&["bug", "log", "feedback", "support"])
-                    .note("A text file with the version, settings and recent log, for a bug report. Book names are left out.")
+                    .search(l10n.t("help-create-report"))
+                    .keywords(l10n.keywords("help-kw-report"))
+                    .note(l10n.t("help-create-report-note"))
                     .enabled(!creating),
+            ]),
+            Section::new(vec![
+                Row::link("about", PageId::About.title(l10n))
+                    .value(PageId::About.summary(&self.env.store))
+                    .opens(PageId::About),
             ]),
         ]
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
+            ("guide", RowEvent::Tap) => return Action::OpenUserGuide,
             ("setup", RowEvent::Tap) => {
                 let (store, waker) = (self.env.store.clone(), self.env.waker.clone());
-                let setup = SetupScreen::new(cx.theme, cx.screen, store, waker, None);
+                let setup = SetupScreen::new(cx.theme, cx.screen, store, waker, false);
                 return Action::Push(Box::new(setup.with_open_book(self.env.open_book.clone())));
             }
             ("report", RowEvent::Tap) if self.report.is_none() => self.start_report(),
+            ("about", RowEvent::Tap) => return Action::Push(PageId::About.open(cx.theme, cx.screen, &self.env)),
             _ => {}
         }
         Action::None
@@ -86,10 +100,10 @@ impl Page for HelpPage {
         let Some(result) = self.report.as_ref().and_then(Building::finished) else { return };
         self.report = None;
         match result {
-            Ok(filename) => self.sheet = Some(ReportSheet::new(cx.theme, cx.screen, filename)),
+            Ok(filename) => self.sheet = Some(ReportSheet::new(cx.theme, cx.screen, filename, cx.l10n)),
             Err(e) => {
                 log::error!("creating problem report: {e:#}");
-                cx.toast("Couldn't create problem report", None);
+                cx.toast(cx.l10n.t("report-failed"), None);
             }
         }
         cx.redraw();

@@ -43,7 +43,7 @@ fn check_layout(t: &Theme, l: &DrawerLayout, screen: Rect) {
 fn paperwhite_portrait_grids_have_the_same_height() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let seven = DrawerLayout::new(&t, screen, 2, 7, false, false);
+    let seven = DrawerLayout::new(&t, screen, 2, 7, false, false, false);
     check_layout(&t, &seven, screen);
     let h = mm(&t, seven.panel.h);
     assert!((62.0..=66.0).contains(&h), "about 65 mm, not {h}");
@@ -64,7 +64,7 @@ fn paperwhite_portrait_grids_have_the_same_height() {
 fn paperwhite_landscape_puts_sliders_side_by_side_and_tiles_in_one_row() {
     let t = Theme::for_dpi(300);
     for screen in [Rect::new(0, 0, 1696, 1272), Rect::new(0, 0, 1648, 1236)] {
-        let l = DrawerLayout::new(&t, screen, 2, 7, false, false);
+        let l = DrawerLayout::new(&t, screen, 2, 7, false, false, false);
         check_layout(&t, &l, screen);
         assert_eq!(rows(&l).len(), 1, "7 tiles in one row on {screen:?}");
         assert!(mm(&t, l.tiles[0].w) >= MIN_ROW_TILE_MM);
@@ -76,7 +76,7 @@ fn paperwhite_landscape_puts_sliders_side_by_side_and_tiles_in_one_row() {
     }
     // Without warmth, light takes the whole row.
     let screen = Rect::new(0, 0, 1696, 1272);
-    let l = DrawerLayout::new(&t, screen, 1, 7, false, false);
+    let l = DrawerLayout::new(&t, screen, 1, 7, false, false, false);
     assert_eq!(l.sliders.len(), 1);
     assert_eq!(l.sliders[0].w, l.status.w);
 }
@@ -85,12 +85,12 @@ fn paperwhite_landscape_puts_sliders_side_by_side_and_tiles_in_one_row() {
 fn small_screens_scale_and_narrow_landscape_rows_wrap() {
     let t = Theme::for_dpi(167);
     let portrait = Rect::new(0, 0, 600, 800);
-    let l = DrawerLayout::new(&t, portrait, 2, 7, false, false);
+    let l = DrawerLayout::new(&t, portrait, 2, 7, false, false, false);
     check_layout(&t, &l, portrait);
     assert_eq!(rows(&l).iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
     assert!(l.panel.h * 100 / portrait.h < 60, "{}", l.panel.h);
     let landscape = Rect::new(0, 0, 800, 600);
-    let seven = DrawerLayout::new(&t, landscape, 2, 7, false, false);
+    let seven = DrawerLayout::new(&t, landscape, 2, 7, false, false, false);
     check_layout(&t, &seven, landscape);
     assert_eq!(rows(&seven).len(), 2, "seven tiles on 6\" landscape are under 17 mm wide: wrap to 4 + 3");
     assert_eq!(rows(&seven).iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
@@ -98,7 +98,7 @@ fn small_screens_scale_and_narrow_landscape_rows_wrap() {
     // 6" at 300 dpi.
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1072, 1448);
-    let p300 = DrawerLayout::new(&t, screen, 1, 7, false, false);
+    let p300 = DrawerLayout::new(&t, screen, 1, 7, false, false, false);
     check_layout(&t, &p300, screen);
     assert_eq!(rows(&p300).iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
 }
@@ -107,13 +107,13 @@ fn small_screens_scale_and_narrow_landscape_rows_wrap() {
 fn scribe_portrait_keeps_the_tiles_in_one_row() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1860, 2480);
-    let l = DrawerLayout::new(&t, screen, 2, 7, false, false);
+    let l = DrawerLayout::new(&t, screen, 2, 7, false, false, false);
     check_layout(&t, &l, screen);
     assert_eq!(rows(&l).len(), 1, "7 tiles in one row on 10.2\"");
     assert!(mm(&t, l.tiles[0].w) >= MIN_ROW_TILE_MM);
     assert!(l.panel.h * 100 / screen.h < 25, "{}", l.panel.h);
     // Paperwhite portrait balances into 4 + 3.
-    let l = DrawerLayout::new(&t, Rect::new(0, 0, 1272, 1696), 2, 7, false, false);
+    let l = DrawerLayout::new(&t, Rect::new(0, 0, 1272, 1696), 2, 7, false, false, false);
     assert_eq!(rows(&l).iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
 }
 
@@ -121,11 +121,11 @@ fn scribe_portrait_keeps_the_tiles_in_one_row() {
 fn no_frontlight_reading_leaves_out_the_slider_rows() {
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
-    let none = DrawerLayout::new(&t, screen, 0, 7, false, false);
+    let none = DrawerLayout::new(&t, screen, 0, 7, false, false, false);
     check_layout(&t, &none, screen);
     assert!(none.sliders.is_empty());
     assert_eq!(none.dividers.len(), 1);
-    assert!(none.panel.h < DrawerLayout::new(&t, screen, 1, 7, false, false).panel.h);
+    assert!(none.panel.h < DrawerLayout::new(&t, screen, 1, 7, false, false, false).panel.h);
 }
 
 #[test]
@@ -142,13 +142,14 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
         let picker = RotationPicker::size(&t);
         for (book, n) in [false, true].into_iter().flat_map(|b| (1..=MAX_DRAWER_TILES).map(move |n| (b, n))) {
             let at = format!("{screen:?} book {book}, {n} tiles");
-            let mut l = DrawerLayout::new(&t, screen, 2, n, book, false);
+            let mut l = DrawerLayout::new(&t, screen, 2, n, book, false, false);
             // With the sensor's Auto-rotate row, as `TopDrawer::place` grows it.
             l.rotation.h = l.rotation.h.max(RotationPanel::height(&t, true));
             check_layout(&t, &l, screen);
             let sizes: Vec<usize> = rows(&l).iter().map(Vec::len).collect();
             assert_eq!(sizes.iter().sum::<usize>(), n, "{at}");
-            assert!(sizes.len() <= 2 && sizes[0] >= *sizes.last().unwrap(), "{at}: {sizes:?}");
+            let most = if screen.w > screen.h { 2 } else { 3 };
+            assert!(sizes.len() <= most && sizes[0] >= *sizes.last().unwrap(), "{at}: {sizes:?}");
             assert!(sizes[0] - sizes.last().unwrap() <= 1, "{at}: balanced rows {sizes:?}");
             let closed = l.clone();
             l.show_rotation(true, screen);
@@ -157,26 +158,33 @@ fn every_tile_count_fits_and_makes_room_for_the_rotation_panel() {
             if sizes.len() == 1 && closed.tiles[0].h < picker.1 {
                 assert!(l.panel.h > closed.panel.h, "{at}: one row grows the drawer");
             }
-            let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(AutoRotate::All));
-            let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
-            assert!(l.rotation.contains_rect(&p), "{at}");
-            assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
-            let mut text = TextRenderer::new();
-            assert!(text.width(rotation_picker::AUTO, t.body) <= label.w as f32, "{at}: label overflows");
-            for (mode, seg) in AutoRotate::ALL.iter().zip(modes.segments()) {
+            for &l10n in crate::i18n::locales() {
+                let panel = RotationPanel::new(&t, l.rotation, Orientation::Portrait, Some(AutoRotate::All), l10n);
+                let (p, (modes, label)) = (panel.picker.rect(), panel.auto.unwrap());
+                assert!(l.rotation.contains_rect(&p), "{at}");
+                assert!(panel.title.w > 0 && panel.hint.w > 0 && label.w > 0, "{at}");
+                let mut text = TextRenderer::new();
                 assert!(
-                    Segmented::label_fits(&t, &mut text, mode.label(), seg),
-                    "{at}: {:?} doesn't fit {}x{}",
-                    mode.label(),
-                    seg.w,
-                    seg.h
+                    text.width(&rotation_picker::auto(l10n), t.body) <= label.w as f32,
+                    "{at} [{}]: label overflows",
+                    l10n.code()
+                );
+                for (mode, seg) in AutoRotate::ALL.iter().zip(modes.segments()) {
+                    let label = format::auto_rotate_label(*mode, l10n);
+                    assert!(
+                        Segmented::label_fits(&t, &mut text, &label, seg),
+                        "{at} [{}]: {label:?} doesn't fit {}x{}",
+                        l10n.code(),
+                        seg.w,
+                        seg.h
+                    );
+                }
+                let m = modes.rect();
+                assert!(
+                    l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,
+                    "{at}: modes below the picker"
                 );
             }
-            let m = modes.rect();
-            assert!(
-                l.rotation.contains_rect(&m) && m.y >= p.bottom() && m.h >= t.target,
-                "{at}: modes below the picker"
-            );
             l.show_rotation(false, screen);
             assert_eq!(l, closed, "{at}");
         }
@@ -203,6 +211,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
             LEGACY_DRAWER_TILES.to_vec(),
             book(),
             Instant::now(),
+            crate::i18n::L10n::english(),
         );
         check_layout(&t, d.layout(), screen);
         let head_mm = mm(&t, d.layout().status.h);
@@ -228,7 +237,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
         // Drawing succeeds cleanly with book header, battery, clock, and SSH subline.
         let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &t, &mut hints);
         cx.battery = Some(crate::platform::Battery { percent: 82, charging: false });
         d.draw(&mut cx);
     }
@@ -245,6 +254,7 @@ fn in_book_drawer_header_geometry_and_actions_in_portrait_landscape_and_small() 
         LEGACY_DRAWER_TILES.to_vec(),
         Some(TopDrawerBook { title: "Saga 12".into(), searchable: false }),
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     assert!(comic.back_rect().is_some() && comic.search_rect().is_none());
     // Home/Library drawer has no back/search buttons.
@@ -277,20 +287,27 @@ fn tile_labels_fit_across_devices() {
             LEGACY_DRAWER_TILES.to_vec(),
             None,
             Instant::now(),
+            crate::i18n::L10n::english(),
         );
         let title_style = t.small.weight(Weight::SemiBold);
         let sub_style = t.caption;
         // The narrowest tiles, at whichever count makes them (a full row).
         let min_tile_w = (1..=MAX_DRAWER_TILES)
-            .flat_map(|n| DrawerLayout::new(&t, screen, 2, n, false, false).tiles)
+            .flat_map(|n| DrawerLayout::new(&t, screen, 2, n, false, false, false).tiles)
             .map(|r| r.w)
             .min()
             .unwrap();
         let inner = (min_tile_w - 2 * t.mm(1.2)) as f32;
-        for tile in Tile::ALL {
-            let (_, _, title, _) = d.tile_view(tile);
-            let w = text.width(title, title_style);
-            assert!(w <= inner, "{name} title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)");
+        for &l10n in crate::i18n::locales() {
+            for tile in Tile::ALL {
+                let (_, _, title, _) = d.tile_view(tile, l10n);
+                let w = text.width(&title, title_style);
+                assert!(
+                    w <= inner,
+                    "{name} [{}] title {title:?} width {w} > inner {inner} (tile {min_tile_w}px)",
+                    l10n.code()
+                );
+            }
         }
         for sub in [
             "Turning off…",
@@ -303,6 +320,8 @@ fn tile_labels_fit_across_devices() {
             "Now",
             "To Kindle",
             "Problems",
+            "RAM & CPU",
+            "In 3 seconds",
         ] {
             let w = text.width(sub, sub_style);
             assert!(w <= inner, "{name} sub {sub:?} width {w} > inner {inner} (tile {min_tile_w}px)");

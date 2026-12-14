@@ -101,11 +101,15 @@ model tested.
 **Optional alternatives:**
 
 - **KPM** (helpful on firmware 5.19.4+ if `.sh` items don't show up in the
-  library, or if you prefer a package manager): copy `verso-<version>.kpkg` to
-  the root of the Kindle over USB, eject, run
-  `;kpm install file:///mnt/us/verso-<version>.kpkg` in the Kindle search bar
-  (or `kpm install file:///mnt/us/verso-<version>.kpkg` over SSH / kterm), and
-  launch with `;kpm launch verso`.
+  library, or if you prefer a package manager): the search bar drops commands
+  containing `.` or `:`, so add the repository from kTerm. On Wi-Fi, type
+  `;kpm install kterm` and then `;kpm launch kterm` in the search bar. In
+  kTerm, run `/var/local/kmc/bin/kpm add-repo https://updates.verso-reader.app/kpm.json`
+  and then `/var/local/kmc/bin/kpm install verso` (the same over SSH). Launch
+  with `;kpm launch verso`. Without Wi-Fi, copy the release's `.kpkg` to the
+  top folder of the Kindle drive over USB (next to `documents/`, with its name
+  unchanged) and install it from kTerm or SSH, for example
+  `/var/local/kmc/bin/kpm install file:///mnt/us/verso-0.5.1.kpkg`.
 - **KUAL:** if you already use KUAL, you can also start Verso from
   **KUAL → Verso → Start Verso** (included in the same zip).
 
@@ -127,7 +131,7 @@ changes without a Kindle, and cross-compiles for ARM Kindles via Zig:
 
 ```sh
 git submodule update --init --depth 1
-git -C third_party/FBInk submodule update --init --depth 1 font8x8
+git -C third_party/FBInk submodule update --init --depth 1 font8x8 i2c-tools
 git -C third_party/mupdf submodule update --init --depth 1 thirdparty/jbig2dec thirdparty/openjpeg
 
 cargo sim           # build and run the desktop simulator
@@ -148,13 +152,14 @@ device presets and verification rules.
 - [Kindle notes](docs/kindle-notes.md) — hardware, FBInk, evdev input,
   launcher coexistence, `powerd`/`lipc`, battery/USB and networking facts.
 - [Contributing](CONTRIBUTING.md) — setup, commands, checks and commit style.
+- [Translating](TRANSLATING.md) — adding or updating an interface language.
 
 ## Status
 
 Verso is in public beta, after a closed beta on the Kindles above. It is used
 daily on a Kindle Paperwhite 6 (2024); other models move to Tested as reports
 come in. Known limitations are listed in the
-[user guide](docs/user-guide.md#11-known-limitations-in-02), and the
+[user guide](docs/user-guide.md#12-known-limitations), and the
 [roadmap](https://verso-reader.app/roadmap) shows what's planned. File issues
 with a redacted problem report from `verso/reports/` when something misbehaves
 on your device.

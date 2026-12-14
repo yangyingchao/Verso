@@ -1,10 +1,12 @@
 //! Derived Home writes follow authoritative book writes and serialize with
-//! background rebuilds. No reading position is ever copied out of this cache.
-//! The opened order for folder previews (`opened.json`) follows the same rules.
-use super::{BookState, Store, atomic_bytes, read};
+//! background rebuild persistence. Rebuilds read records outside the write lock
+//! and retry if a concurrent write could make those reads stale. No reading
+//! position is ever copied out of this cache. The opened order for folder
+//! previews (`opened.json`) follows the same rules.
+use super::{BookState, BookStateIds, Store, atomic_bytes, read};
 use crate::library::{
     Book, LibraryIndex,
-    home::{Entry, Summary},
+    home::{self, Entry, LibraryScope, Status, Summary},
     previews::Opened,
 };
 use anyhow::{Result, ensure};
@@ -12,10 +14,17 @@ use std::sync::Mutex;
 
 // There is one app process and one ordered position writer. This also covers
 // independent Store handles for the same root and prevents .tmp-file collisions.
-static SUMMARY_WRITE: Mutex<()> = Mutex::new(());
+// The value changes on every cache mutation, under the lock, so a rebuild can
+// detect writes that landed while it read records without holding the lock.
+static SUMMARY_WRITE: Mutex<u64> = Mutex::new(0);
 const MAX_BYTES: u64 = 64 * 1024;
 /// 1,000 entries of the longest generated ids take about 70 KiB.
 const MAX_OPENED_BYTES: u64 = 256 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    static OPENED_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl Store {
     /// Only reads the small summary file. Does not load the index, per-book
@@ -32,6 +41,11 @@ impl Store {
     /// never enter Home. The first successful presented-position save adds it.
     pub fn select_home_book(&self, book: &Book) {
         self.selected_home.lock().unwrap().replace(book.clone());
+    }
+
+    /// The book staged by an opening reader, before its first position save.
+    pub(crate) fn selected_home_book(&self) -> Option<Book> {
+        self.selected_home.lock().unwrap().clone()
     }
 
     /// Only reads the small opened-order file; None when missing or invalid.
@@ -57,39 +71,132 @@ impl Store {
         text_files: crate::library::format::TextFiles,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(Summary, bool)> {
+        self.rebuild_home_summary_with_ids(index, counts, roots, text_files, None, cancelled)
+    }
+
+    fn rebuild_home_summary_with_ids(
+        &self,
+        index: &LibraryIndex,
+        counts: (usize, usize, usize),
+        roots: &[std::path::PathBuf],
+        text_files: crate::library::format::TextFiles,
+        saved: Option<BookStateIds>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Summary, bool)> {
         let started = std::time::Instant::now();
-        let _guard = SUMMARY_WRITE.lock().unwrap();
-        let stopped = std::cell::Cell::new(false);
-        let mut opened = Vec::new();
-        let mut summary = Summary::select(index.books.iter().map_while(|book| {
-            stopped.set(cancelled());
-            (!stopped.get()).then(|| {
-                let state = self.book(&book.id);
-                opened.push((book.id.clone(), state.last_opened));
-                Entry::new(book, &state)
-            })
-        }));
-        if stopped.get() || cancelled() {
-            self.invalidate_home_locked();
-            anyhow::bail!("Home rebuild cancelled");
+        loop {
+            // A save writes its authoritative record before taking this lock. If
+            // its cache update has landed, the revision change makes us retry. If
+            // it is still waiting, we persist first and its update lands after us.
+            let revision = *SUMMARY_WRITE.lock().unwrap();
+            // Refresh the listing on a retry: a concurrent first save may have
+            // created a record that the previous pass did not know to read.
+            let saved = saved.clone().unwrap_or_else(|| self.saved_book_ids());
+            let stopped = std::cell::Cell::new(false);
+            let mut opened = Vec::new();
+            // Winners are picked on borrowed books; only they are copied.
+            let winners = home::select(index.books.iter().map_while(|book| {
+                stopped.set(cancelled());
+                (!stopped.get()).then(|| {
+                    let state = saved.book(self, &book.id);
+                    if state.last_opened > 0 {
+                        opened.push((book.id.clone(), state.last_opened));
+                    }
+                    (book, Status::from(&state))
+                })
+            }));
+            let books = winners.into_iter().map(|(book, status)| Entry::with_status(book, status)).collect();
+            let mut summary = Summary { books, ..Default::default() };
+            if stopped.get() || cancelled() {
+                let mut guard = SUMMARY_WRITE.lock().unwrap();
+                *guard += 1;
+                self.invalidate_home_locked();
+                anyhow::bail!("Home rebuild cancelled");
+            }
+            summary.complete = true;
+            summary.set_library_counts(counts);
+            summary.library_scope = Some(LibraryScope::new(roots, text_files));
+            let mut guard = SUMMARY_WRITE.lock().unwrap();
+            if *guard != revision {
+                continue;
+            }
+            if let Err(error) = self.persist_home(&summary, self.home_summary().as_ref()) {
+                *guard += 1;
+                self.invalidate_home_locked();
+                return Err(error);
+            }
+            let mut opened = Opened::select(opened);
+            opened.complete = true;
+            let opened_changed = self.persist_opened(&opened);
+            *guard += 1;
+            log::info!(
+                "startup stage: Home rebuild books={} opened={} elapsed_us={}",
+                index.books.len(),
+                opened.books.len(),
+                started.elapsed().as_micros()
+            );
+            return Ok((summary, opened_changed));
         }
+    }
+
+    /// Home and the opened order after a batch of `PathChange::Add`s, without
+    /// reading every record: selection is a top-K and a complete summary is
+    /// its own fixed point, so the old winners plus the books the adds touched
+    /// select what a full rebuild would. `touched` holds the ids of the
+    /// entries the adds dropped (the same path, or the tombstone whose id a
+    /// book took over) and of the books they added; `counts` are the full
+    /// rebuild's. `None` when only a full rebuild can tell: no complete
+    /// summary or opened order, counts of another scope, a touched id Home
+    /// shows, or one whose place in the opened order would change other than
+    /// by entering it.
+    pub fn add_to_home(
+        &self,
+        index: &LibraryIndex,
+        touched: &[String],
+        counts: (usize, usize, usize),
+        roots: &[std::path::PathBuf],
+        text_files: crate::library::format::TextFiles,
+    ) -> Result<Option<(Summary, bool)>> {
+        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        *guard += 1;
+        let Some(original) = self.home_summary().filter(|s| s.complete && !s.library_counts_stale(roots, text_files))
+        else {
+            return Ok(None);
+        };
+        let Some(mut opened) = self.opened().filter(|o| o.complete) else { return Ok(None) };
+        if original.books.iter().any(|entry| touched.contains(&entry.book.id)) {
+            return Ok(None);
+        }
+        let mut added = Vec::new();
+        let mut opened_changed = false;
+        for (i, id) in touched.iter().enumerate() {
+            if touched[..i].contains(id) {
+                continue;
+            }
+            let book = index.books.iter().find(|book| book.id == *id);
+            // A dropped id that left the index is no longer read.
+            let state = book.map(|_| self.book(id)).unwrap_or_default();
+            match opened.books.iter().find(|(other, _)| other == id) {
+                Some(&(_, at)) if at != state.last_opened => return Ok(None),
+                Some(_) => {}
+                None => opened_changed |= opened.record(id, state.last_opened),
+            }
+            if let Some(book) = book {
+                added.push(Entry::new(book, &state));
+            }
+        }
+        let mut summary = Summary::select(original.books.iter().cloned().chain(added));
         summary.complete = true;
         summary.set_library_counts(counts);
-        summary.library_scope = Some(crate::library::home::LibraryScope::new(roots, text_files));
-        if let Err(error) = self.persist_home(&summary, self.home_summary().as_ref()) {
+        summary.library_scope = Some(LibraryScope::new(roots, text_files));
+        if let Err(error) = self.persist_home(&summary, Some(&original)) {
             self.invalidate_home_locked();
             return Err(error);
         }
-        let mut opened = Opened::select(opened);
-        opened.complete = true;
-        let opened_changed = self.persist_opened(&opened);
-        log::info!(
-            "startup stage: Home rebuild books={} opened={} elapsed_us={}",
-            index.books.len(),
-            opened.books.len(),
-            started.elapsed().as_micros()
-        );
-        Ok((summary, opened_changed))
+        if opened_changed {
+            self.write_opened(&opened);
+        }
+        Ok(Some((summary, opened_changed)))
     }
 
     fn invalidate_home_locked(&self) {
@@ -108,7 +215,8 @@ impl Store {
     /// Confirmed cover/metadata changes need only update the bounded selection.
     /// Availability/identity changes use a full background rebuild instead.
     pub fn refresh_home_metadata(&self, index: &LibraryIndex) -> Result<Option<Summary>> {
-        let _guard = SUMMARY_WRITE.lock().unwrap();
+        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        *guard += 1;
         let Some(original) = self.home_summary() else { return Ok(None) };
         if !original.complete {
             return Ok(None);
@@ -146,6 +254,8 @@ impl Store {
     /// A failed write removes the file, so the next launch rebuilds it;
     /// previews fall back to title order meanwhile.
     fn write_opened(&self, opened: &Opened) {
+        #[cfg(test)]
+        OPENED_WRITES.with(|n| n.set(n.get() + 1));
         let path = self.root.join("opened.json");
         let result = serde_json::to_vec(opened).map_err(anyhow::Error::from).and_then(|bytes| {
             ensure!(bytes.len() as u64 <= MAX_OPENED_BYTES, "opened order exceeds display-cache limit");
@@ -162,23 +272,38 @@ impl Store {
         };
     }
 
-    /// Moves a book that was just read to the front of the opened order.
-    /// Saves of the book already in front, page turns, read no file.
-    fn update_opened_after_save(&self, id: &str, state: &BookState) {
-        if state.last_opened == 0 || self.opened_leader.lock().unwrap().as_deref() == Some(id) {
-            return;
+    /// Moves books that were just read into the opened order, reading and
+    /// writing `opened.json` at most once per batch. Saves of the book already
+    /// in front, page turns, read no file.
+    fn update_opened_after_saves<'a>(&self, saved: impl IntoIterator<Item = (&'a str, &'a BookState)>) {
+        let mut opened: Option<Opened> = None;
+        let mut changed = false;
+        let leader = self.opened_leader.lock().unwrap().clone();
+        for (id, state) in saved {
+            if state.last_opened == 0 {
+                continue;
+            }
+            if opened.is_none() && leader.as_deref() == Some(id) {
+                continue;
+            }
+            let opened = opened.get_or_insert_with(|| self.opened().unwrap_or_default());
+            if opened.record(id, state.last_opened) {
+                changed = true;
+            }
         }
-        let mut opened = self.opened().unwrap_or_default();
-        if opened.record(id, state.last_opened) {
-            self.write_opened(&opened);
-        } else {
-            *self.opened_leader.lock().unwrap() = opened.leader().map(str::to_owned);
+        if let Some(opened) = opened {
+            if changed {
+                self.write_opened(&opened);
+            } else {
+                *self.opened_leader.lock().unwrap() = opened.leader().map(str::to_owned);
+            }
         }
     }
 
     pub(super) fn update_home_after_save(&self, id: &str, state: &BookState) -> Result<()> {
-        let _guard = SUMMARY_WRITE.lock().unwrap();
-        self.update_opened_after_save(id, state);
+        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        *guard += 1;
+        self.update_opened_after_saves([(id, state)]);
         let selected = self.selected_home.lock().unwrap();
         self.update_home_locked([(id, state)], selected.as_ref().filter(|book| book.id == id))
     }
@@ -189,10 +314,9 @@ impl Store {
         if saved.is_empty() {
             return Ok(());
         }
-        let _guard = SUMMARY_WRITE.lock().unwrap();
-        for (id, state) in saved {
-            self.update_opened_after_save(id, state);
-        }
+        let mut guard = SUMMARY_WRITE.lock().unwrap();
+        *guard += 1;
+        self.update_opened_after_saves(saved.iter().map(|(id, state)| (id.as_str(), state)));
         self.update_home_locked(saved.iter().map(|(id, state)| (id.as_str(), state)), None)
     }
 
@@ -401,6 +525,8 @@ mod tests {
             position: Position("latest exact anchor".into()),
             page: 7,
             progress: 3456,
+            raw_progress: None,
+            hidden_sections: None,
             speed: None,
             at: 99,
         })?;
@@ -431,6 +557,75 @@ mod tests {
         assert_eq!(resume_after(true)?, "0");
         drop(writer);
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_reads_do_not_block_or_overwrite_a_concurrent_save() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let index = LibraryIndex { books: (0..2).map(book).collect(), ..Default::default() };
+        store.save_book("1", &BookState { position: Position("old".into()), last_opened: 20, ..Default::default() })?;
+        store.rebuild_home_summary(&index)?;
+        assert_eq!(store.opened().unwrap().books, [("1".into(), 20)]);
+
+        // Pause after book 0's absent state was read, before book 1 is read.
+        // The first save of book 0 must finish while that read pass is paused.
+        let rebuilding = Store::at(dir.path().to_path_buf());
+        let rebuild_index = index.clone();
+        let (reading_tx, reading_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let rebuild = std::thread::spawn(move || {
+            let calls = std::cell::Cell::new(0);
+            rebuilding.rebuild_home_summary_until(
+                &rebuild_index,
+                (0, 0, 2),
+                &[],
+                crate::library::format::TextFiles::default(),
+                &|| {
+                    calls.set(calls.get() + 1);
+                    if calls.get() == 2 {
+                        reading_tx.send(()).unwrap();
+                        resume_rx.recv().unwrap();
+                    }
+                    false
+                },
+            )
+        });
+        reading_rx.recv_timeout(std::time::Duration::from_secs(10))?;
+
+        let saving = Store::at(dir.path().to_path_buf());
+        saving.select_home_book(&index.books[0]);
+        let state =
+            BookState { position: Position("new".into()), progress: 4321, last_opened: 30, ..Default::default() };
+        let (saved_tx, saved_rx) = std::sync::mpsc::channel();
+        let save = std::thread::spawn(move || {
+            let result = saving.save_book("0", &state);
+            saved_tx.send(()).unwrap();
+            result
+        });
+        let saved_before_resume = saved_rx.recv_timeout(std::time::Duration::from_secs(10)).is_ok();
+
+        // Always release and join before asserting, including when testing a
+        // blocking implementation, so a regression cannot leave threads stuck.
+        resume_tx.send(()).unwrap();
+        let saved = save.join().unwrap();
+        let rebuilt = rebuild.join().unwrap();
+        assert!(saved_before_resume, "the UI save waited for the rebuild's record reads");
+        saved?;
+        rebuilt?;
+
+        // The retry must refresh both the id listing and the states. Otherwise
+        // this rebuild would overwrite the save with book 0's old absent state.
+        let summary = store.home_summary().unwrap();
+        let resumed = summary.resume().unwrap();
+        assert_eq!(resumed.book.id, "0");
+        assert_eq!((resumed.status.progress, resumed.status.last_opened), (4321, 30));
+        assert_eq!(store.book("0").position, Position("new".into()));
+        assert!(summary.complete);
+        let opened = store.opened().unwrap();
+        assert!(opened.complete);
+        assert_eq!(opened.books, [("0".into(), 30), ("1".into(), 20)]);
         Ok(())
     }
 
@@ -494,6 +689,256 @@ mod tests {
         assert!(legacy.library_counts_stale(&["/books".into()], text_files));
         assert!(!Summary { complete: false, ..legacy }.library_counts_stale(&["/books".into()], text_files));
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn home_summary_matches_with_and_without_state_id_set() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let index = LibraryIndex { books: (0..6).map(book).collect(), ..Default::default() };
+        store.save_book(
+            "1",
+            &BookState { position: Position("p1".into()), progress: 2500, last_opened: 100, ..Default::default() },
+        )?;
+        store.save_book(
+            "3",
+            &BookState {
+                position: Position("p3".into()),
+                progress: 10000,
+                last_opened: 50,
+                finished: true,
+                ..Default::default()
+            },
+        )?;
+        let roots = store.library_folders();
+        let text_files = store.settings().text_files();
+        let (with_set, _) =
+            store.rebuild_home_summary_with_ids(&index, (1, 0, 6), &roots, text_files, None, &|| false)?;
+        let opened_with_set = store.opened();
+        let (without_set, _) = store.rebuild_home_summary_with_ids(
+            &index,
+            (1, 0, 6),
+            &roots,
+            text_files,
+            Some(BookStateIds(None)),
+            &|| false,
+        )?;
+        let opened_without_set = store.opened();
+        assert_eq!(with_set, without_set);
+        assert_eq!(opened_with_set, opened_without_set);
+        Ok(())
+    }
+
+    /// Applies `PathChange::Add` and updates Home as the worker does.
+    /// Returns whether that took the shortcut rather than a full rebuild.
+    fn add(store: &Store, index: &mut LibraryIndex, book: Book) -> Result<bool> {
+        let mut touched = Vec::new();
+        crate::library::PathChange::Add(Box::new(book)).apply_noting_adds(index, &mut touched);
+        let roots = store.library_folders();
+        let counts = crate::library::collections::Collections::from_index(index, &roots).top_level_counts(&roots);
+        let added = store.add_to_home(index, &touched, counts, &roots, store.settings().text_files())?.is_some();
+        if !added {
+            store.rebuild_home_summary(index)?;
+        }
+        Ok(added)
+    }
+
+    /// Home and the opened order before and after a full rebuild.
+    fn and_rebuilt(store: &Store, index: &LibraryIndex) -> Result<[(Option<Summary>, Option<Opened>); 2]> {
+        let shown = (store.home_summary(), store.opened());
+        store.rebuild_home_summary(index)?;
+        Ok([shown, (store.home_summary(), store.opened())])
+    }
+
+    /// A book added under the path of an indexed one, as an upload replacing
+    /// it: the same content keeps its id, other content gets a new one.
+    fn at_path_of(index: &LibraryIndex, i: usize, same: bool) -> Book {
+        let mut book = Book { legacy_id: "new".into(), ..index.books[i].clone() };
+        if !same {
+            book.fingerprint = "other".into();
+            book.metadata.identifier = "other".into();
+        }
+        book
+    }
+
+    #[tear_pbt::test]
+    fn an_add_leaves_home_as_a_full_rebuild_would() {
+        use tear_pbt::prelude::*;
+        // (available, last_opened, pinned_at, has_position, finished, rereading, did_not_finish, hidden)
+        let state = r#gen::tuple((
+            r#gen::u32_range(0..=4u32),
+            r#gen::u64_range(0..=3u64),
+            r#gen::u64_range(0..=2u64),
+            r#gen::bool(),
+            r#gen::bool(),
+            r#gen::bool(),
+            r#gen::u32_range(0..=4u32),
+            r#gen::u32_range(0..=4u32),
+        ));
+        // (kind, which book, in a new folder, the new id's saved last_opened)
+        let added = r#gen::tuple((
+            r#gen::u32_range(0..=3u32),
+            r#gen::u32_range(0..=11u32),
+            r#gen::bool(),
+            r#gen::u64_range(0..=4u64),
+        ));
+        tear_pbt::property(r#gen::tuple((r#gen::vec(state, 0..=12), added)), |cx, (states, added)| {
+            let _ = cx;
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().to_path_buf());
+            store.save_library_folders(vec!["/books".into()]).unwrap();
+            let mut index = LibraryIndex::default();
+            for (i, &(available, last_opened, pinned_at, position, finished, rereading, dnf, hidden)) in
+                states.iter().enumerate()
+            {
+                let mut b = book(i);
+                b.available = available > 0;
+                b.stamp.modified_secs = (i % 3) as u64;
+                index.books.push(b);
+                let state = BookState {
+                    position: Position(if position { "p".into() } else { String::new() }),
+                    last_opened,
+                    pinned_at,
+                    finished,
+                    rereading,
+                    did_not_finish: dnf == 0,
+                    hidden_from_continue: hidden == 0,
+                    ..Default::default()
+                };
+                store.save_book(&i.to_string(), &state).unwrap();
+            }
+            let (kind, which, folder, opened_at) = added;
+            // A state saved before under the id a new book gets (a book that
+            // was removed, say): the rebuild leaves it out, the add reads it.
+            if opened_at > 0 {
+                let state = BookState { last_opened: opened_at, ..Default::default() };
+                store.save_book("new", &state).unwrap();
+            }
+            store.rebuild_home_summary(&index).unwrap();
+            let n = index.books.len();
+            let mut new = book(100);
+            new.legacy_id = "new".into();
+            new.fingerprint = "new".into();
+            if folder {
+                new.path = "/books/New/new.epub".into();
+            }
+            let new = match (kind, which as usize % n.max(1)) {
+                // At an indexed book's path, the same content or other content.
+                (1 | 2, i) if n > 0 => at_path_of(&index, i, kind == 1),
+                // Another book's content at a new path: takes over its id when
+                // that book is a tombstone.
+                (3, i) if n > 0 => Book { fingerprint: index.books[i].fingerprint.clone(), ..new },
+                _ => new,
+            };
+            add(&store, &mut index, new).unwrap();
+            let [shown, rebuilt] = and_rebuilt(&store, &index).unwrap();
+            prop_assert_eq!(shown, rebuilt, "Home after the add");
+        })
+        .check();
+    }
+
+    #[test]
+    fn a_book_resurrected_from_its_tombstone_enters_home() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut index = LibraryIndex { books: (0..3).map(book).collect(), ..Default::default() };
+        index.books[2].available = false;
+        let reading = BookState { position: Position("p".into()), last_opened: 50, ..Default::default() };
+        store.save_book("2", &reading)?;
+        store.rebuild_home_summary(&index)?;
+        assert!(store.home_summary().unwrap().books.iter().all(|e| e.book.id != "2"));
+        // Its file comes back at another path: the same content, a fresh legacy id.
+        let back = Book { path: "/books/back.epub".into(), legacy_id: "back".into(), ..index.books[2].clone() };
+        assert!(add(&store, &mut index, back)?, "the shortcut ran");
+        let home = store.home_summary().unwrap();
+        assert_eq!(home.resume().unwrap().book.id, "2");
+        assert_eq!(home.resume().unwrap().book.path, std::path::Path::new("/books/back.epub"));
+        let [shown, rebuilt] = and_rebuilt(&store, &index)?;
+        assert_eq!(shown, rebuilt);
+        Ok(())
+    }
+
+    #[test]
+    fn a_home_book_replaced_under_a_new_id_rebuilds_home_in_full() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut index = LibraryIndex { books: (0..3).map(book).collect(), ..Default::default() };
+        store.save_book("1", &BookState { position: Position("p".into()), last_opened: 50, ..Default::default() })?;
+        store.rebuild_home_summary(&index)?;
+        assert_eq!(store.home_summary().unwrap().resume().unwrap().book.id, "1");
+        let other = at_path_of(&index, 1, false);
+        assert!(!add(&store, &mut index, other)?, "only a full rebuild knows what replaces it");
+        assert!(index.books.iter().all(|b| b.id != "1"));
+        Ok(())
+    }
+
+    #[test]
+    fn add_falls_back_when_opened_order_lags_or_is_incomplete() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut index = LibraryIndex { books: (0..3).map(book).collect(), ..Default::default() };
+        // Two active recents keep the shelf off Home; finished book 0 leads opened.json while staying out of Home.
+        store.save_book("1", &BookState { position: Position("p".into()), last_opened: 10, ..Default::default() })?;
+        store.save_book("2", &BookState { position: Position("p".into()), last_opened: 20, ..Default::default() })?;
+        let mut finished = BookState { last_opened: 50, finished: true, ..Default::default() };
+        store.save_book("0", &finished)?;
+        store.rebuild_home_summary(&index)?;
+        assert!(!store.home_summary().unwrap().books.iter().any(|e| e.book.id == "0"));
+        assert_eq!(store.opened().unwrap().leader(), Some("0"));
+        // A second save of the leader updates books/0.json while opened.json lags at 50.
+        finished.last_opened = 60;
+        store.save_book("0", &finished)?;
+        assert_eq!(store.opened().unwrap().books[0], ("0".into(), 50));
+        let same_content = at_path_of(&index, 0, true);
+        assert!(!add(&store, &mut index, same_content)?, "lagged leader must rebuild opened.json");
+        assert_eq!(store.opened().unwrap().books[0], ("0".into(), 60));
+
+        // An incomplete opened.json (seeded by a save after cache loss) forces a rebuild too.
+        let _ = std::fs::remove_file(dir.path().join("opened.json"));
+        store.save_book("1", &BookState { position: Position("p".into()), last_opened: 70, ..Default::default() })?;
+        assert!(!store.opened().unwrap().complete);
+        let mut fresh = book(10);
+        fresh.legacy_id = "10".into();
+        assert!(!add(&store, &mut index, fresh)?);
+        assert!(store.opened().unwrap().complete);
+        Ok(())
+    }
+
+    #[test]
+    fn a_library_with_nothing_opened_shows_its_shelf() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let mut index = LibraryIndex { books: (0..12).map(book).collect(), ..Default::default() };
+        store.rebuild_home_summary(&index)?;
+        let shelf = |store: &Store| -> Vec<String> {
+            store.home_summary().unwrap().shelf(home::SHELF).iter().map(|e| e.book.id.clone()).collect()
+        };
+        assert_eq!(shelf(&store), ["11", "10", "9", "8", "7", "6", "5", "4"], "newest first");
+        let mut new = book(20);
+        new.legacy_id = "20".into();
+        assert!(add(&store, &mut index, new)?);
+        assert_eq!(shelf(&store), ["20", "11", "10", "9", "8", "7", "6", "5"]);
+        Ok(())
+    }
+
+    #[test]
+    fn batch_saves_write_opened_order_once() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        let opened_at = |at| BookState { position: Position("p".into()), last_opened: at, ..Default::default() };
+        let saved: Vec<_> = (1..=5).map(|i| (i.to_string(), opened_at(i * 10))).collect();
+        let before = OPENED_WRITES.with(std::cell::Cell::get);
+        store.update_shown_after_saves(&saved)?;
+        assert_eq!(OPENED_WRITES.with(std::cell::Cell::get) - before, 1);
+        let order: Vec<_> = store.opened().unwrap().books.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(order, ["5", "4", "3", "2", "1"]);
+        // Mid-batch leader change: 5 is leader, 4 overtakes it, then 5 overtakes 4 again.
+        let before = OPENED_WRITES.with(std::cell::Cell::get);
+        store.update_shown_after_saves(&[("4".into(), opened_at(100)), ("5".into(), opened_at(200))])?;
+        assert_eq!(OPENED_WRITES.with(std::cell::Cell::get) - before, 1);
+        let order: Vec<_> = store.opened().unwrap().books.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(order, ["5", "4", "3", "2", "1"]);
         Ok(())
     }
 }

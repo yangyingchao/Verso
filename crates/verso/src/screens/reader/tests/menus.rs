@@ -7,7 +7,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     let (mut r, commands) = test_reader("batch-skip");
     let theme = Theme::for_dpi(150);
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 5;
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
@@ -100,7 +100,7 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     let (mut r, commands) = test_reader("page-buttons");
     let theme = Theme::for_dpi(150);
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 5;
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
@@ -132,12 +132,31 @@ fn page_buttons_turn_pages_in_plain_reading_and_page_open_lists() {
     });
     // Over Contents they page its list as a swipe would, not the book.
     let toc: Vec<_> = (0..100)
-        .map(|i| TocEntry { title: format!("Chapter {i}"), level: 1, page: i / 5, position: Position(format!("{i}")) })
+        .map(|i| TocEntry {
+            title: format!("Chapter {i}"),
+            level: 1,
+            page: i / 5,
+            position: Position(format!("{i}")),
+            y: None,
+        })
         .collect();
     let numbering = r.page_numbering();
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &toc, numbering, 0, r.pages, false)));
+    r.overlay = Overlay::Contents(Box::new(Contents::new(
+        &theme,
+        r.screen,
+        toc.into(),
+        numbering,
+        None,
+        None,
+        0,
+        r.pages,
+        false,
+        None,
+        None,
+        L10n::default(),
+    )));
     let contents_page = |r: &Reader| match &r.overlay {
-        Overlay::Contents(contents) => contents.visual_state().1.0,
+        Overlay::Contents(contents) => contents.visual_state().2.0,
         _ => panic!("Contents closed"),
     };
     test_cx(&theme, |cx| {
@@ -158,7 +177,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("bookmarks");
     r.pages = 10;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 3;
     r.shown = Some(test_page(1, 3));
     r.cache.insert(test_page(1, 3), (3, 0));
@@ -180,27 +199,28 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         result: Ok(Opening {
             range: TextRange { start: Position("/p[3]".into()), end: Position("/p[3]/text().20".into()) },
             text: "It was a bright cold".into(),
+            offset: None,
         }),
     };
     let draw = |r: &mut Reader| {
         let (mut canvas, mut text, mut icons) =
             (crate::gfx::Canvas::new(600, 800), crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default());
         let mut hints = vec![];
-        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+        r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
         let mark = r.mark_rect(&theme);
         let inked = canvas.gray_data()[(mark.center().y * 600 + mark.center().x) as usize] == INK;
-        (inked, hints.iter().any(|h| h.rect == mark && h.mode == RefreshMode::Fast))
+        assert!(hints.iter().all(|h| h.mode != RefreshMode::Fast), "a tapped mark gets a grayscale refresh");
+        inked
     };
-    assert_eq!(draw(&mut r), (false, false));
+    assert!(!draw(&mut r));
     // The corner tap asks for the page's opening words, then shows the mark,
-    // updating just the corner, fast. The page stays the cached one.
+    // The page stays the cached one.
     test_cx(&theme, |cx| tap(&mut r, corner, cx));
     let request = opening(&commands).expect("asks for the opening words");
     assert_eq!((request.page, r.target), (3, 3), "a corner tap never turns the page");
     test_cx(&theme, |cx| r.receive(reply(request), cx));
     assert!(r.annotations.bookmarked(3));
-    assert_eq!(draw(&mut r), (true, true));
-    assert_eq!(draw(&mut r), (true, false), "the fast update happens once");
+    assert!(draw(&mut r));
     assert!(!commands.try_iter().any(|c| matches!(c, Command::Page { .. } | Command::Resolve { .. })));
     r.annotations.pending = false;
     // The menu's ribbon shows the state and removes it; the menu stays.
@@ -211,7 +231,6 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
         tap(&mut r, ribbon, cx);
     });
     assert!(matches!(r.overlay, Overlay::Menu(_)) && !r.annotations.bookmarked(3));
-    assert!(!r.mark_fast, "under the menu the page is drawn again when it closes");
     // Tapping again while the removal saves says it isn't ready yet.
     let mut toast = None;
     let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
@@ -228,6 +247,7 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     r.on_gesture(
@@ -242,9 +262,10 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
-    assert_eq!(toast.map(|t| t.text).as_deref(), Some(annotations::NOT_READY));
+    assert_eq!(toast.map(|t| t.text).as_deref(), Some("Highlights aren't ready to save yet. Try again in a moment."));
     r.annotations.pending = false;
     r.overlay = Overlay::None;
     // A bookmark with a note is removed only after asking.
@@ -268,6 +289,18 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
     test_cx(&theme, |cx| tap(&mut r, corner, cx));
     assert_eq!(r.target, 4);
     assert!(opening(&commands).is_none());
+    // A corner tap right after a turn in the same batch bookmarks the page
+    // it turned to.
+    r.settings.bookmark_corner = true;
+    r.cache.insert(test_page(1, 5), (4, 0));
+    test_cx(&theme, |cx| {
+        r.begin_batch();
+        tap(&mut r, Point::new(500, 400), cx);
+        tap(&mut r, corner, cx);
+        r.finish_batch(cx);
+    });
+    assert_eq!(r.shown.as_ref().map(|p| p.number), Some(5));
+    assert_eq!(opening(&commands).map(|request| request.page), Some(5));
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
 
@@ -276,7 +309,7 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("menu-quick-settings");
     r.pages = 10;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.metadata.title = "Ender's Game".into();
     assert!(r.allows_top_drawer(), "plain reading");
     assert_eq!(r.top_drawer_book(), Some(TopDrawerBook { title: "Ender's Game".into(), searchable: true }));
@@ -306,7 +339,7 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     r.text(&theme);
     assert!(!r.allows_top_drawer(), "a sheet is open");
     r.overlay = Overlay::None;
-    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen, L10n::default(), false));
     assert!(!r.allows_top_drawer(), "extending a highlight");
     r.extension = None;
     r.selection.extending = true;
@@ -314,6 +347,72 @@ fn menu_opens_quick_settings_and_the_drawer_only_in_plain_reading() {
     r.selection.clear();
     assert!(r.allows_top_drawer());
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
+
+#[test]
+fn hinting_saved_over_the_book_draws_the_page_again_without_a_layout() -> anyhow::Result<()> {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("hinting-sync");
+    r.pages = 10;
+    r.layout = LayoutState::Idle { trying: false };
+    let mut settings = r.settings.clone();
+    r.store.save_settings(&settings)?;
+    while commands.try_recv().is_ok() {}
+    // Saved with a contrast change: both apply before the one page drawn.
+    settings.font_hinting = crate::document::FontHinting::FontsOwn;
+    settings.typography.contrast += 1;
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert_eq!(r.settings.font_hinting, crate::document::FontHinting::FontsOwn);
+    assert!(r.layout.due().is_none() && !r.layout.running(), "no layout");
+    let sent: Vec<_> = commands.try_iter().collect();
+    let hinting = sent.iter().position(|c| matches!(c, Command::Hinting(crate::document::FontHinting::FontsOwn)));
+    let pages: Vec<_> = sent.iter().enumerate().filter(|(_, c)| matches!(c, Command::Page { .. })).collect();
+    assert_eq!(pages.len(), 1, "one page drawn, in the new hinting and contrast");
+    assert!(hinting.is_some_and(|h| h < pages[0].0), "hinting is sent before the page");
+    // The page shown was drawn in the old hinting: the one drawn again
+    // replaces it and the screen redraws, though nothing else about it differs.
+    let own = crate::document::FontHinting::FontsOwn;
+    r.target = 3;
+    r.shown = Some(test_page(1, 3));
+    let mut old = (*test_page(1, 4)).clone();
+    old.generation = 1;
+    old.contrast = r.contrast();
+    let (mut redraw, mut forced, mut toast) = (false, vec![], None);
+    let mut receive = |r: &mut Reader, page: Arc<Page>, redraw: &mut bool| {
+        let mut cx = EventCx {
+            theme: &theme,
+            screen: Rect::new(0, 0, 600, 800),
+            now: Instant::now(),
+            toast: &mut toast,
+            forced: &mut forced,
+            needs_redraw: redraw,
+            swipe: &mut None,
+            battery: None,
+            dark: false,
+            l10n: L10n::default(),
+        };
+        r.receive(Reply::Page(page), &mut cx);
+    };
+    // A page drawn in the old hinting isn't cached.
+    receive(&mut r, Arc::new(old), &mut redraw);
+    assert!(r.cache.get(4, 0).is_none(), "a page in the old hinting is dropped");
+    assert_eq!(r.shown.as_ref().unwrap().hinting, Default::default());
+    let mut page = (*test_page(1, 3)).clone();
+    page.hinting = own;
+    page.contrast = r.contrast();
+    receive(&mut r, Arc::new(page), &mut redraw);
+    assert_eq!(r.shown.as_ref().unwrap().hinting, own);
+    assert!(redraw, "the page on screen is drawn again");
+    // The reader never edits hinting, so its pending text save doesn't hold it back.
+    r.settings_save_pending = true;
+    settings.font_hinting = crate::document::FontHinting::Automatic;
+    r.store.save_settings(&settings)?;
+    test_cx(&theme, |cx| r.on_background(cx));
+    assert!(commands.try_iter().any(|c| matches!(c, Command::Hinting(crate::document::FontHinting::Automatic))));
+    r.settings_save_pending = false;
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+    Ok(())
 }
 
 #[test]
@@ -330,7 +429,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     settings.page_animation = true;
     settings.page_layout.top.on = true;
     r.store.save_settings(&settings)?;
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.tap_zones, crate::reader::TapZones::Halves);
     assert_eq!(r.settings.page_flash, 3);
@@ -338,30 +437,30 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     // Setup/Settings turned a bar on and changed text size: both apply and trigger a relayout.
     assert!(r.settings.page_layout.top.on);
     assert_eq!(r.settings.typography.size_pt, 20.0);
-    assert!(r.layout_at.is_some());
+    assert!(r.layout.due().is_some());
     // A layout-affecting typography change on its own triggers a relayout.
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     settings.typography.size_pt = 22.0;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.typography.size_pt, 22.0);
-    assert!(r.layout_at.is_some());
+    assert!(r.layout.due().is_some());
     // A contrast-only change updates contrast and requests the current page without relayout.
     r.pages = 10;
-    r.laying_out = false;
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
+    r.layout = LayoutState::Idle { trying: false };
     while commands.try_recv().is_ok() {}
     settings.typography.contrast = 4;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.typography.contrast, 4);
-    assert!(r.layout_at.is_none());
+    assert!(r.layout.due().is_none());
     let sent: Vec<_> = commands.try_iter().collect();
     assert!(sent.iter().any(|c| matches!(c, Command::Contrast(4))));
     assert!(sent.iter().any(|c| matches!(c, Command::Page { .. })));
     // Pending reader-side text/layout saves keep external typography and page_layout edits out.
     r.settings_save_pending = true;
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     settings.typography.size_pt = 26.0;
     settings.typography.contrast = 1;
     settings.page_layout.top.on = false;
@@ -370,12 +469,12 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert_eq!(r.settings.typography.size_pt, 22.0);
     assert_eq!(r.settings.typography.contrast, 4);
     assert!(r.settings.page_layout.top.on);
-    assert!(r.layout_at.is_none());
+    assert!(r.layout.due().is_none());
     assert!(commands.try_recv().is_err());
     r.settings_save_pending = false;
     // On a PDF, external typography and margin-only layout saves update stored settings without relayout.
     r.pdf = Some(PdfView::default());
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     settings.typography.size_pt = 24.0;
     settings.typography.contrast = 2;
     settings.page_layout = r.settings.page_layout.clone();
@@ -385,26 +484,26 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     assert_eq!(r.settings.typography.size_pt, 24.0);
     assert_eq!(r.settings.typography.contrast, 2);
     assert_eq!(r.settings.page_layout.margins.top, 16);
-    assert!(r.layout_at.is_none());
+    assert!(r.layout.due().is_none());
     assert!(commands.try_recv().is_err());
     settings.typography.contrast = 3;
     r.store.save_settings(&settings)?;
     test_cx(&theme, |cx| r.on_background(cx));
     assert_eq!(r.settings.typography.contrast, 3);
-    assert!(r.layout_at.is_none());
+    assert!(r.layout.due().is_none());
     assert!(commands.try_recv().is_err());
     r.pdf = None;
     // Returning from Settings syncs newly saved typography, page_layout and page_numbers
     // immediately, rebuilds an open Contents overlay, and redraws.
-    r.layout_at = None;
+    r.layout = LayoutState::Idle { trying: false };
     r.pages = 25;
     r.target = 7;
     r.toc = vec![
-        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()) },
-        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()) },
-    ];
+        TocEntry { title: "Cover".into(), level: 1, page: 0, position: Position("cover".into()), y: None },
+        TocEntry { title: "Chapter 1".into(), level: 1, page: 7, position: Position("ch1".into()), y: None },
+    ]
+    .into();
     r.page_map = PageMap {
-        publisher: true,
         entries: vec![
             crate::document::PageMapEntry { page: 7, label: "12".into() },
             crate::document::PageMapEntry { page: 20, label: "340".into() },
@@ -429,6 +528,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
     assert!(needs_redraw);
     assert_eq!(r.settings.typography.size_pt, 18.0);
@@ -437,7 +537,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     let Overlay::Contents(contents) = &r.overlay else { unreachable!() };
     assert_eq!(contents.position(), "p. 12 / 340");
     assert_eq!(contents.row_values(), vec![None, Some("12")]);
-    assert!(r.layout_at.is_some());
+    assert!(r.layout.due().is_some());
     // Changing Page numbers also refreshes an open Highlights overlay on return.
     r.annotations.ready = true;
     r.annotations.collection.add(crate::annotations::Annotation {
@@ -455,7 +555,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
         note: None,
         provenance: None,
     });
-    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7 }];
+    r.annotations.resolved = vec![crate::document::thread::Resolved { index: 0, page: Some(7), last: 7, offset: None }];
     test_cx(&theme, |cx| r.open_highlights(None, cx));
     let Overlay::Highlights(view) = &r.overlay else { unreachable!() };
     assert_eq!(view.row_subs(), vec![Some("Chapter 1 · p. 12")]);
@@ -469,15 +569,18 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
     let mut opened_redraw = false;
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: r.cache.generation,
             metadata: Metadata::default(),
-            toc: vec![],
+            toc: Default::default(),
             page_map: r.page_map.clone(),
             pages: 20,
             current: 7,
             part: 0,
             lost: false,
             pdf: None,
+            flows: vec![],
+            starts: vec![],
         },
         &mut EventCx {
             theme: &theme,
@@ -489,6 +592,7 @@ fn settings_saved_over_the_book_apply_without_reopening_it() -> anyhow::Result<(
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(opened_redraw);
@@ -513,7 +617,7 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
     let theme = Theme::for_dpi(150);
     let (mut r, _) = test_reader("menu-noop");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 5));
     r.target = 5;
     let run = |r: &mut Reader, g: Gesture| {
@@ -530,6 +634,7 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
             needs_redraw: &mut needs_redraw,
             swipe: &mut None,
             dark: false,
+            l10n: L10n::default(),
         };
         r.on_gesture(g, &mut cx);
         needs_redraw
@@ -560,9 +665,101 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
 fn auto_rotate_waits_for_plain_reading() {
     let (mut r, _) = test_reader("auto-turn");
     assert!(!r.can_auto_turn(), "the book is still being laid out");
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     assert!(r.can_auto_turn());
     // An overlay would close, and a note being typed would be lost.
     r.text(&Theme::for_dpi(150));
     assert!(!r.can_auto_turn());
+}
+
+#[test]
+fn holding_the_footer_band_opens_the_layout_panel() {
+    use crate::geom::Point;
+    use crate::page_layout::ProgressLine;
+    let (mut r, _commands) = test_reader("footer-hold");
+    let theme = Theme::for_dpi(150);
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    let line = |progress| {
+        let mut s = with_bars(false, false);
+        s.page_layout.progress = progress;
+        s
+    };
+    let selection = crate::document::Selection {
+        text: "word".into(),
+        range: crate::document::TextRange { start: Position("s".into()), end: Position("e".into()) },
+        rects: vec![Rect::new(30, 80, 50, 20)],
+        start_page: 5,
+        start_visible: true,
+        end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
+        context: None,
+        offset: None,
+    };
+    // (case, settings, pdf, selected, menu open, y from the band's top, opens: fixed page?)
+    let cases = [
+        ("bottom bar", with_bars(false, true), false, false, false, 0, Some(false)),
+        ("bottom bar, screen edge", with_bars(false, true), false, false, false, -1, Some(false)),
+        ("bottom line only", line(ProgressLine::Bottom), false, false, false, 0, Some(false)),
+        ("pdf", with_bars(false, true), true, false, false, 0, Some(true)),
+        ("above the band", with_bars(false, true), false, false, false, -2, None),
+        ("bar and line off", with_bars(false, false), false, false, false, -1, None),
+        ("line at the top", line(ProgressLine::Top), false, false, false, -1, None),
+        ("selection", with_bars(false, true), false, true, false, 0, None),
+        ("menu open", with_bars(false, true), false, false, true, 0, None),
+    ];
+    for (case, settings, pdf, selected, menu, dy, opens) in cases {
+        r.settings = settings;
+        r.pdf = pdf.then(Default::default);
+        r.selection.selected = selected.then(|| selection.clone());
+        r.overlay = Overlay::None;
+        place(&mut r, 5);
+        let band = r.screen.h - r.page_geometry(theme.dpi).bottom;
+        // -1: the screen's last row; -2: one pixel above the band.
+        let y = match dy {
+            -1 => r.screen.h - 1,
+            -2 => band - 1,
+            _ => band,
+        };
+        let p = Point::new(300, y);
+        test_cx(&theme, |cx| {
+            if menu {
+                r.menu(cx);
+            }
+            r.on_gesture(Gesture::Down(p), cx);
+            r.on_gesture(Gesture::LongPress(p), cx);
+        });
+        match (&r.overlay, opens) {
+            (Overlay::Layout(view), Some(fixed)) => assert_eq!(view.fixed_page, fixed, "{case}"),
+            (Overlay::Layout(_), None) => panic!("{case}: opened the Layout panel"),
+            (_, Some(_)) => panic!("{case}: didn't open the Layout panel"),
+            (_, None) => {}
+        }
+        if opens.is_none() {
+            continue;
+        }
+        // The rest of the touch, slid into the panel, changes nothing there.
+        let Overlay::Layout(view) = &r.overlay else { unreachable!() };
+        let before = view.visual_state();
+        test_cx(&theme, |cx| {
+            for to in [Point::new(300, 400), Point::new(300, 200)] {
+                r.on_gesture(Gesture::Move(to), cx);
+            }
+            r.on_gesture(Gesture::End(Point::new(300, 200)), cx);
+        });
+        let Overlay::Layout(view) = &r.overlay else { panic!("{case}: the panel closed") };
+        assert_eq!(view.visual_state(), before, "{case}");
+    }
+    // A tap in the band still turns the page.
+    r.settings = with_bars(false, true);
+    r.pdf = None;
+    r.selection.selected = None;
+    r.overlay = Overlay::None;
+    place(&mut r, 5);
+    let edge = Point::new(500, r.screen.h - 1);
+    tap_at(&mut r, &theme, edge);
+    assert!(matches!(r.overlay, Overlay::None));
+    assert_eq!(r.target, 6);
+    remove_store("footer-hold");
 }

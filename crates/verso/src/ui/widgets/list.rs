@@ -210,6 +210,10 @@ impl List {
         self.page = self.paging().clamp(self.page);
     }
 
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
     pub fn paging(&self) -> Paging {
         Paging::new(self.rows.len(), (self.rect.h / self.row_h).max(1) as usize)
     }
@@ -292,6 +296,13 @@ impl List {
             self.pressed = None;
         }
         event
+    }
+
+    /// Drops an armed press. A caller that replaces the rows under it calls
+    /// this, or the release would activate whatever row now has its index.
+    pub fn cancel_press(&mut self) {
+        self.pressed = None;
+        self.press = Press::default();
     }
 
     pub fn is_pressed(&self, index: usize) -> bool {

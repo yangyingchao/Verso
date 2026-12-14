@@ -62,7 +62,7 @@ fn sleep_pictures_show_their_background_through_see_through_pixels() {
     }
 }
 #[test]
-fn landscape_sleep_cover_is_drawn_turned_so_it_stands_upright() {
+fn landscape_sleep_cover_stands_upright_on_the_panel() {
     struct Marked;
     impl Screen for Marked {
         fn draw(&mut self, _: &mut DrawCx) {}
@@ -78,8 +78,8 @@ fn landscape_sleep_cover_is_drawn_turned_so_it_stands_upright() {
     }
     let info =
         DeviceInfo { name: "test".into(), width: 800, height: 600, dpi: 150, color: crate::gfx::ColorMode::Gray8 };
-    // The marked corner is the cover's top left as the device is held:
-    // the panel's top left, or its bottom right upside down.
+    // The marked corner is the cover's top left: the panel's top left in
+    // either landscape, and its bottom right only in portrait upside down.
     for orientation in Orientation::ALL {
         let (w, h) = orientation.screen_size(600, 800);
         let info = DeviceInfo { width: w, height: h, ..info.clone() };
@@ -89,7 +89,8 @@ fn landscape_sleep_cover_is_drawn_turned_so_it_stands_upright() {
         let mut panel = vec![255u8; 600 * 800];
         let scratch = &mut crate::gfx::RotateScratch::default();
         app.canvas.copy_gray_oriented(app.canvas.bounds(), orientation, &mut panel, 600, scratch, false);
-        let (corner, next) = if orientation.is_flipped() { (600 * 800 - 1, 600 * 800 - 2) } else { (0, 1) };
+        let upside_down = orientation == Orientation::PortraitFlipped;
+        let (corner, next) = if upside_down { (600 * 800 - 1, 600 * 800 - 2) } else { (0, 1) };
         assert_eq!((panel[corner], panel[next]), (0, 119), "{orientation:?}");
     }
 
@@ -227,17 +228,52 @@ fn initial_frontlight_notifies_screen_once_without_overwriting_user_choice() {
     };
     let mut app = App::new(&info, Theme::for_dpi(150), Box::new(screen));
     assert_eq!(app.frontlight, None);
-    app.set_initial_frontlight(None);
+    app.set_initial_frontlight(StartupLight::default());
     assert_eq!(app.frontlight, None);
     assert_eq!(backgrounds.get(), 0);
     let hw = Frontlight { brightness: 9, warmth: Some(4) };
-    app.set_initial_frontlight(Some(hw));
+    app.set_initial_frontlight(StartupLight { light: Some(hw), sensor: false });
     assert_eq!(app.frontlight, Some(hw));
     assert_eq!(backgrounds.get(), 1);
     // A later delivery must never overwrite an existing value.
-    app.set_initial_frontlight(Some(Frontlight { brightness: 1, warmth: Some(0) }));
+    app.set_initial_frontlight(StartupLight {
+        light: Some(Frontlight { brightness: 1, warmth: Some(0) }),
+        sensor: false,
+    });
     assert_eq!(app.frontlight, Some(hw));
     assert_eq!(backgrounds.get(), 1);
+}
+
+/// A reading that found a sensor reaches the store. `main` hands both
+/// arrival paths (`initial_frontlight` before the first frame, after
+/// `set_services`, and `Event::Frontlight`) to `set_initial_frontlight`.
+#[test]
+fn a_sensor_reading_reaches_the_store() {
+    use crate::platform::Waker;
+    use crate::store::Store;
+    use std::sync::Arc;
+
+    let hw = Frontlight { brightness: 9, warmth: Some(4) };
+    let reading = StartupLight { light: Some(hw), sensor: true };
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    assert!(!store.has_light_sensor());
+    let ops = Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+    let mut app = book_app(false);
+    app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() });
+    app.set_initial_frontlight(reading);
+    assert!(store.has_light_sensor());
+    assert_eq!(app.frontlight, Some(hw));
+
+    // No sensor: nothing is recorded, and no light means no frontlight.
+    let store = Store::at(dir.path().join("data2"));
+    let ops = Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+    let mut app = book_app(false);
+    app.set_services(Services { store: store.clone(), waker: Waker::new(|| {}), net: ops.clone(), wifi: ops.keeper() });
+    app.set_initial_frontlight(StartupLight { light: None, sensor: false });
+    assert!(!store.has_light_sensor());
+    assert_eq!(app.frontlight, None);
 }
 
 /// Waking on Home sends what a sleep with Wi-Fi off left waiting while
@@ -259,5 +295,5 @@ fn a_wake_without_a_book_sends_what_is_waiting() {
     app.set_services(Services { store, waker, net: net.clone(), wifi: net.keeper() });
     app.on_wake();
     sync.service.wait_idle();
-    assert_eq!(sync.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]"]);
+    assert_eq!(sync.fake.requests(), ["GET a.epub", "PUT a.epub /body/p[1]", "GET a.epub"]);
 }

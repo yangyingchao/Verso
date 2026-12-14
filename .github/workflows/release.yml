@@ -16,25 +16,26 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  preflight:
-    name: Preflight checks
+  prepare:
+    name: Verify release
     runs-on: ubuntu-latest
     outputs:
-      skip: ${{ steps.check.outputs.skip }}
-      tag: ${{ steps.check.outputs.tag }}
       version: ${{ steps.verify.outputs.version }}
+      commit: ${{ steps.verify.outputs.commit }}
+      platforms: ${{ steps.verify.outputs.platforms }}
+      released: ${{ steps.verify.outputs.released }}
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check if already published
         id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           if [ "$(gh release view "$TAG" -R "${{ github.repository }}" --json isDraft -q .isDraft 2>/dev/null || true)" = "false" ]; then
             echo "Release $TAG is already published; skipping."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -77,70 +78,89 @@ jobs:
         run: scripts/test-launcher.sh
 
   package:
-    name: Build & package Kindle release
-    needs: preflight
-    if: needs.preflight.outputs.skip != 'true'
+    name: Package ${{ matrix.platform }}
+    needs: prepare
+    if: needs.prepare.outputs.version != ''
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        platform: ${{ fromJSON(needs.prepare.outputs.platforms) }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.preflight.outputs.tag }}
-          fetch-depth: 1
-
-      - name: Setup Kindle environment
-        uses: ./.github/actions/setup-kindle
+          ref: ${{ needs.prepare.outputs.commit }}
+      # Master CI warms the caches. Tags and manual rebuilds only read them.
+      - uses: ./.github/actions/setup-kindle
         with:
-          save-caches: ${{ github.ref_type != 'tag' }}
+          platform: ${{ matrix.platform }}
+          save-caches: 'false'
 
-      - name: Package release
-        run: scripts/package.sh
-
-      - name: Upload package artifact
-        uses: actions/upload-artifact@v7
+      - name: Build and package with the shipping profile
+        env:
+          VERSO_RELEASED: ${{ needs.prepare.outputs.released }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [ "$PLATFORM" = kobo ]; then
+            scripts/package.sh --kobo
+          else
+            scripts/package.sh
+          fi
+      - uses: actions/upload-artifact@v7
         with:
-          name: release-package
-          path: target/package/${{ needs.preflight.outputs.version }}/*
-          retention-days: 1
+          name: package-${{ matrix.platform }}
+          path: target/package/${{ needs.prepare.outputs.version }}/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
-  draft-release:
-    name: Create draft GitHub Release
-    needs: [preflight, validate, launcher, package]
-    if: needs.preflight.outputs.skip != 'true'
+  release:
+    name: Draft GitHub Release
+    needs: [prepare, package]
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ needs.preflight.outputs.tag }}
-      VERSION: ${{ needs.preflight.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.preflight.outputs.tag }}
-          fetch-depth: 1
-
-      - name: Download package artifact
-        uses: actions/download-artifact@v8
+          ref: ${{ needs.prepare.outputs.commit }}
+      - uses: actions/download-artifact@v8
         with:
-          name: release-package
-          path: release-out
+          name: package-kindle
+          path: target/package/${{ needs.prepare.outputs.version }}
+      # The Kobo package already lives under kobo/ inside its artifact.
+      - uses: actions/download-artifact@v8
+        if: contains(fromJSON(needs.prepare.outputs.platforms), 'kobo')
+        with:
+          name: package-kobo
+          path: target/package/${{ needs.prepare.outputs.version }}
+      - name: Check both package manifests before combining assets
+        if: contains(fromJSON(needs.prepare.outputs.platforms), 'kobo')
+        working-directory: target/package/${{ needs.prepare.outputs.version }}
+        run: test -s latest.json && test -s kobo/latest.json
 
       - name: Create or update draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          # The GitHub page also links the install guide and adds the optional
-          # <VERSION>.github.md (thanks to reporters); the notes file itself is
-          # shown on the Kindle and fit-checked, so it stays as written.
+          PACKAGE="target/package/$VERSION"
+          OUT=release-out
+          scripts/release-assets.sh flat "$PACKAGE" "$OUT"
+          # The GitHub page also has the optional <VERSION>.github.md (thanks
+          # to reporters), a Kobo line and the install guide; the notes file
+          # itself is shown on the device and fit-checked, so it stays as
+          # written.
           NOTES="$RUNNER_TEMP/release-body.md"
-          { cat "dist/release-notes/$VERSION.txt"; [ ! -s "dist/release-notes/$VERSION.github.md" ] || { echo; cat "dist/release-notes/$VERSION.github.md"; }; printf '\nInstall guide: https://verso-reader.app/install\n'; } > "$NOTES"
+          scripts/release-assets.sh body "dist/release-notes/$VERSION.txt" "$PACKAGE" > "$NOTES"
           if STATE="$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null)"; then
             if [ "$STATE" != "true" ]; then
               echo "Release $TAG is already published; refusing to overwrite." >&2
               exit 1
             fi
-            gh release upload "$TAG" release-out/* --clobber
+            gh release upload "$TAG" "$OUT"/* --clobber
             gh release edit "$TAG" --title "Verso $VERSION" --notes-file "$NOTES"
           else
-            gh release create "$TAG" release-out/* \
+            gh release create "$TAG" "$OUT"/* \
               --draft \
               --title "Verso $VERSION" \
               --notes-file "$NOTES"

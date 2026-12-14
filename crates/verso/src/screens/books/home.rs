@@ -1,8 +1,12 @@
 //! Home: Continue reading, Recent books, the update or crash notice, and the
 //! Library and Reading stats cards. `HomeView` keeps where they are and
 //! what is pressed; the books come from `Books::home`, the summary.
+use std::borrow::Cow;
+
 use super::cover_draw::draw_cover_fit;
 use super::*;
+use crate::i18n::L10n;
+use crate::stats::aggregate::{Goal, Measure};
 
 pub(super) const HOME_RECENT_LABELS_MM: f32 = 8.0;
 /// The no-books line above its buttons, which it is centred over.
@@ -27,6 +31,8 @@ pub(super) struct HomeView {
     pub stats_card_press: Press,
     /// Its subtitle, from `stats/summary.json`; see `reload_stats_card`.
     pub stats_subtitle: String,
+    /// A shorter form of the stats subtitle, for a card too narrow for the first.
+    pub stats_subtitle_short: String,
     /// Where Home's message goes, and the two ways to get books under it.
     pub prompt: Rect,
     pub transfer: Button,
@@ -49,7 +55,7 @@ impl HomeView {
             self.folders.is_pressed(),
         ]
     }
-    pub fn new() -> Self {
+    pub fn new(l10n: L10n) -> Self {
         Self {
             continue_id: None,
             continue_rect: Rect::default(),
@@ -62,9 +68,10 @@ impl HomeView {
             stats_card: Rect::default(),
             stats_card_press: Press::default(),
             stats_subtitle: String::new(),
+            stats_subtitle_short: String::new(),
             prompt: Rect::default(),
-            transfer: Button::new("Send books over Wi-Fi", ButtonKind::Primary).with_icon(Icon::Transfer),
-            folders: Button::new("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
+            transfer: Button::new(l10n.t("home-send-books"), ButtonKind::Primary).with_icon(Icon::Transfer),
+            folders: Button::new(l10n.t("home-choose-folders"), ButtonKind::Secondary).with_icon(Icon::Folder),
             drawn: None,
             notice_rect: Rect::default(),
             notice_press: Press::default(),
@@ -74,15 +81,19 @@ impl HomeView {
 
 impl Books {
     /// Subtitle for Home's Library card from cached counts, without touching the index.
+    #[cfg(test)]
     pub(super) fn library_card_subtitle(&self) -> String {
+        self.library_card_subtitle_with(self.l10n)
+    }
+    pub(super) fn library_card_subtitle_with(&self, l10n: L10n) -> String {
         if self.library_counts_scanning {
-            "Scanning…".into()
+            l10n.t("library-scanning").into_owned()
         } else if self.home.library_folders > 0 || self.home.library_books > 0 {
-            smart_counts(self.home.library_folders, self.home.library_books)
+            smart_counts(self.home.library_folders, self.home.library_books, l10n)
         } else if self.scanning || self.home_message() == Some(HomeMessage::Finding) {
-            "Scanning…".into()
+            l10n.t("library-scanning").into_owned()
         } else {
-            "Empty".into()
+            l10n.t("library-empty").into_owned()
         }
     }
     /// What Home says when it has no book to show. The worker marks the Home
@@ -109,13 +120,17 @@ impl Books {
         })
     }
     /// The Library subtitle where the whole one doesn't fit: books only.
+    #[cfg(test)]
     pub(super) fn library_card_fallback(&self) -> String {
+        self.library_card_fallback_with(self.l10n)
+    }
+    pub(super) fn library_card_fallback_with(&self, l10n: L10n) -> String {
         if self.library_counts_scanning {
-            return "Scanning…".into();
+            return l10n.t("library-scanning").into_owned();
         }
         match self.home.library_books {
-            0 => self.library_card_subtitle(),
-            books => counted(books, "book"),
+            0 => self.library_card_subtitle_with(l10n),
+            books => counted(books, CountNoun::Book, l10n),
         }
     }
     /// Reads `stats/summary.json` again for the Reading stats card, at
@@ -125,11 +140,17 @@ impl Books {
     pub(super) fn reload_stats_card(&mut self) {
         if self.reader.is_none() && self.home_reading_stats {
             let summary = crate::stats::store::read_summary(&self.store.root());
-            self.home_view.stats_subtitle = stats_subtitle(summary.as_ref(), crate::stats::Day::today());
+            let goal = Goal::from_settings(&self.store.settings());
+            let (subtitle, short) = stats_subtitles(summary.as_ref(), crate::stats::Day::today(), goal, self.l10n);
+            self.home_view.stats_subtitle = subtitle;
+            self.home_view.stats_subtitle_short = short;
         }
     }
     pub(super) fn home_status(&self) -> (Option<HomeMessage>, String) {
-        (self.home_message(), self.library_card_subtitle())
+        self.home_status_with(self.l10n)
+    }
+    pub(super) fn home_status_with(&self, l10n: L10n) -> (Option<HomeMessage>, String) {
+        (self.home_message(), self.library_card_subtitle_with(l10n))
     }
     /// Scan results change Home's message and subtitle without changing its
     /// books.
@@ -169,6 +190,7 @@ impl Books {
             self.home_view.stats_card_press = Press::default();
         }
         self.folders.clear();
+        self.shared_names.clear();
         self.tiles.clear();
         self.home_view.continue_id = self.home.resume().map(|e| e.book.id.clone());
         self.home_view.continue_cover = Rect::default();
@@ -199,7 +221,7 @@ impl Books {
             // Continue reading alone: vertical showcase in portrait (title
             // above, large centered cover, progress below) and a taller
             // side-by-side card in landscape, with the full-width notice below.
-            self.books.clear();
+            self.books = ShownBooks::Home(Vec::new());
             self.grid = Grid::new(0, 1, 1);
             self.header = Rect::default();
             self.home_view.notice_rect = Rect::new(t.margin, notice_y, width, notice_h);
@@ -251,7 +273,7 @@ impl Books {
             let gap_x = t.mm(if right_w < t.mm(60.0) { 2.4 } else { 3.0 });
             let cell_w = (right_w - gap_x * (cols as i32 - 1)).max(1) / cols as i32;
             let ideal_grid_h = cell_w * 3 / 2 + recent_labels_h;
-            self.books = self.home_grid_books(cols, cols);
+            self.books = ShownBooks::Home(self.home_grid_books(cols, cols));
             self.grid = Grid::new(self.books.len(), cols, 1);
             let grid_y = self.header.bottom() + header_gap;
             let grid_h = (content_bottom - grid_y).min(ideal_grid_h).max(t.target);
@@ -270,7 +292,7 @@ impl Books {
                 && self.home.recents(1).is_empty()
                 && (alone_h - gap_y) / 2 >= ideal_grid_h * 85 / 100;
             let rows = if two_rows { 2 } else { 1 };
-            self.books = self.home_grid_books(cols, cols * rows);
+            self.books = ShownBooks::Home(self.home_grid_books(cols, cols * rows));
             self.grid = Grid::new(self.books.len(), cols, rows);
             let ideal_grid_h = if two_rows { 2 * ideal_grid_h + gap_y } else { ideal_grid_h };
 
@@ -354,7 +376,7 @@ impl Books {
 
         let section_y = r.y + t.mm(0.9);
         let section_h = t.mm(2.8);
-        cx.section_label("Continue reading", Rect::new(x, section_y, w, section_h));
+        cx.section_label(&cx.l10n.t("home-continue-reading"), Rect::new(x, section_y, w, section_h));
         let title_style = if compact { t.title } else { TextStyle::new(t.pt(14.4), Weight::SemiBold, Family::Serif) };
         let title_y = section_y + section_h + t.mm(1.0);
         let lh = title_style.line_height().round() as i32;
@@ -404,7 +426,12 @@ impl Books {
             cx.canvas.stroke_rounded_rect(press_rect, t.radius, t.border as f32, INK);
             cx.hint(press_rect, RefreshMode::Fast);
         }
-        cx.line("CONTINUE READING", t.section, Rect::new(text_x, section_y, text_w, m.section_h), HAlign::Center);
+        cx.line(
+            &cx.l10n.t("home-continue-reading").to_uppercase(),
+            t.section,
+            Rect::new(text_x, section_y, text_w, m.section_h),
+            HAlign::Center,
+        );
         cx.text.draw_lines(
             cx.canvas,
             &book.metadata.title,
@@ -440,7 +467,8 @@ impl Books {
     /// Home's message, the notice in its spot and the bottom cards.
     pub(super) fn draw_home_footer(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let status = self.home_status();
+        let l10n = cx.l10n;
+        let status = self.home_status_with(l10n);
         if let Some(message) = status.0 {
             let h = t.mm(HOME_PROMPT_MM);
             let area = match message {
@@ -460,31 +488,40 @@ impl Books {
                 HomeMessage::Finding | HomeMessage::OpenLibrary => self.home_view.prompt,
             };
             if message == HomeMessage::Finding {
-                self.scanning_dots.draw_notice(cx, "Finding your books", area);
+                self.scanning_dots.draw_notice(cx, &l10n.t("home-finding-books"), area);
             } else {
-                cx.paragraph(message.text(), t.body.gray(INK2), area, HAlign::Center);
+                cx.paragraph(&message.text(l10n), t.body.gray(INK2), area, HAlign::Center);
             }
         }
         if self.selection.is_none() {
             if self.crash_notice.is_some() {
                 draw_notice_bar(
                     cx,
-                    "Verso closed unexpectedly. A report was saved.",
-                    "Details",
+                    &l10n.t("home-crash-notice"),
+                    &l10n.t("home-crash-details"),
                     self.home_view.notice_rect,
                     self.home_view.notice_press.is_down(),
                 );
-            } else if let Some(offer) = &self.notice {
-                draw_notice(cx, offer, self.home_view.notice_rect, self.home_view.notice_press.is_down());
+            } else if let Some((offer, file)) = &self.notice {
+                let from_file = file.is_some();
+                draw_notice(cx, offer, from_file, self.home_view.notice_rect, self.home_view.notice_press.is_down());
             }
         }
-        let library = (status.1.as_str(), self.library_card_fallback());
+        let library = (status.1.as_str(), self.library_card_fallback_with(l10n));
         let pressed = self.home_view.library_card_press.is_down();
-        draw_home_card(cx, self.home_view.library_card, Icon::Folder, ("Library", "Library"), library, pressed);
+        let lib_title = l10n.t("home-card-library");
+        draw_home_card(cx, self.home_view.library_card, Icon::Folder, (&lib_title, &lib_title), library, pressed);
         if self.home_reading_stats {
-            let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle.clone());
+            let stats = (self.home_view.stats_subtitle.as_str(), self.home_view.stats_subtitle_short.clone());
             let pressed = self.home_view.stats_card_press.is_down();
-            draw_home_card(cx, self.home_view.stats_card, Icon::BarChart, ("Reading stats", "Stats"), stats, pressed);
+            draw_home_card(
+                cx,
+                self.home_view.stats_card,
+                Icon::BarChart,
+                (&l10n.t("home-card-stats"), &l10n.t("home-card-stats-short")),
+                stats,
+                pressed,
+            );
         }
         self.home_view.drawn = Some(status);
     }
@@ -502,13 +539,14 @@ pub(super) enum HomeMessage {
     OpenLibrary,
 }
 impl HomeMessage {
-    pub(super) fn text(self) -> &'static str {
-        match self {
-            Self::Finding => "Finding your books…",
-            Self::NoBooks => "No books yet. Verso reads EPUB, PDF, FB2, comic, Markdown and text files.",
-            Self::FolderMissing => "Verso can't find your library folder. It may have been renamed, moved or deleted.",
-            Self::OpenLibrary => "Open a book from Library to start reading",
-        }
+    pub(super) fn text(self, l10n: L10n) -> Cow<'static, str> {
+        let key = match self {
+            Self::Finding => "home-finding-books-ellipsis",
+            Self::NoBooks => "home-no-books",
+            Self::FolderMissing => "home-folder-missing",
+            Self::OpenLibrary => "home-open-library-prompt",
+        };
+        l10n.t(key)
     }
 }
 
@@ -644,20 +682,115 @@ pub(super) fn draw_home_card(
 
 /// The Reading stats card's subtitle as of `today`: today's time, else this
 /// week's. A summary from an earlier day or week counts for nothing there.
+#[cfg(test)]
 pub(super) fn stats_subtitle(
     summary: Option<&crate::stats::store::StatsSummary>,
     today: Option<crate::stats::Day>,
+    l10n: L10n,
 ) -> String {
-    use crate::screens::stats::short_duration;
+    stats_subtitles(summary, today, Goal::default(), l10n).0
+}
+
+/// The Reading stats card's subtitle and its short form as of `today`: with a
+/// goal, today against it in the goal's measure (met, or under), else this
+/// week's amount in that measure; with no goal, today's time, else this
+/// week's. A summary from an earlier day or week counts for nothing there.
+/// A page goal with a summary that has no page counts yet (one from before
+/// pages were kept) shows the no-goal texts.
+pub(super) fn stats_subtitles(
+    summary: Option<&crate::stats::store::StatsSummary>,
+    today: Option<crate::stats::Day>,
+    goal: Goal,
+    l10n: L10n,
+) -> (String, String) {
+    use crate::screens::stats::{short_duration, short_pages};
     use crate::stats::Day;
-    let Some(summary) = summary else { return "No reading yet".into() };
+    let Some(summary) = summary else {
+        let text = l10n.t("home-stats-none-yet").into_owned();
+        return (text.clone(), text);
+    };
     let on = |date: &str, day: Option<Day>| day.is_some() && Day::parse(date) == day;
-    if on(&summary.date, today) && summary.today_secs > 0 {
-        format!("{} today", short_duration(summary.today_secs))
-    } else if on(&summary.week_start, today.map(Day::monday)) && summary.week_secs > 0 {
-        format!("{} this week", short_duration(summary.week_secs))
-    } else {
-        "None this week".into()
+    let read_today = on(&summary.date, today) && summary.today_secs > 0;
+    let read_week = on(&summary.week_start, today.map(Day::monday)) && summary.week_secs > 0;
+    let by_pages = goal.measure == Measure::Pages
+        && goal.target > 0
+        && (summary.today_pages.is_some() || summary.week_pages.is_some());
+    if goal.target == 0 || !by_pages && goal.measure == Measure::Pages {
+        let text = if read_today {
+            l10n.fmt("home-stats-today", &[("duration", short_duration(summary.today_secs, l10n).into())])
+        } else if read_week {
+            l10n.fmt("home-stats-week", &[("duration", short_duration(summary.week_secs, l10n).into())])
+        } else {
+            l10n.t("home-stats-none-week").into_owned()
+        };
+        return (text.clone(), text);
+    }
+    if read_today {
+        return goal_texts(summary, goal, l10n);
+    }
+    if read_week {
+        if by_pages {
+            // "1,000 pages this week" is too wide for a 6" Kindle upright:
+            // the short form counts in compact pages, "1,000p this week".
+            let pages = summary.week_pages.unwrap_or(0);
+            let week = |amount: String| l10n.fmt("home-stats-pages-week", &[("amount", amount.into())]);
+            let compact = l10n.fmt("stats-compact-pages", &[("pages", short_pages(pages, l10n).into())]);
+            return (week(pages_text(pages, l10n)), week(compact));
+        }
+        let text = l10n.fmt("home-stats-week", &[("duration", short_duration(summary.week_secs, l10n).into())]);
+        return (text.clone(), text);
+    }
+    let text = l10n.t("home-stats-none-week").into_owned();
+    (text.clone(), text)
+}
+
+fn pages_text(n: u64, l10n: L10n) -> String {
+    use crate::screens::stats::grouped;
+    l10n.fmt("stats-pages", &[("count", n.into()), ("formatted", grouped(n, l10n).into())])
+}
+
+fn goal_texts(summary: &crate::stats::store::StatsSummary, goal: Goal, l10n: L10n) -> (String, String) {
+    use crate::screens::stats::{grouped, short_duration, short_mins};
+    let met = |amount: String| {
+        (
+            l10n.fmt("home-stats-goal-met", &[("amount", amount.into())]),
+            l10n.t("home-stats-goal-met-short").into_owned(),
+        )
+    };
+    let today = crate::stats::Totals {
+        secs: summary.today_secs,
+        pages: summary.today_pages.unwrap_or(0),
+        ..Default::default()
+    };
+    match goal.measure {
+        Measure::Time => {
+            let done_mins = crate::stats::aggregate::mins(summary.today_secs);
+            if goal.met(&today) {
+                return met(short_duration(summary.today_secs, l10n));
+            }
+            let done = short_mins(done_mins, l10n);
+            let goal_dur = short_mins(goal.target, l10n);
+            let build = |id: &str| l10n.fmt(id, &[("done", done.clone().into()), ("goal", goal_dur.clone().into())]);
+            (build("home-stats-goal-min"), build("home-stats-goal-min-short"))
+        }
+        Measure::Pages => {
+            let done_pages = summary.today_pages.unwrap_or(0);
+            if goal.met(&today) {
+                return met(pages_text(done_pages, l10n));
+            }
+            let build = |id: &str| {
+                l10n.fmt(
+                    id,
+                    &[
+                        // The noun follows the goal: "1 / 50 pages today".
+                        ("count", goal.target.into()),
+                        ("done", grouped(done_pages, l10n).into()),
+                        ("goal", grouped(goal.target, l10n).into()),
+                    ],
+                )
+            };
+            (build("home-stats-goal-pages-today"), build("home-stats-goal-pages-short"))
+        }
     }
 }
 
@@ -687,8 +820,14 @@ pub(super) fn draw_notice_bar(cx: &mut DrawCx, message_text: &str, action: &str,
 }
 
 /// "Verso 0.3.0 is available · Update ›": one line in its reserved spot.
-pub(super) fn draw_notice(cx: &mut DrawCx, offer: &Offer, r: Rect, pressed: bool) {
-    draw_notice_bar(cx, &format!("Verso {} is available", offer.version), "Update", r, pressed);
+pub(super) fn draw_notice(cx: &mut DrawCx, offer: &Offer, from_file: bool, r: Rect, pressed: bool) {
+    let version = offer.version.to_string();
+    let msg = if from_file {
+        cx.l10n.fmt("home-update-from-file", &[("version", version.into())])
+    } else {
+        cx.l10n.fmt("home-update-available", &[("version", version.into())])
+    };
+    draw_notice_bar(cx, &msg, &cx.l10n.t("home-update-action"), r, pressed);
 }
 
 /// Explanation sheet shown when tapping Home's crash notice.
@@ -697,22 +836,25 @@ pub(super) struct CrashSheet {
     pub notice: crate::report::CrashNotice,
     pub body: Rect,
     pub ok: Button,
+    l10n: L10n,
 }
 
 impl CrashSheet {
-    pub(super) fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice) -> Self {
-        let sheet = Sheet::open("Verso closed unexpectedly", t.mm(68.0).min(screen.h), screen, t);
+    pub(super) fn new(t: &Theme, screen: Rect, notice: crate::report::CrashNotice, l10n: L10n) -> Self {
+        let sheet = Sheet::open(l10n.t("home-crash-title"), t.mm(68.0).min(screen.h), screen, t);
         let c = sheet.content(t);
-        let mut ok = Button::new("OK", ButtonKind::Primary);
+        let mut ok = Button::new(l10n.t("common-ok"), ButtonKind::Primary);
         ok.place(Rect::new(c.x, c.bottom() - t.margin - t.button_h, c.w, t.button_h), t);
         let body = Rect { h: (ok.rect().y - c.y - t.mm(3.0)).max(0), ..c };
-        Self { sheet, notice, body, ok }
+        Self { sheet, notice, body, ok, l10n }
     }
 
     pub(super) fn message(&self) -> String {
         format!(
-            "A crash report was saved to:\n{}\n\nCopy it with Wi-Fi transfer → Files → Reports (or over USB) and attach it to a bug report. For full device details, use Settings → Help → Create problem report.",
+            "{}\n{}\n\n{}",
+            self.l10n.t("home-crash-saved-to"),
             self.notice.display_path(),
+            self.l10n.t("home-crash-help"),
         )
     }
 

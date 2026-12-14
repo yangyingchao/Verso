@@ -21,7 +21,10 @@ fn a_push_sends_the_login_and_the_record() {
         "PUT" => json(200, r#"{"document":"abc","timestamp":1700}"#),
         _ => Reply::Status(404),
     });
-    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/body/DocFragment[3]/p[2]/text().0", 6234)), Ok(1700));
+    assert_eq!(
+        kosync(&server).push(&Key("abc".into()), &local("/body/DocFragment[3]/p[2]/text().0", 6234), None),
+        Ok(1700)
+    );
     let put = server.request(0);
     assert_eq!((put.method.as_str(), put.path.as_str()), ("PUT", "/syncs/progress"));
     let headers = ["x-auth-user", "x-auth-key", "accept", "content-type"].map(|h| put.header(h).unwrap_or_default());
@@ -37,13 +40,24 @@ fn a_push_sends_the_login_and_the_record() {
     assert_eq!(body, want);
 }
 
+/// Book details go in a KOReader-style `metadata` object, leaving out blank fields.
+#[test]
+fn a_push_with_details_sends_their_non_empty_fields() {
+    let server = Server::answering(|_| json(200, r#"{"timestamp":1}"#));
+    let details =
+        Details { filename: "Dune.epub".into(), title: "Dune".into(), authors: " ".into(), language: "en".into() };
+    kosync(&server).push(&Key("abc".into()), &local("/a", 100), Some(&details)).unwrap();
+    let body: Value = serde_json::from_str(&server.request(0).body).unwrap();
+    assert_eq!(body["metadata"], serde_json::json!({"filename": "Dune.epub", "title": "Dune", "language": "en"}));
+}
+
 #[test]
 fn a_push_without_a_timestamp_reads_it_back() {
     let server = Server::answering(|r| match r.method.as_str() {
         "PUT" => json(202, ""),
         _ => json(200, r#"{"progress":"/a","percentage":0.1,"device":"Verso","device_id":"KINDLE","timestamp":42}"#),
     });
-    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/a", 1000)), Ok(42));
+    assert_eq!(kosync(&server).push(&Key("abc".into()), &local("/a", 1000), None), Ok(42));
     assert_eq!(server.paths(), ["/syncs/progress", "/syncs/progress/abc"]);
 }
 
@@ -56,6 +70,8 @@ fn a_pull_reads_the_record_or_nothing() {
         ),
         "/syncs/progress/kind" => json(200, r#"{"percentage":"0.5","device":"web","device_id":"W","timestamp":9}"#),
         "/syncs/progress/empty" => json(200, "{}"),
+        // Kavita's record for a book nobody has read.
+        "/syncs/progress/unread" => json(200, r#"{"percentage":0,"device_id":"K","timestamp":-62135596800}"#),
         _ => Reply::Status(404),
     });
     let k = kosync(&server);
@@ -66,12 +82,22 @@ fn a_pull_reads_the_record_or_nothing() {
         device: "Phone".into(),
         device_id: "PHONE".into(),
         timestamp: 1700,
+        ..Default::default()
     };
     assert_eq!(pull("full"), Ok(Some(full)));
     // A percentage alone, and the device's kind when it has no name.
-    let kind = Remote { position: None, percent: Some(0.5), device: "web".into(), device_id: "W".into(), timestamp: 9 };
+    let kind = Remote {
+        position: None,
+        percent: Some(0.5),
+        device: "web".into(),
+        device_id: "W".into(),
+        timestamp: 9,
+        ..Default::default()
+    };
     assert_eq!(pull("kind"), Ok(Some(kind)));
     assert_eq!(pull("empty"), Ok(None));
+    let unread = pull("unread").unwrap().unwrap();
+    assert_eq!((unread.percent, unread.timestamp), (Some(0.0), 0), "a negative time is 0");
     assert_eq!(pull("missing"), Ok(None));
     let headers = server.request(0);
     assert_eq!((headers.header("x-auth-user"), headers.header("x-auth-key")), (Some("reader"), Some("5f4dcc3b")));
@@ -87,7 +113,7 @@ fn paged_positions_are_koreader_pages() {
     });
     let k = kosync(&server);
     // Verso's page 4 (0-based, any part of it) is KOReader's page 5.
-    k.push(&Key("a".into()), &local("pdf:4.2", 500)).unwrap();
+    k.push(&Key("a".into()), &local("pdf:4.2", 500), None).unwrap();
     let body: Value = serde_json::from_str(&server.request(0).body).unwrap();
     assert_eq!(body["progress"], "5");
     let position = |key: &str| k.pull(&Key(key.into())).unwrap().unwrap().position.map(|p| p.0);
@@ -128,6 +154,20 @@ fn statuses_map_to_errors() {
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let nobody = Kosync::new(&config(Preset::Other, &format!("http://{closed}")), "KINDLE");
     assert!(matches!(nobody.check(), Err(SyncError::Network(_))), "{:?}", nobody.check());
+}
+
+/// The login headers never follow a redirect: ureq would strip only
+/// `Authorization`, so a 3xx is an error status instead.
+#[test]
+fn a_redirect_is_a_status_and_not_followed() {
+    let elsewhere = Server::answering(|_| json(200, r#"{"authorized":"OK"}"#));
+    let to = elsewhere.url("/users/auth");
+    let server = Server::answering(move |_| Reply::Redirect(to.clone()));
+    let k = kosync(&server);
+    assert_eq!(k.check(), Err(SyncError::Status(302)));
+    assert_eq!(k.push(&Key("abc".into()), &local("/a", 100), None), Err(SyncError::Status(302)));
+    assert_eq!(server.paths().len(), 2);
+    assert!(elsewhere.paths().is_empty(), "{:?}", elsewhere.paths());
 }
 
 #[test]

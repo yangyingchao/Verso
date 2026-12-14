@@ -10,12 +10,12 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("live-bars");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 3));
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut draw = |r: &mut Reader, percent| {
         let mut hints = vec![];
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
         cx.battery = Some(Battery { percent, charging: false });
         r.draw(&mut cx);
     };
@@ -26,11 +26,13 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     draw(&mut r, 79);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(80));
     // Closing an overlay, a new page and wake take fresh values.
-    r.overlay = Overlay::Text(Box::new(TextSheet::new(&theme, r.screen, &r.settings.typography)));
+    r.overlay = Overlay::Text(Box::new(TextSheet::new(&theme, r.screen, &r.settings.typography, L10n::default())));
     draw(&mut r, 78);
+    assert!(!r.shows_live_battery(), "so a battery change doesn't redraw under a sheet");
     r.overlay = Overlay::None;
     draw(&mut r, 77);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(77));
+    assert!(!r.shows_live_battery(), "nor while reading bare");
     r.cache.insert(test_page(1, 4), (3, 0));
     test_cx(&theme, |cx| r.go(4, cx));
     draw(&mut r, 76);
@@ -38,6 +40,64 @@ fn bars_take_the_clock_and_battery_only_on_reader_redraws() {
     r.on_sleep();
     draw(&mut r, 75);
     assert_eq!(r.bars.battery.map(|b| b.percent), Some(75));
+    // The Reader Menu and the Layout overlay show it live.
+    test_cx(&theme, |cx| r.menu(cx));
+    assert!(r.shows_live_battery(), "the Reader Menu");
+    let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
+    let layout = menu.button_rects()[3].center();
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(layout), cx);
+        r.on_gesture(Gesture::Tap(layout), cx);
+    });
+    assert!(matches!(r.overlay, Overlay::Layout(_)) && r.shows_live_battery(), "the Layout overlay");
+}
+
+#[test]
+fn full_screen_lists_skip_the_page_but_keep_save_errors_and_reset_pill_targets() {
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = test_reader("reader-lists");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.settings.page_layout = with_bars(false, true).page_layout;
+    place(&mut r, 3);
+    let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
+    let mut draw = |r: &mut Reader| {
+        let mut canvas = Canvas::new(600, 800);
+        let mut hints = vec![];
+        r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+        (canvas, hints)
+    };
+    let mut check_list = |r: &mut Reader| {
+        r.bars.ticks = None;
+        r.back_rect = r.screen;
+        r.sync.rect = r.screen;
+        let (plain, hints) = draw(r);
+        assert!(r.back_rect.is_empty() && r.sync.rect.is_empty());
+        r.save_error = Some("write failed".into());
+        let (error, error_hints) = draw(r);
+        assert!(plain.gray_data() != error.gray_data(), "the save error must show above the list");
+        assert_eq!(hints, error_hints);
+        assert!(r.bars.ticks.is_none(), "the hidden page bars should not be drawn");
+        r.save_error = None;
+        let back = crate::geom::Point::new(theme.margin + theme.target / 2, theme.top_bar / 2);
+        tap_at(r, &theme, back);
+        // Contents returns to the menu. Search and Notes close to the book.
+        draw(r);
+        assert!(r.bars.ticks.is_some(), "draw the page again, including under the menu");
+    };
+    r.open_contents(&theme);
+    check_list(&mut r);
+    assert!(matches!(r.overlay, Overlay::Menu(_)));
+    test_cx(&theme, |cx| r.open_search(Some("word"), cx));
+    check_list(&mut r);
+    assert!(matches!(r.overlay, Overlay::None));
+    test_cx(&theme, |cx| r.open_highlights(None, cx));
+    check_list(&mut r);
+    assert!(matches!(r.overlay, Overlay::None));
+    let center = r.screen.center();
+    tap_at(&mut r, &theme, center);
+    assert!(matches!(r.overlay, Overlay::Menu(_)));
 }
 
 #[test]
@@ -64,8 +124,12 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
                 progress: 2500,
                 offset: None,
                 images: false,
+                panels: false,
+                grid: false,
+                part_at: None,
                 annotation_revision: 0,
                 contrast: 0,
+                hinting: Default::default(),
                 dark: false,
                 annotations: vec![],
                 painted: vec![],
@@ -92,7 +156,7 @@ fn grayscale_pages_restore_after_menus_usb_and_wake_with_or_without_bars() {
         reader.shown = Some(page(0));
         reader.cache.insert(page(1), (0, 0));
         reader.pages = 3;
-        reader.laying_out = false;
+        reader.layout = LayoutState::Idle { trying: false };
         let mut app = App::new(&info, Theme::for_dpi(150), Box::new(reader));
         app.refresh_all(RefreshMode::Page);
         assert_eq!(app.frame(), vec![Update { rect: screen, mode: RefreshMode::Page }]);
@@ -131,9 +195,10 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     use crate::geom::Point;
     let theme = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
+    let (worker, _commands) = Worker::recording_stub();
     let mut r = Reader::new(
         screen,
-        Rc::new(Worker::stub()),
+        Rc::new(worker),
         Store::at(std::env::temp_dir().join("verso-redraw-test-unused")),
         "book".into(),
         1,
@@ -151,6 +216,7 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     let page = |generation, number| {
         Reply::Page(Arc::new(Page {
@@ -164,8 +230,12 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
             progress: 2500,
             offset: None,
             images: false,
+            panels: false,
+            grid: false,
+            part_at: None,
             annotation_revision: 0,
             contrast: 0,
+            hinting: Default::default(),
             dark: false,
             annotations: vec![],
             painted: vec![],
@@ -175,15 +245,18 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     };
     r.receive(
         Reply::Opened {
+            contents_pending: false,
             generation: 1,
             metadata: Metadata::default(),
-            toc: Vec::new(),
+            toc: Default::default(),
             page_map: Default::default(),
             pages: 10,
             current: 0,
             part: 0,
             pdf: None,
             lost: false,
+            flows: vec![],
+            starts: vec![],
         },
         &mut cx,
     );
@@ -300,6 +373,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         r.receive(reply, &mut cx);
         needs_redraw
@@ -337,7 +411,7 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
         note: None,
         provenance: None,
     }];
-    let on = |page, last| vec![crate::document::thread::Resolved { index: 0, page: Some(page), last }];
+    let on = |page, last| vec![crate::document::thread::Resolved { index: 0, page: Some(page), last, offset: None }];
     assert!(!resolve(&mut r, on(1, 1), 2));
     assert_eq!(rendered(), vec![1]);
     assert!(!r.annotations.paint_pending, "the shown page is still right");
@@ -376,6 +450,90 @@ fn resolutions_render_again_only_pages_whose_highlights_change() {
     assert!(!r.annotations.paint_pending);
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
 }
+#[test]
+fn hiding_a_highlight_takes_a_revision_and_evicts_highlighted_pages() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("reader-hide");
+    let book = crate::library::selection_tests::book(1);
+    r.annotations.service =
+        Some(crate::annotations::worker::Worker::new(r.store.clone(), book, r.worker.waker(), None));
+    r.annotations.ready = true;
+    r.annotations.revision = 1;
+    r.annotations.painted = 1;
+    let mark = |id: &str| crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: id.into(),
+        book: "book".into(),
+        fingerprint: String::new(),
+        range: crate::document::TextRange { start: Position::default(), end: Position::default() },
+        quotation: "words".into(),
+        created: String::new(),
+        chapter: String::new(),
+        note: None,
+        provenance: None,
+    };
+    r.annotations.collection.add(mark("h0"));
+    r.annotations.collection.add(mark("h1"));
+    let generation = r.cache.generation;
+    let page_with = |number, rev, highlight| {
+        let mut p = (*test_page(generation, number)).clone();
+        p.annotation_revision = rev;
+        p.annotations = vec![(highlight, vec![Rect::new(0, 0, 10, 10)])];
+        Arc::new(p)
+    };
+    // Page 0 has no highlights, page 1 (shown) holds h0, page 2 only h1.
+    let mut p0 = (*test_page(generation, 0)).clone();
+    p0.annotation_revision = 1;
+    let p1 = page_with(1, 1, 0);
+    r.cache.insert(Arc::new(p0), (1, 0));
+    r.cache.insert(p1.clone(), (1, 0));
+    r.cache.insert(page_with(2, 1, 1), (1, 0));
+    assert!((0..3).all(|n| r.cache.get(n, 0).is_some()));
+    r.shown = Some(p1);
+    r.target = 1;
+    r.pages = 4;
+    let _ = commands.try_iter().count();
+
+    r.hide_annotation(Some("h0".into()), true);
+    assert_eq!((r.annotations.revision, r.annotations.painted), (2, 2));
+    // A page kept under the old revision would ignore taps on its highlights.
+    assert!(r.cache.get(1, 0).is_none() && r.cache.get(2, 0).is_none(), "every page holding a highlight is evicted");
+    assert!(r.cache.get(0, 0).is_some(), "pages without highlights stay cached");
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.first(), Some(Command::Hide { id: Some(id), revision: Some(2) }) if id == "h0"));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 1, prefetch: false, .. })));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 2, prefetch: true, .. })), "neighbour prefetched");
+
+    let mut needs_redraw = false;
+    test_cx(&theme, |cx| {
+        r.receive(Reply::Page(page_with(1, 2, 0)), cx);
+        needs_redraw = *cx.needs_redraw;
+    });
+    assert_eq!(r.shown.as_ref().map(|p| p.annotation_revision), Some(2), "reply under new revision is accepted");
+    assert!(r.cache.get(1, 0).is_some());
+    assert!(needs_redraw && !r.annotations.paint_pending);
+
+    r.hide_annotation(None, true);
+    assert_eq!((r.annotations.revision, r.annotations.painted), (3, 3));
+    assert!(r.cache.get(1, 0).is_none() && r.cache.get(0, 0).is_some());
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.first(), Some(Command::Hide { id: None, revision: Some(3) })));
+    assert!(sent.iter().any(|c| matches!(c, Command::Page { number: 1, prefetch: false, .. })));
+
+    // While a check runs, the revision stays (its reply must stay current)
+    // and the cache is left to `Reply::Resolved`.
+    r.cache.insert(page_with(1, 3, 0), (1, 0));
+    r.annotations.resolving = true;
+    r.hide_annotation(Some("h0".into()), true);
+    assert_eq!((r.annotations.revision, r.annotations.painted), (3, 3));
+    assert!(r.cache.get(1, 0).is_some());
+    let sent: Vec<_> = commands.try_iter().collect();
+    assert!(matches!(sent.as_slice(), [Command::Hide { id: Some(id), revision: None }] if id == "h0"));
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
 
 #[test]
 fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
@@ -383,9 +541,9 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
     let (mut r, _) = test_reader("reader-ticks");
     r.opening_notice_at = None;
     r.shown = Some(test_page(1, 0));
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let now = Instant::now();
-    r.layout_at = Some(now);
+    r.layout.debounce(now);
     let mut toast = None;
     let mut forced = Vec::new();
     let mut needs_redraw = false;
@@ -399,40 +557,44 @@ fn non_visual_reader_ticks_do_not_redraw_but_stepper_repeat_does() {
         needs_redraw: &mut needs_redraw,
         swipe: &mut None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.on_tick(&mut cx);
-    assert!(r.laying_out && r.layout_at.is_none());
+    assert!(r.layout.running() && r.layout.due().is_none());
     assert!(!needs_redraw, "debounced layout_at sends command without a redundant redraw");
-    // Held TextSheet stepper repeats and redraws.
-    r.text(&theme);
-    let Overlay::Text(sheet) = &mut r.overlay else { unreachable!() };
-    let more = sheet.stepper_parts("Size").2.center();
-    let _ = sheet.on_gesture(&Gesture::Down(more), &mut r.settings.typography);
-    let _ = sheet.on_gesture(&Gesture::LongPress(more), &mut r.settings.typography);
-    let repeat_due = r.deadline().expect("stepper repeat deadline");
-    let mut needs_redraw = false;
-    let mut cx = EventCx {
-        theme: &theme,
-        screen: r.screen,
-        now: repeat_due,
-        battery: None,
-        toast: &mut toast,
-        forced: &mut forced,
-        needs_redraw: &mut needs_redraw,
-        swipe: &mut None,
-        dark: false,
-    };
-    r.on_tick(&mut cx);
-    assert!(needs_redraw, "held stepper tick updates visible font size");
-    let due = r.settings_save_at.expect("the step waits to be saved");
-    assert_ne!(r.store.settings().typography, r.settings.typography, "a step isn't written at once");
-    r.overlay = Overlay::None;
-    test_cx(&theme, |cx| {
-        cx.now = due;
-        r.on_tick(cx);
-    });
-    assert_eq!(r.store.settings().typography, r.settings.typography);
-    assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
+    // Held TextSheet stepper repeats and redraws, but only save after they rest.
+    for label in ["Size", "Contrast"] {
+        r.text(&theme);
+        let Overlay::Text(sheet) = &mut r.overlay else { unreachable!() };
+        let more = sheet.stepper_parts(label).2.center();
+        let _ = sheet.on_gesture(&Gesture::Down(more), &mut r.settings.typography);
+        let _ = sheet.on_gesture(&Gesture::LongPress(more), &mut r.settings.typography);
+        let repeat_due = r.deadline().expect("stepper repeat deadline");
+        let mut needs_redraw = false;
+        let mut cx = EventCx {
+            theme: &theme,
+            screen: r.screen,
+            now: repeat_due,
+            battery: None,
+            toast: &mut toast,
+            forced: &mut forced,
+            needs_redraw: &mut needs_redraw,
+            swipe: &mut None,
+            dark: false,
+            l10n: L10n::default(),
+        };
+        r.on_tick(&mut cx);
+        assert!(needs_redraw, "held {label} stepper tick updates its visible setting");
+        let due = r.settings_save_at.expect("the step waits to be saved");
+        assert_ne!(r.store.settings().typography, r.settings.typography, "a {label} step isn't written at once");
+        r.overlay = Overlay::None;
+        test_cx(&theme, |cx| {
+            cx.now = due;
+            r.on_tick(cx);
+        });
+        assert_eq!(r.store.settings().typography, r.settings.typography);
+        assert!(r.settings_save_at.is_none() && !r.settings_save_pending);
+    }
     // Opening the top drawer (the way to Settings) saves a waiting step at once.
     let before = r.settings.typography.clone();
     r.settings.typography.size_pt += 1.0;
@@ -449,7 +611,7 @@ fn contrast_draws_the_page_again_in_the_same_layout() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("contrast-redraw");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 3;
     r.shown = Some(test_page(1, 3));
     r.cache.insert(test_page(1, 4), (3, 0));
@@ -463,7 +625,7 @@ fn contrast_draws_the_page_again_in_the_same_layout() {
         r.on_gesture(Gesture::Tap(more), cx);
     });
     assert_eq!(r.settings.typography.contrast, Typography::CONTRAST.step);
-    assert!(r.layout_at.is_none() && !r.laying_out, "no layout");
+    assert!(r.layout.due().is_none() && !r.layout.running(), "no layout");
     assert_eq!(r.cache.generation, 1);
     assert!(r.cache.get(4, 0).is_none(), "pages drawn at the old contrast are dropped");
     let sent: Vec<_> = commands.try_iter().collect();
@@ -483,7 +645,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("dark-switch");
     r.pages = 10;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 3;
     let mut light_p3 = (*test_page(1, 3)).clone();
     light_p3.pixels = vec![0x10; 600 * 800].into();
@@ -502,6 +664,10 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
         start_page: 3,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
+        context: None,
+        offset: None,
     });
     r.cache.insert(test_page(1, 4), (3, 0));
     let _: Vec<_> = commands.try_iter().collect();
@@ -514,7 +680,10 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(r.cache.get(4, 0).is_none());
     assert!(!r.save_pending && r.selection.selected.is_some());
     let sent: Vec<_> = commands.try_iter().collect();
-    assert!(matches!(sent.as_slice(), [Command::Page { generation: 1, number: 3, part: 0, dark: true }]));
+    assert!(matches!(
+        sent.as_slice(),
+        [Command::Page { generation: 1, number: 3, part: 0, dark: true, prefetch: false }]
+    ));
 
     // Timeout draw keeps dark paper (no "Opening book…", no light pixels, no white invert_rect boxes).
     let mut canvas = crate::gfx::Canvas::new(600, 800);
@@ -523,7 +692,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     let (mut text, mut icons, mut hints) =
         (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
     {
-        let mut cx = DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
+        let mut cx = DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints);
         r.draw(&mut cx);
     }
     assert_eq!(canvas.gray_data()[100 * 600 + 100], crate::ui::theme::PAPER, "timeout shows paper, not old page");
@@ -537,7 +706,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert!(!r.shown.as_ref().unwrap().dark);
     assert!(matches!(
         commands.try_iter().collect::<Vec<_>>().as_slice(),
-        [Command::Page { generation: 1, number: 3, part: 0, dark: true }]
+        [Command::Page { generation: 1, number: 3, part: 0, dark: true, prefetch: false }]
     ));
 
     // Stale-polarity Reply::Jumped accepts target without showing wrong-polarity page, and re-requests.
@@ -549,7 +718,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
     assert_eq!(r.shown.as_ref().unwrap().number, 3, "light jumped page never displays");
     assert!(matches!(
         commands.try_iter().collect::<Vec<_>>().as_slice(),
-        [Command::Page { generation: 1, number: 6, part: 0, dark: true }]
+        [Command::Page { generation: 1, number: 6, part: 0, dark: true, prefetch: false }]
     ));
 
     // Back on target 3: arriving dark page replaces unmarked shown, redraws, prefetches, keeps sampler & selection.
@@ -571,6 +740,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(redraw && !r.waiting_for_dark() && r.fills_canvas());
@@ -604,6 +774,7 @@ fn dark_mode_switch_renders_paper_on_timeout_keeps_position_and_handles_stale_re
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         },
     );
     assert!(redraw2 && !opening.waiting_for_open() && !opening.keeps_canvas());
@@ -620,7 +791,7 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
     let theme = Theme::for_dpi(150);
     let (mut r, _commands) = test_reader("swipe");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.refresh.set_every(4);
     place(&mut r, 5);
     let start = Instant::now();
@@ -644,6 +815,7 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
                 swipe: &mut swipe,
                 battery: None,
                 dark: false,
+                l10n: L10n::default(),
             },
         );
         (forced.last().map(|u| u.mode), swipe)
@@ -684,6 +856,7 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         });
         needs_redraw
     };
@@ -699,7 +872,7 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
     assert_eq!(r.deadline(), Some(anim_start + Duration::from_secs(1)));
     let mut canvas = Canvas::new(600, 800);
     let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].mode, RefreshMode::Fast);
 
@@ -717,4 +890,64 @@ fn slow_book_open_animates_dots_after_five_seconds_and_stops_on_page_or_error() 
 
     remove_store("opening-dots");
     remove_store("opening-dots-err");
+}
+
+/// The overlays that used to redraw on every touch (Notes, the module
+/// install sheet and the remove-bookmark confirmation): a finger move
+/// redraws only when it lifts a press on one of their controls.
+#[test]
+fn overlay_moves_redraw_only_when_pressed_state_changes() {
+    use crate::geom::Point;
+
+    let theme = Theme::for_dpi(150);
+    // A sheet's close button: at its top-right corner, mm(62) from the bottom.
+    let close_p = Point::new(600 - theme.margin - theme.mm(2.0), 800 - theme.mm(62.0) + theme.mm(6.5));
+    let back_p = Point::new(theme.margin + theme.target / 2 - theme.mm(2.0), theme.top_bar / 2);
+    let check = |r: &mut Reader, p: Point, name: &str| {
+        let redraws = |r: &mut Reader, g: Gesture| {
+            refreshes(&theme, |cx| {
+                r.on_gesture(g, cx);
+            })
+            .1
+        };
+        assert!(!redraws(r, Gesture::Move(p)), "{name}: a move with nothing held");
+        assert!(redraws(r, Gesture::Down(p)), "{name}: pressing redraws");
+        assert!(redraws(r, Gesture::Move(p)), "{name}: the move lifting the press");
+        assert!(!redraws(r, Gesture::Move(p)), "{name}: a second move changes nothing");
+    };
+
+    let (mut r, _) = test_reader("overlay-move-highlights");
+    test_cx(&theme, |cx| r.open_highlights(None, cx));
+    check(&mut r, back_p, "Highlights");
+
+    let (mut r, _) = test_reader("overlay-move-install");
+    let module = verso_update::check::Module {
+        id: "fonts-serif".into(),
+        name: "Serif fonts".into(),
+        description: "Charis, Source Serif 4 and EB Garamond".into(),
+        download: 4_200_000,
+        unpacked: 9_800_000,
+        min_app: None,
+        hash: String::new(),
+        install: "verso/fonts/serif".into(),
+    };
+    r.overlay = Overlay::Install(Box::new(ModuleSheet::new(&theme, r.screen, module, false, None, L10n::default())));
+    check(&mut r, close_p, "Install");
+
+    let (mut r, _) = test_reader("overlay-move-remove");
+    r.overlay = Overlay::RemoveBookmark(Box::new(ConfirmDelete::with_action(
+        &theme,
+        r.screen,
+        true,
+        "Remove bookmark?",
+        "This bookmark has a note.".into(),
+        "Remove",
+        Icon::Trash,
+        L10n::default(),
+    )));
+    check(&mut r, close_p, "RemoveBookmark");
+
+    remove_store("overlay-move-highlights");
+    remove_store("overlay-move-install");
+    remove_store("overlay-move-remove");
 }

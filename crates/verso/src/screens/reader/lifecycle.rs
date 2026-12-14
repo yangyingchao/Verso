@@ -1,7 +1,8 @@
 //! Saving as the reader goes and when it stops: positions reach the
 //! position writer only after they are on screen (`after_present`), and
 //! sleep, close and quit share one teardown (`stop_pending`, `save_all`).
-use super::{Overlay, Reader};
+use super::{LayoutState, Overlay, Reader};
+use crate::dictionary::worker::{FLUSH_WAIT, Flushed};
 use crate::document::thread::Command;
 use crate::stats::tracker::{Moment, PageMark};
 use crate::store::position::Presented;
@@ -9,21 +10,28 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 impl Reader {
     pub(super) fn save(&mut self) {
-        if !self.save_pending {
+        // A preview is no place to save: the latch waits for the full layout.
+        if !self.save_pending || self.bars.pages_stale {
             return;
         }
         let Some(page) = &self.shown else {
             return;
         };
+        let progress = self.bars.progress(page);
         let position = Presented {
             position: page.position.clone(),
             page: page.number,
-            progress: page.progress,
+            progress,
+            raw_progress: (page.progress != progress).then_some(page.progress),
+            hidden_sections: self.sections_pruned.then(|| self.hidden_sections.clone()),
             speed: (self.bars.speed.samples > 0).then_some(self.bars.speed),
             at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
         };
         match self.persistence.save(position) {
-            Ok(()) => self.save_pending = false,
+            Ok(()) => {
+                self.save_pending = false;
+                self.sections_pruned = false;
+            }
             Err(e) => {
                 self.save_error = Some(format!("{e:#}"));
                 self.worker.waker().wake();
@@ -79,16 +87,19 @@ impl Reader {
         if let Err(e) = &result {
             log::error!("completing position saves: {e:#}");
         }
-        result.map_err(|e| anyhow::anyhow!("Couldn't save your place: {e:#}"))
+        result.map_err(|e| anyhow::anyhow!("{}: {e:#}", self.store.l10n().t("reader-save-place-error")))
     }
     /// Sleep, close and quit: drops what is under way over the page, so no
     /// reply lands on a reader that has stopped.
     pub(super) fn stop_pending(&mut self) {
         self.batching = false;
         self.pending_turn = false;
-        self.pending_step = None;
+        if let LayoutState::Finalizing { pending_step } = &mut self.layout {
+            *pending_step = None;
+        }
         self.extension = None;
         self.annotations.cancel_import();
+        self.end_adjustment(false);
         self.selection.sleep();
         self.search.cancel(&self.worker);
         self.highlight = None;
@@ -96,6 +107,9 @@ impl Reader {
         self.highlight_found = None;
         self.link_pending = None;
         self.image_pending = None;
+        self.panel_pending = None;
+        self.panel_touch = false;
+        self.reading_mark.stop_pending(&self.persistence);
         if let Some(worker) = &self.dictionary {
             worker.cancel();
         }
@@ -113,20 +127,35 @@ impl Reader {
         settings.and(annotations).and(position)
     }
     /// Close and quit also write the dictionary preferences; sleep doesn't wait for them.
-    pub(super) fn save_all_and_dictionary(&mut self) -> anyhow::Result<()> {
+    /// The wait is bounded: an edit still queued behind a busy dictionary
+    /// thread is saved later if the app keeps running, so a close carries
+    /// on, but a `quit` refuses until it's saved.
+    pub(super) fn save_all_and_dictionary(&mut self, quit: bool) -> anyhow::Result<()> {
         let saved = self.save_all();
-        let dictionary = self.dictionary.as_ref().map_or(Ok(()), |w| w.flush());
+        let dictionary = match self.dictionary.as_ref().map(|w| w.flush_within(FLUSH_WAIT)) {
+            Some(Ok(Flushed::StillSaving)) if quit => Err(anyhow::anyhow!(self.store.l10n().t("exit-dictionary-busy"))),
+            Some(Ok(Flushed::StillSaving)) => {
+                log::warn!("close: dictionary edits still saving behind the busy dictionary thread");
+                Ok(())
+            }
+            Some(Err(e)) => Err(e),
+            Some(Ok(Flushed::Saved)) | None => Ok(()),
+        };
         saved.and(dictionary)
     }
     pub fn close(&mut self) -> anyhow::Result<()> {
         self.stop_pending();
+        // Close can't wait behind the hash of a large book that isn't in the index.
+        self.annotations.stop_loading();
         // Flush `sync_seen` to `books/<id>.json` before `sync_closed` may send
         // a `Job::Flush` that reads it on `verso-sync`.
-        let saved = self.save_all_and_dictionary();
+        let saved = self.save_all_and_dictionary(false);
         self.sync_closed();
         saved?;
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
+        // Never presented, so never sent; a reopen derives it again.
+        self.page_status = None;
         self.cache.reset(self.cache.generation);
         self.worker.send(Command::Close);
         Ok(())

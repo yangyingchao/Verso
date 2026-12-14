@@ -1,12 +1,19 @@
 //! Touches: `gesture` (the body of `Screen::on_gesture`) routes them to the
 //! selection, the open overlay or the page; `waiting_for_open` says whether
-//! the previous screen stays up while a book opens.
+//! the previous screen stays up while a book opens; `on_footer` and
+//! `open_layout` serve the footer hold and the menu's Layout button.
 use super::draw::bar_data;
 use super::*;
 use crate::geom::Point;
 
 impl Reader {
     pub(super) fn gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
+        if self.adjust_pending {
+            // The jump's page hasn't arrived: ignore touches, so none turns
+            // the page away or opens the hidden highlight's details. The
+            // selection seeds when that page is displayed.
+            return Action::None;
+        }
         if self.selection.extending {
             if let Some(bar) = &mut self.extension {
                 let on_handle = matches!(g, Gesture::Down(p) if self.selection.on_handle(p, cx.theme, None));
@@ -17,15 +24,23 @@ impl Reader {
                             0 => self.go(self.target.saturating_sub(1), cx),
                             1 => self.go(self.target + 1, cx),
                             2 => {
-                                // Back to a plain passage selection, with the
-                                // usual actions; their Extend returns here.
-                                self.selection.extending = false;
-                                self.extension = None;
-                                self.open_passage_actions(cx);
+                                if self.adjusting.is_some() {
+                                    self.save_adjustment(cx);
+                                } else {
+                                    // Back to a plain passage selection, with the
+                                    // usual actions; their Extend returns here.
+                                    self.selection.extending = false;
+                                    self.extension = None;
+                                    self.open_passage_actions(cx);
+                                }
                             }
                             _ => {
-                                self.selection.clear();
-                                self.extension = None;
+                                if self.adjusting.is_some() {
+                                    self.end_adjustment(true);
+                                } else {
+                                    self.selection.clear();
+                                    self.extension = None;
+                                }
                             }
                         }
                     }
@@ -44,9 +59,17 @@ impl Reader {
         // the viewer that opens under the finger.
         if matches!(g, Gesture::Down(_)) {
             self.image_touch = false;
+            self.panel_touch = false;
         }
         if self.image_touch {
             self.image_touch = !g.ends_touch();
+            return Action::None;
+        }
+        if self.panel_touch {
+            self.panel_touch = !g.ends_touch();
+            return Action::None;
+        }
+        if self.reading_mark_touch(&g, cx) {
             return Action::None;
         }
         // The KOReader card's buttons answer it. A touch elsewhere counts as
@@ -114,13 +137,17 @@ impl Reader {
             }
             _ => None,
         };
-        // The bookmark corner comes before links and highlights under it.
-        if let Some(p) = page_tap
-            && !self.selection.extending
-            && self.extension.is_none()
-            && reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme))
+        // The bookmark corner comes before links and highlights under it. A
+        // tap right after a turn bookmarks the page it turned to.
+        if let Gesture::Tap(p) = g
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme), self.is_rtl())
                 == Zone::Bookmark
         {
+            if self.pending_turn {
+                self.commit_turn(cx);
+            }
             self.toggle_bookmark(false, false, cx);
             return Action::None;
         }
@@ -170,6 +197,42 @@ impl Reader {
             }
             return Action::None;
         }
+        // A long-press on a comic page zooms into its panel (or, in
+        // Panels, back out to the previous view); the touch's lift is
+        // spent, so it doesn't turn the page under the new view. On
+        // comics it takes priority over the margin reading mark below:
+        // the margin strip overlaps the art.
+        if let Gesture::LongPress(p) = g
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && self.panel_long_press(p)
+        {
+            return Action::None;
+        }
+        // Holding the footer opens the Layout panel, where it is set up; not
+        // in the touch that dismissed a selection. The rest of the touch
+        // reaches the panel, whose widgets saw no Down.
+        if let Gesture::LongPress(p) = g
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && !self.selection.owns_touch()
+            && self.on_footer(p, cx.theme)
+        {
+            self.highlight = None;
+            self.open_layout(cx.theme, cx.l10n);
+            cx.redraw();
+            return Action::None;
+        }
+        // Long-pressing the left or right margin places/moves/clears the
+        // temporary mid-page reading dot without starting text selection.
+        if let Gesture::LongPress(p) = g
+            && self.settings.reading_mark
+            && matches!(self.overlay, Overlay::None)
+            && self.selection.selected.is_none()
+            && self.margin_long_press(p, cx)
+        {
+            return Action::None;
+        }
         // A selection handle beside the dictionary card or the passage bar:
         // the overlay closes and the drag adjusts the selection, which
         // reopens the card for a single word or the bar for a passage on
@@ -203,22 +266,23 @@ impl Reader {
             self.selection_released(cx);
             return Action::None;
         }
+        let rtl = self.is_rtl();
         match &mut self.overlay {
             Overlay::Lookup(lookup) => {
                 if let Some(event) = lookup.on_gesture(&g, cx) {
                     cx.redraw();
                     if let LookupEvent::Set(set) = event {
-                        if let Err(error) = self.save_choice(|state| state.dictionary_set = Some(set)) {
+                        if let Err(error) = self.save_choice(crate::store::position::Choice::DictionarySet(set)) {
                             log::error!("saving dictionary set: {error:#}");
-                            cx.toast("Couldn’t save the dictionary set for this book", None);
+                            cx.toast(cx.l10n.t("reader-save-dict-set-error"), None);
                         }
                         return Action::None;
                     }
                     if let LookupEvent::Edition(edition) = event {
                         let code = edition.code().to_owned();
-                        if let Err(error) = self.save_choice(|state| state.wikipedia_language = Some(code)) {
+                        if let Err(error) = self.save_choice(crate::store::position::Choice::WikipediaLanguage(code)) {
                             log::error!("saving the Wikipedia language: {error:#}");
-                            cx.toast("Couldn’t save the Wikipedia language for this book", None);
+                            cx.toast(cx.l10n.t("reader-save-wiki-lang-error"), None);
                         }
                         return Action::None;
                     }
@@ -227,7 +291,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.translate_language = Some(code.to_owned()))
                         {
                             log::error!("saving the translation language: {error:#}");
-                            cx.toast("Couldn’t save the translation language", None);
+                            cx.toast(cx.l10n.t("reader-save-translate-lang-error"), None);
                         }
                         return Action::None;
                     }
@@ -236,7 +300,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.translate_provider = provider)
                         {
                             log::error!("saving the translation service: {error:#}");
-                            cx.toast("Couldn’t save the translation service", None);
+                            cx.toast(cx.l10n.t("reader-save-translate-service-error"), None);
                         }
                         return Action::None;
                     }
@@ -245,7 +309,7 @@ impl Reader {
                             self.store.update_settings(|settings| settings.dictionary_expanded = expanded)
                         {
                             log::error!("saving the lookup card size: {error:#}");
-                            cx.toast("Couldn’t save the card size", None);
+                            cx.toast(cx.l10n.t("reader-save-card-size-error"), None);
                         }
                         return Action::None;
                     }
@@ -271,12 +335,18 @@ impl Reader {
                         LookupEvent::Search(query) => self.open_search(Some(&query), cx),
                         LookupEvent::Extend => {
                             self.selection.extend();
-                            self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen));
+                            self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n, false));
                             self.overlay = Overlay::None;
                         }
                         LookupEvent::Install(module) => {
-                            self.overlay =
-                                Overlay::Install(Box::new(ModuleSheet::new(cx.theme, self.screen, module, false)));
+                            self.overlay = Overlay::Install(Box::new(ModuleSheet::new(
+                                cx.theme,
+                                self.screen,
+                                module,
+                                false,
+                                None,
+                                cx.l10n,
+                            )));
                             self.selection.clear();
                         }
                         _ => {
@@ -307,7 +377,7 @@ impl Reader {
                     Some(SelectionAction::Note) => self.note_selection(cx),
                     Some(SelectionAction::Extend) => {
                         self.selection.extend();
-                        self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen));
+                        self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen, cx.l10n, false));
                         self.overlay = Overlay::None;
                     }
                     Some(
@@ -335,9 +405,13 @@ impl Reader {
                 }
             }
             Overlay::Highlights(view) => {
-                cx.redraw();
-                let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
-                if let Some(event) = view.gesture(&g, &self.annotations, numbering, cx.theme) {
+                let numbering = notes_numbering_for(&self.page_map, &self.bars, &self.settings, self.pdf.is_some());
+                let before = view.visual_state();
+                let event = view.gesture(&g, &self.annotations, numbering, cx.theme, self.layout.busy());
+                if event.is_some() || view.visual_state() != before {
+                    cx.redraw();
+                }
+                if let Some(event) = event {
                     self.annotation_event(event, cx);
                 }
             }
@@ -356,7 +430,7 @@ impl Reader {
                     return Action::None;
                 }
                 let before = menu.visual_state();
-                let event = menu.on_gesture(&g, !self.laying_out && self.layout_at.is_none());
+                let event = menu.on_gesture(&g, !self.layout.busy());
                 if event.is_some() || menu.visual_state() != before {
                     cx.redraw();
                 }
@@ -377,38 +451,26 @@ impl Reader {
                     Some(MenuEvent::Notes) => self.open_highlights(None, cx),
                     Some(MenuEvent::Text) if self.pdf.is_some() => self.page_view(cx.theme),
                     Some(MenuEvent::Text) => self.text(cx.theme),
-                    Some(MenuEvent::Layout) => {
-                        let view = if self.pdf.is_some() {
-                            LayoutView::for_fixed_page(
-                                cx.theme,
-                                self.screen,
-                                &self.settings.page_layout,
-                                &self.settings.typography,
-                            )
-                        } else {
-                            LayoutView::new(
-                                cx.theme,
-                                self.screen,
-                                &self.settings.page_layout,
-                                &self.settings.typography,
-                            )
-                        };
-                        self.overlay = Overlay::Layout(Box::new(view));
-                    }
+                    Some(MenuEvent::Layout) => self.open_layout(cx.theme, cx.l10n),
                     Some(MenuEvent::QuickSettings) => {
                         self.overlay = Overlay::None;
                         return Action::OpenTopDrawer;
                     }
-                    Some(MenuEvent::Page(page)) => {
+                    Some(MenuEvent::Page(index)) => {
                         let origin = self.back.take().or_else(|| self.here());
+                        // The slider runs over main pages; at the page on
+                        // screen's place it stands for that page (as drawn).
+                        let hidden = &self.bars.hidden;
+                        let here = (self.shown.as_ref()).filter(|p| hidden.main_index(p.number, self.pages) == index);
+                        let page = here.map_or_else(|| hidden.main_page(index, self.pages), |p| p.number);
                         self.go_to(page, false, cx);
                         self.back = origin;
                     }
                     Some(MenuEvent::Chapter(delta)) => {
                         let chapter = if delta > 0 {
-                            self.toc.iter().find(|c| c.level <= 2 && c.page > self.target)
+                            self.toc.iter().find(|c| c.page > self.target)
                         } else {
-                            self.toc.iter().rev().find(|c| c.level <= 2 && c.page < self.target)
+                            self.toc.iter().rev().find(|c| c.page < self.target)
                         };
                         if let Some(c) = chapter {
                             let (page, position) = (c.page, c.position.clone());
@@ -434,7 +496,8 @@ impl Reader {
                             &self.fonts,
                             if self.metadata.publisher_fonts { FirstFont::Publisher } else { FirstFont::None },
                             &self.settings.typography.font,
-                            MoreFonts::new(&self.store.updates().offers()),
+                            &self.book_language(),
+                            MoreFonts::new(&self.store.updates().offers(), cx.l10n),
                         )))
                     }
                     Some(TextEvent::Changed) => self.text_changed(&typography),
@@ -463,6 +526,8 @@ impl Reader {
                     self.target,
                     self.pages,
                     &self.bars,
+                    stable_pages(&self.bars, self.settings.page_chars(), self.pdf.is_some()),
+                    cx.l10n,
                 );
                 let before = view.visual_state();
                 let event = view.on_gesture(&g, cx.theme, &data);
@@ -513,8 +578,12 @@ impl Reader {
                 }
             }
             Overlay::Install(sheet) => {
-                cx.redraw();
-                match sheet.on_gesture(&g) {
+                let before = sheet.visual_state();
+                let event = sheet.on_gesture(&g);
+                if event.is_some() || sheet.visual_state() != before {
+                    cx.redraw();
+                }
+                match event {
                     Some(true) => {
                         let job = sheet.job();
                         self.overlay = Overlay::None;
@@ -533,8 +602,12 @@ impl Reader {
                 }
             }
             Overlay::RemoveBookmark(confirm) => {
-                cx.redraw();
-                if let Some(remove) = confirm.on_gesture(&g) {
+                let before = confirm.visual_state();
+                let remove = confirm.on_gesture(&g);
+                if remove.is_some() || confirm.visual_state() != before {
+                    cx.redraw();
+                }
+                if let Some(remove) = remove {
                     let from_menu = confirm.target;
                     if from_menu {
                         self.menu(cx);
@@ -548,7 +621,10 @@ impl Reader {
             }
             Overlay::End(sheet) => {
                 // A backward page turn closes it and turns back.
-                if let Gesture::Swipe { dir: Direction::Right, .. } = g {
+                let back_dir = if rtl { Direction::Left } else { Direction::Right };
+                if let Gesture::Swipe { dir, .. } = g
+                    && dir == back_dir
+                {
                     self.overlay = Overlay::None;
                     cx.redraw();
                     self.step(-1, cx);
@@ -563,6 +639,7 @@ impl Reader {
                     Some(EndEvent::Close) => self.overlay = Overlay::None,
                     Some(EndEvent::Undo) => {
                         self.overlay = Overlay::None;
+                        self.page_status = None;
                         self.finished = false;
                         self.rereading = false;
                         self.did_not_finish = false;
@@ -570,7 +647,7 @@ impl Reader {
                     }
                     Some(EndEvent::Home) => return self.leave_book(Leave::Home, cx),
                     Some(EndEvent::Next) => {
-                        let leave = self.next_book.clone().flatten().map_or(Leave::Home, |b| Leave::Next(Box::new(b)));
+                        let leave = self.next_book.clone().map_or(Leave::Home, |b| Leave::Next(Box::new(b)));
                         return self.leave_book(leave, cx);
                     }
                     None => {}
@@ -583,7 +660,7 @@ impl Reader {
             }
             Overlay::Contents(contents) => {
                 let before = contents.visual_state();
-                let event = contents.on_gesture(&g);
+                let event = contents.on_gesture(&g, cx.theme);
                 if event.is_some() || contents.visual_state() != before {
                     cx.redraw();
                 }
@@ -592,6 +669,16 @@ impl Reader {
                     Some(ContentsEvent::Position(position)) => {
                         self.overlay = Overlay::None;
                         self.jump_away(None, position, cx);
+                    }
+                    Some(ContentsEvent::HideNotes(on)) => {
+                        self.set_hide_notes(on);
+                    }
+                    Some(ContentsEvent::LeaveOut(section, hide)) => {
+                        if self.set_section_hidden(&section, hide)
+                            && let Overlay::Contents(contents) = &mut self.overlay
+                        {
+                            contents.set_left_out(&section, hide);
+                        }
                     }
                     None => {}
                 }
@@ -606,16 +693,15 @@ impl Reader {
                 }
                 let step = match g {
                     Gesture::Tap(p) => {
-                        match reader::tap_zone(self.screen, p, self.settings.tap_zones, self.bookmark_corner(cx.theme))
-                        {
-                            // A tap right after a turn bookmarks the page it turned to.
-                            Zone::Bookmark => {
-                                if self.pending_turn {
-                                    self.commit_turn(cx);
-                                }
-                                self.toggle_bookmark(false, false, cx);
-                                return Action::None;
-                            }
+                        match reader::tap_zone(
+                            self.screen,
+                            p,
+                            self.settings.tap_zones,
+                            self.bookmark_corner(cx.theme),
+                            rtl,
+                        ) {
+                            // Taken before links and highlights, above.
+                            Zone::Bookmark => return Action::None,
                             Zone::Menu => {
                                 if self.pending_turn {
                                     self.commit_turn(cx);
@@ -628,8 +714,20 @@ impl Reader {
                             Zone::Forward => 1,
                         }
                     }
-                    Gesture::Swipe { dir: Direction::Left, .. } => 1,
-                    Gesture::Swipe { dir: Direction::Right, .. } => -1,
+                    Gesture::Swipe { dir: Direction::Left, .. } => {
+                        if rtl {
+                            -1
+                        } else {
+                            1
+                        }
+                    }
+                    Gesture::Swipe { dir: Direction::Right, .. } => {
+                        if rtl {
+                            1
+                        } else {
+                            -1
+                        }
+                    }
                     // The top edge belongs to the Top Drawer (`App`).
                     Gesture::Swipe { dir: Direction::Up, from, .. }
                         if self.screen.contains(from) && from.y >= self.screen.bottom() - self.screen.h / 10 =>
@@ -703,6 +801,29 @@ impl Reader {
             };
         }
         None
+    }
+    /// The footer's hit area: the whole band below the text, full width,
+    /// when it holds the bottom bar or the progress line (the bar alone is
+    /// too thin to hold). A progress line at the top is not the footer.
+    pub(super) fn on_footer(&self, p: crate::geom::Point, t: &Theme) -> bool {
+        if self.shown.is_none() {
+            return false;
+        }
+        let geometry = self.page_geometry(t.dpi);
+        let band = self.screen.h - geometry.bottom;
+        let footer = geometry.bottom_bar.is_some() || geometry.progress_line.is_some_and(|line| line.y >= band);
+        footer && p.y >= band
+    }
+    /// Opens the in-book Layout panel: the fixed-page variant for PDFs and
+    /// comics.
+    pub(super) fn open_layout(&mut self, t: &Theme, l10n: crate::i18n::L10n) {
+        let (layout, typography) = (&self.settings.page_layout, &self.settings.typography);
+        let view = if self.pdf.is_some() {
+            LayoutView::for_fixed_page(t, self.screen, layout, typography, l10n)
+        } else {
+            LayoutView::new(t, self.screen, layout, typography, l10n)
+        };
+        self.overlay = Overlay::Layout(Box::new(view.with_rtl(self.is_rtl())));
     }
     /// True while a book is opening within the brief grace period before
     /// showing `"Opening book…"`, leaving the previous screen intact so cached

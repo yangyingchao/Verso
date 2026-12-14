@@ -108,6 +108,15 @@ pub struct InstalledComponent {
 impl Manifest {
     /// Parses and validates a manifest.
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        // A newer format may not fit this schema: read its number first.
+        #[derive(Deserialize)]
+        struct Probe {
+            format: u32,
+        }
+        let probe: Probe = serde_json::from_slice(bytes).map_err(|e| Error::Manifest(e.to_string()))?;
+        if probe.format != FORMAT {
+            return Err(Error::UnsupportedFormat(probe.format));
+        }
         let manifest: Manifest = serde_json::from_slice(bytes).map_err(|e| Error::Manifest(e.to_string()))?;
         manifest.validate()?;
         Ok(manifest)
@@ -143,6 +152,9 @@ impl Manifest {
             return bad("no components".into());
         }
         let mut ids = HashSet::new();
+        // Every installed path, lowercased: FAT ignores letter case, so paths
+        // that differ only by case are the same file on the Kindle, whichever
+        // components they come from.
         let mut owned = BTreeSet::new();
         for c in &self.components {
             if !is_id(&c.id) {
@@ -163,9 +175,6 @@ impl Manifest {
             if c.files.is_empty() {
                 return bad(format!("component {:?} has no files", c.id));
             }
-            // FAT ignores letter case, so two paths differing only by case
-            // would collide when the update is unpacked on the Kindle.
-            let mut folded = HashSet::new();
             for (i, f) in c.files.iter().enumerate() {
                 if !is_safe_path(&f.path) {
                     return bad(format!("component {:?} has an unsafe path {:?}", c.id, f.path));
@@ -173,30 +182,24 @@ impl Manifest {
                 if i > 0 && c.files[i - 1].path >= f.path {
                     return bad(format!("component {:?}: files aren't sorted or repeat {:?}", c.id, f.path));
                 }
-                if !folded.insert(f.path.to_lowercase()) {
-                    return bad(format!(
-                        "component {:?}: {:?} differs from another file only by letter case",
-                        c.id, f.path
-                    ));
-                }
                 if !is_sha256(&f.sha256) {
                     return bad(format!("component {:?}: bad hash for {:?}", c.id, f.path));
                 }
                 if f.mode != MODE_FILE && f.mode != MODE_EXEC {
                     return bad(format!("component {:?}: mode {:o} for {:?}", c.id, f.mode, f.path));
                 }
-                owned.insert(format!("{}/{}", c.install, f.path));
+                if !owned.insert(format!("{}/{}", c.install, f.path).to_lowercase()) {
+                    return bad(format!(
+                        "component {:?}: {:?} is installed twice (letter case is ignored)",
+                        c.id, f.path
+                    ));
+                }
             }
             if c.hash != component_hash(&c.install, &c.files) {
                 return bad(format!("component {:?}: its hash doesn't match its files", c.id));
             }
         }
-        // A file can't be another file's folder, and two components can't
-        // share a file. (Duplicates within a component are caught above.)
-        let total: usize = self.components.iter().map(|c| c.files.len()).sum();
-        if owned.len() != total {
-            return bad("two components install the same file".into());
-        }
+        // A file can't be another file's folder (ignoring case, as above).
         for path in &owned {
             let mut folder = path.as_str();
             while let Some((parent, _)) = folder.rsplit_once('/') {
@@ -304,6 +307,7 @@ pub fn is_safe_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tear_pbt::prelude::*;
 
     fn file(path: &str, content: &[u8], mode: u32) -> FileEntry {
         FileEntry { path: path.into(), size: content.len() as u64, sha256: sha256_hex(content), mode }
@@ -466,5 +470,305 @@ mod tests {
         let mut m = manifest();
         m.components[1] = component("launcher", "verso", vec![file("versos", b"x", MODE_FILE)]);
         m.validate().unwrap();
+    }
+
+    // --- Tear PBT: global case-insensitive path ownership ---
+    //
+    // `validate` folds case only within one component (the `folded` set at
+    // the top of the file loop) and the global owned-set / ancestor walk are
+    // case-sensitive. On FAT storage, letter case is ignored, so ownership
+    // must be decided case-insensitively across the whole manifest: two
+    // components must never claim paths that differ only by case, and a file
+    // must never sit where a case-variant folder of another file is needed.
+
+    /// The full installed paths a manifest claims, as `install/path`.
+    fn owned_paths(m: &Manifest) -> Vec<String> {
+        m.components.iter().flat_map(|c| c.files.iter().map(move |f| format!("{}/{}", c.install, f.path))).collect()
+    }
+
+    /// True when two distinct owned paths case-fold to the same string.
+    fn has_case_collision(paths: &[String]) -> bool {
+        let mut seen = HashSet::new();
+        for p in paths {
+            if !seen.insert(p.to_lowercase()) {
+                // Exact duplicates also land here; both must be rejected.
+                return true;
+            }
+        }
+        false
+    }
+
+    /// True when one owned path is a proper, case-folded ancestor of another:
+    /// e.g. owned "x/A" and owned "x/a/b" collide on FAT.
+    fn has_case_ancestor(paths: &[String]) -> bool {
+        let folded: HashSet<String> = paths.iter().map(|p| p.to_lowercase()).collect();
+        for p in paths {
+            let lower = p.to_lowercase();
+            let mut folder = lower.as_str();
+            while let Some((parent, _)) = folder.rsplit_once('/') {
+                if folded.contains(parent) {
+                    return true;
+                }
+                folder = parent;
+            }
+        }
+        false
+    }
+
+    fn manifest_case_gen() -> Gen<Manifest> {
+        // Tiny pool so case collisions and case-variant ancestors are common.
+        let path = r#gen::constant_from(["a", "A", "a/b", "A/b", "b", "B"]);
+        let one_component = |id: &'static str| {
+            let install = r#gen::constant_from(["verso", "Verso", "verso/fonts", "VERSO"]);
+            r#gen::tuple((install, r#gen::vec(path.clone(), 1..=2))).map(move |(install, paths)| {
+                let mut files: Vec<FileEntry> =
+                    paths.iter().map(|p| file(p, format!("{id}:{p}").as_bytes(), MODE_FILE)).collect();
+                files.sort_by(|a, b| a.path.cmp(&b.path));
+                files.dedup_by(|a, b| a.path == b.path);
+                component(id, install, files)
+            })
+        };
+        r#gen::tuple((one_component("app"), one_component("fonts"))).map(|(c1, c2)| Manifest {
+            format: FORMAT,
+            version: "0.3.0".parse().unwrap(),
+            released: "2026-12-01".into(),
+            notes: "Faster page turns.".into(),
+            details: String::new(),
+            components: vec![c1, c2],
+        })
+    }
+
+    // On FAT, owned paths that differ only by case are one file, across
+    // components too, and a case-variant ancestor is both file and folder.
+    #[tear_pbt::test]
+    fn validate_rejects_global_case_collisions() {
+        property(manifest_case_gen(), |cx, m| {
+            let paths = owned_paths(&m);
+            let collide = has_case_collision(&paths);
+            let ancestor = has_case_ancestor(&paths);
+            if collide {
+                cx.collect("case-collision");
+            }
+            if ancestor {
+                cx.collect("case-ancestor");
+            }
+            if collide || ancestor {
+                // On FAT every owned path differing only by case is the same
+                // file, and a case-fold ancestor is both file and folder.
+                prop_assert!(m.validate().is_err(), "case collision/ancestor must be rejected: {paths:?}");
+            }
+        })
+        // The minimal case the property first found: a case-variant ancestor.
+        .example(Manifest {
+            format: FORMAT,
+            version: "0.3.0".parse().unwrap(),
+            released: "2026-12-01".into(),
+            notes: String::new(),
+            details: String::new(),
+            components: vec![
+                component("app", "verso", vec![file("a", b"a", MODE_FILE)]),
+                component("fonts", "verso", vec![file("A/b", b"b", MODE_FILE)]),
+            ],
+        })
+        .check();
+    }
+
+    // --- Tear PBT: is_safe_path against its stated rule ---
+
+    /// The rule from `is_safe_path`'s doc comment, restated in the test.
+    fn safe_path_oracle(path: &str) -> bool {
+        !path.is_empty()
+            && path.len() <= 255
+            && path.split('/').all(|part| {
+                !part.is_empty()
+                    && part != "."
+                    && part != ".."
+                    && !part.ends_with('.')
+                    && !part.ends_with(' ')
+                    && part
+                        .chars()
+                        .all(|c| !c.is_control() && !matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+            })
+    }
+
+    /// A single safe path segment: letters/digits/dash/underscore/non-ASCII
+    /// word characters. No `.`/` ` in the alphabet, so the filter is a guard
+    /// rail, not the interesting part.
+    fn safe_segment_gen() -> Gen<String> {
+        r#gen::string_of(r#gen::constant_from(['a', 'b', 'A', 'B', '0', '1', '-', '_', 'é']), 1..=5)
+            .filter(|s| !s.is_empty() && s != "." && s != ".." && !s.ends_with('.') && !s.ends_with(' '))
+    }
+
+    /// Joins 1-4 safe segments with `/`: always safe (short, so ≤255 bytes).
+    fn safe_path_gen() -> Gen<String> {
+        r#gen::vec(safe_segment_gen(), 1..=4).map(|segs| segs.join("/"))
+    }
+
+    /// A safe path plus one mutation kind (0..=9); kinds 0-8 each break the
+    /// rule on purpose, kind 9 (255-byte path) stays safe.
+    fn mutated_path_gen() -> Gen<(String, u8)> {
+        let kind = r#gen::u8_range(0..=9u8);
+        r#gen::tuple((safe_path_gen(), kind)).map(|(path, kind)| {
+            let mutated = match kind {
+                0 => format!("{path}."),      // segment ends '.'
+                1 => format!("{path} "),      // segment ends ' '
+                2 => format!("{path}//x"),    // empty segment
+                3 => format!("{path}\\b"),    // backslash
+                4 => format!("{path}/../b"),  // '..' segment
+                5 => format!("{path}/."),     // '.' segment
+                6 => format!("a\u{1}{path}"), // control char
+                7 => format!("{path}:"),      // forbidden ':'
+                8 => "/".to_string(),         // leading empty segment
+                _ => "a".repeat(255),         // exactly 255 bytes: safe
+            };
+            (mutated, kind)
+        })
+    }
+
+    // The validator matches its stated rule on safe paths, on paths with one
+    // deliberate violation each, and is unchanged by flipping letter case.
+    #[tear_pbt::test]
+    fn safe_path_matches_its_rule() {
+        let generator = r#gen::one_of([safe_path_gen(), mutated_path_gen().map(|(p, _)| p)]);
+        property(generator, |cx, path| {
+            prop_assert_eq!(is_safe_path(&path), safe_path_oracle(&path), "path {path:?}");
+            if is_safe_path(&path) {
+                cx.collect("safe");
+            } else {
+                cx.collect("unsafe");
+            }
+            // Letter case is irrelevant to FAT safety: flipping case of every
+            // letter must not change the verdict.
+            let flipped: String = path
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_lowercase() {
+                        c.to_ascii_uppercase()
+                    } else if c.is_ascii_uppercase() {
+                        c.to_ascii_lowercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            prop_assert_eq!(is_safe_path(&flipped), is_safe_path(&path), "case-flip of {path:?}");
+        })
+        .check();
+    }
+
+    // The length bound is exactly 255 bytes, and each listed mutation kind
+    // alone (trailing '.', trailing space, empty segment, backslash, '..',
+    // '.', control char, ':', long path) is rejected.
+    #[tear_pbt::test]
+    fn safe_path_length_boundary_and_mutations() {
+        let long = r#gen::string_of(r#gen::constant('a'), 250..=258usize);
+        let cases = r#gen::tuple((long, mutated_path_gen()));
+        property(cases, |cx, (long, (mutated, kind))| {
+            prop_assert_eq!(is_safe_path(&long), long.len() <= 255, "{} bytes", long.len());
+            if kind <= 8 {
+                cx.collect("mutation-rejected");
+                prop_assert!(!is_safe_path(&mutated), "mutation kind {kind} of {mutated:?} must be unsafe");
+            } else {
+                cx.collect("boundary-255");
+                prop_assert!(is_safe_path(&mutated), "255-byte path must be safe");
+            }
+            prop_assert!(!is_safe_path(".."));
+            prop_assert!(!is_safe_path("."));
+            prop_assert!(!is_safe_path("a/../b"));
+            prop_assert!(!is_safe_path("a\\b"));
+        })
+        .check();
+    }
+
+    // --- Tear PBT: component_hash sensitivity and sha256_hex ---
+
+    fn file_entry_gen() -> Gen<FileEntry> {
+        let path = r#gen::constant_from(["a", "b", "c", "x/y", "verso", "verso.sh", "A.ttf"]);
+        let content = r#gen::vec(r#gen::u8_range(0..=255u8), 0..=3usize);
+        let mode = r#gen::constant_from([MODE_FILE, MODE_EXEC]);
+        r#gen::tuple((path, content, mode)).map(|(path, content, mode)| FileEntry {
+            path: path.to_string(),
+            size: content.len() as u64,
+            sha256: sha256_hex(&content),
+            mode,
+        })
+    }
+
+    /// A small file list with distinct paths, plus a permutation of it.
+    fn file_list_gen() -> Gen<(String, Vec<FileEntry>, Vec<FileEntry>)> {
+        let files = r#gen::unique_vec_by(file_entry_gen(), 1..=4usize, |f| f.path.clone());
+        let install = r#gen::constant_from(["verso", "verso/fonts", "x"]);
+        let flip = r#gen::u8_range(0..=1u8);
+        r#gen::tuple((install, files, flip)).map(|(install, mut files, flip)| {
+            let mut permuted = files.clone();
+            if flip == 0 && permuted.len() > 1 {
+                permuted.reverse();
+            } else if permuted.len() > 1 {
+                permuted.rotate_left(1);
+            }
+            // Keep the original list too (the closure owns `files`).
+            (install.to_string(), std::mem::take(&mut files), permuted)
+        })
+    }
+
+    // component_hash ignores file order and the entry `size` field (by
+    // design: a rebuild with the same content hashes the same), and changes
+    // under a path rename, a mode flip, a sha256 digit flip, or an install
+    // folder change.
+    #[tear_pbt::test]
+    fn component_hash_is_order_independent_but_sensitive() {
+        property(file_list_gen(), |cx, (install, files, permuted)| {
+            cx.collect("permuted");
+            let base = component_hash(&install, &files);
+            prop_assert_eq!(component_hash(&install, &permuted), base, "permutation must not change the hash");
+            prop_assert_eq!(component_hash(&install, &files), base, "hash is deterministic");
+
+            // size alone never changes the hash (deliberate).
+            let mut resized = files.clone();
+            for f in &mut resized {
+                f.size = f.size.wrapping_add(7);
+            }
+            prop_assert_eq!(component_hash(&install, &resized), base, "size must not change the hash");
+
+            // Install folder.
+            prop_assert_ne!(component_hash("other-folder", &files), base, "install folder");
+
+            let i = files.len() / 2;
+            // Path rename.
+            let mut renamed = files.clone();
+            renamed[i].path = format!("{}!", renamed[i].path);
+            prop_assert_ne!(component_hash(&install, &renamed), base, "path");
+            // Mode flip FILE <-> EXEC.
+            let mut flipped = files.clone();
+            flipped[i].mode = if flipped[i].mode == MODE_FILE { MODE_EXEC } else { MODE_FILE };
+            prop_assert_ne!(component_hash(&install, &flipped), base, "mode");
+            // One hex digit of the file sha256.
+            let mut digit = files.clone();
+            let first = digit[i].sha256.as_bytes()[0];
+            let replacement = if first == b'0' { b'1' } else { b'0' };
+            digit[i].sha256.replace_range(..1, &(replacement as char).to_string());
+            prop_assert_ne!(component_hash(&install, &digit), base, "file sha256 digit");
+        })
+        .check();
+    }
+
+    // sha256_hex: 64 lowercase hex chars, deterministic, and the known
+    // empty-input digest. Changing one input byte changes the digest.
+    #[tear_pbt::test]
+    fn sha256_hex_shape_and_sensitivity() {
+        let data = r#gen::tuple((r#gen::vec(r#gen::u8_range(0..=255u8), 0..=8usize), r#gen::u8_range(0..=255u8)));
+        property(data, |cx, (bytes, extra)| {
+            let _ = cx;
+            let hex = sha256_hex(&bytes);
+            prop_assert_eq!(hex.len(), 64);
+            prop_assert!(hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "lowercase hex: {hex}");
+            prop_assert_eq!(sha256_hex(&bytes), hex, "deterministic");
+            let mut changed = bytes.clone();
+            changed.push(extra);
+            prop_assert_ne!(sha256_hex(&changed), hex, "appending a byte changes the digest");
+            prop_assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        })
+        .runs(200)
+        .check();
     }
 }

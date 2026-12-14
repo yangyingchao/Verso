@@ -3,18 +3,28 @@
 use super::*;
 
 impl Books {
-    /// Library folder header subtitle: `paste_reason()` whenever Paste is
-    /// disabled, otherwise `"Scanning…"` or the smart folder/book count
+    /// The style of a top-bar title (Home, Search): shrunk as button labels
+    /// are where a translation is longer than the room left of the battery
+    /// on a 6" screen.
+    pub(super) fn top_title_fit(&self, text: &mut crate::gfx::TextRenderer, title: &str, t: &Theme) -> TextStyle {
+        crate::ui::widgets::button::shrink_to_fit(text, title, top_title_style(t, self.screen), self.title_rect.w)
+    }
+    /// Library folder header subtitle: `paste_reason_with(l10n)` whenever Paste
+    /// is disabled, otherwise `"Scanning…"` or the smart folder/book count
     /// (counting all books in this folder and its subfolders).
+    #[cfg(test)]
     pub(super) fn library_subtitle(&self) -> String {
-        if let Some(reason) = self.paste_reason() {
-            reason.to_owned()
+        self.library_subtitle_with(self.l10n)
+    }
+    pub(super) fn library_subtitle_with(&self, l10n: L10n) -> String {
+        if let Some(reason) = self.paste_reason_with(l10n) {
+            reason.into_owned()
         } else if self.in_groups() {
-            self.group_subtitle()
+            self.group_subtitle(l10n)
         } else if self.scanning {
-            "Scanning…".into()
+            l10n.t("library-scanning").into_owned()
         } else {
-            smart_counts(self.folders.len(), self.collections.book_count(self.navigation.folder.as_deref()))
+            smart_counts(self.folders.len(), self.collections.book_count(self.navigation.folder.as_deref()), l10n)
         }
     }
     /// The next sleep picture, or none (no ready pictures, or the one chosen
@@ -25,9 +35,13 @@ impl Books {
         let pictures = self.library.sleep_pictures();
         let last = match order {
             SleepOrder::InOrder => std::fs::read_to_string(self.store.sleep_cache_dir().join(sleep::LAST)).ok(),
-            SleepOrder::Shuffle => None,
+            SleepOrder::Shuffle | SleepOrder::Selected => None,
         };
-        let ready = self.sleep_chooser.next(&pictures.ready, order, last.as_deref().map(str::trim))?;
+        let selected = match order {
+            SleepOrder::Selected => settings.sleep_picture.as_deref(),
+            SleepOrder::Shuffle | SleepOrder::InOrder => None,
+        };
+        let ready = self.sleep_chooser.next(&pictures.ready, order, last.as_deref().map(str::trim), selected)?;
         if order == SleepOrder::InOrder {
             self.sleep_shown = Some(ready.name.clone());
         }
@@ -66,19 +80,31 @@ impl Books {
             };
             self.index.books.iter().filter(|b| b.available && opened(b) > 0).max_by_key(|b| opened(b))?
         };
-        let mut book = book.clone();
-        if book.metadata.cover.is_none()
-            && let Ok(metadata) = library::read_metadata(&book.path)
-        {
-            book.metadata = metadata;
-        }
-        let fill = self.store.settings().sleep_cover_fit == crate::store::SleepFit::Fill;
-        match covers::sleep_cover(&book, width, height, 0, self.store.color_mode(), fill) {
+        let color = self.store.color_mode();
+        let settings = self.store.settings();
+        let fill = settings.sleep_cover_fit == crate::store::SleepFit::Fill;
+        let background = settings.sleep_cover_background;
+        let key = covers::key(book, color, false);
+        let path = covers::sleep_path(&self.store, &key, width, height, fill, background);
+        match covers::load_sleep(&path, width, height, color) {
             Ok(image) => Some(SleepArt::Cover(image)),
             Err(e) => {
-                log::debug!("sleep cover unavailable: {e:#}");
-                let title = crate::screens::reader::book_title(&book);
-                Some(SleepArt::Title { title, authors: book.metadata.authors })
+                // The chosen background's cover isn't ready yet (say, just
+                // after switching): the other background's, same fit,
+                // beats the title until the worker re-renders.
+                let other = match background {
+                    crate::store::SleepBackground::White => crate::store::SleepBackground::Black,
+                    _ => crate::store::SleepBackground::White,
+                };
+                let other_path = covers::sleep_path(&self.store, &key, width, height, fill, other);
+                match covers::load_sleep(&other_path, width, height, color) {
+                    Ok(image) => Some(SleepArt::Cover(image)),
+                    Err(other_err) => {
+                        log::debug!("prepared sleep cover unavailable: {e:#}; {other_err:#}");
+                        let title = crate::screens::reader::book_title(book);
+                        Some(SleepArt::Title { title, authors: book.metadata.authors.clone() })
+                    }
+                }
             }
         }
     }
@@ -109,12 +135,37 @@ impl Screen for Books {
     fn keeps_canvas(&self) -> bool {
         self.reader.as_ref().is_some_and(Screen::keeps_canvas)
     }
+    fn paces_flashes(&self) -> bool {
+        self.reader.is_some()
+    }
+    fn take_page_change(&mut self) -> bool {
+        std::mem::take(&mut self.page_changed)
+    }
     fn take_reader(&mut self) -> Option<KeptReader> {
         let (reader, path) = (self.reader.take()?, self.reader_path.take()?);
         Some(KeptReader { reader, path })
     }
+    /// The index Books would show: a newer finished snapshot waiting
+    /// behind Home wins over the applied one; the worker's published
+    /// index covers a Books that has applied neither yet. Never a wait,
+    /// and the applied index is shared, not cloned: while Home is up a
+    /// partial pass must not hide the library folders a scan found, so
+    /// only a finished snapshot
+    /// displaces the applied index, which starts empty.
+    fn library_snapshot(&self) -> Option<Arc<LibraryIndex>> {
+        if let Some(snapshot) = &self.pending
+            && !snapshot.partial
+        {
+            return Some(snapshot.index.clone());
+        }
+        if self.browsing_ready || !self.index.books.is_empty() {
+            return Some(self.index.clone());
+        }
+        self.library.current_nowait()
+    }
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.open_book = self.open_book_id().map(str::to_owned);
+        state.next_book = self.reader.as_ref().and_then(Reader::cached_next_book).cloned();
         state.library_open = self.is_in_library();
         state.book_generation = self.reader.as_ref().map_or(self.generation, Reader::generation);
     }
@@ -133,21 +184,30 @@ impl Screen for Books {
         }
         let t = cx.theme;
         self.thumbnails.home = self.is_home();
-        let paste_enabled = self.paste_reason().is_none();
+        let paste_enabled = self.paste_reason_with(cx.l10n).is_none();
         if let Some(selection) = &mut self.selection {
             selection.paste.enabled = paste_enabled;
             selection.draw(cx);
         } else {
-            if self.is_home() {
-                cx.line("Home", top_title_style(t, self.screen), self.title_rect, HAlign::Left);
+            let title = if self.is_home() {
+                Some(cx.l10n.t("home-title"))
             } else if self.search.is_some() {
-                cx.line("Search", top_title_style(t, self.screen), self.title_rect, HAlign::Left);
+                Some(cx.l10n.t("library-search-title"))
+            } else {
+                None
+            };
+            if let Some(title) = title {
+                let style = self.top_title_fit(cx.text, &title, t);
+                cx.line(&title, style, self.title_rect, HAlign::Left);
             } else {
                 self.home_action.draw(cx);
             }
             cx.battery_indicator(self.battery_rect);
             self.search_action.draw(cx);
             self.rescan_action.draw(cx);
+            if self.has_catalogs {
+                self.catalogs_action.draw(cx);
+            }
             self.transfer_action.draw(cx);
             self.settings_action.draw(cx);
             if self.update_dot {
@@ -160,11 +220,21 @@ impl Screen for Books {
             search.all.draw(cx);
             search.current.draw(cx);
             let label = match &search.scope {
-                Scope::All => counted(self.books.len(), "result"),
+                Scope::All => counted(self.books.len(), CountNoun::Result, cx.l10n),
                 Scope::Collection(folder) => {
-                    format!("{} · {}", counted(self.books.len(), "result"), collections::name(folder))
+                    format!(
+                        "{} · {}",
+                        counted(self.books.len(), CountNoun::Result, cx.l10n),
+                        crate::gfx::isolate_bidi(&collections::name(folder))
+                    )
                 }
-                Scope::Group(name, _) => format!("{} · {name}", counted(self.books.len(), "result")),
+                Scope::Group(name, _) => {
+                    format!(
+                        "{} · {}",
+                        counted(self.books.len(), CountNoun::Result, cx.l10n),
+                        crate::gfx::isolate_bidi(name)
+                    )
+                }
             };
             cx.line(&label, t.heading, self.header, HAlign::Left);
             if self.show_sort() {
@@ -176,11 +246,20 @@ impl Screen for Books {
             if !self.is_top_level() {
                 self.back.draw(cx);
             }
-            let title_w = self.path_text_width(cx.text, t);
+            let title_w = self.path_text_width(cx.text, t, cx.l10n);
             let title = if self.in_groups() {
-                browse::fit_breadcrumb(cx.text, &self.breadcrumb(), folder_title_style(t, self.screen), title_w)
+                browse::fit_breadcrumb(
+                    cx.text,
+                    &self.breadcrumb_with(cx.l10n),
+                    folder_title_style(t, self.screen),
+                    title_w,
+                )
             } else {
-                self.navigation.folder.as_deref().map(collections::name).unwrap_or_else(|| "Library".into())
+                self.navigation
+                    .folder
+                    .as_deref()
+                    .map(collections::name)
+                    .unwrap_or_else(|| cx.l10n.t("library-title").into_owned())
             };
             cx.line(
                 &title,
@@ -188,13 +267,14 @@ impl Screen for Books {
                 Rect::new(self.path_rect.x, self.path_rect.y, title_w, t.mm(6.4)),
                 HAlign::Left,
             );
-            let subtitle = self.library_subtitle();
-            let sub_style =
-                if self.paste_reason().is_some() && cx.text.width(&subtitle, t.small) > self.path_rect.w as f32 {
-                    t.caption.gray(INK2)
-                } else {
-                    t.small.gray(INK2)
-                };
+            let subtitle = self.library_subtitle_with(cx.l10n);
+            let sub_style = if self.paste_reason_with(cx.l10n).is_some()
+                && cx.text.width(&subtitle, t.small) > self.path_rect.w as f32
+            {
+                t.caption.gray(INK2)
+            } else {
+                t.small.gray(INK2)
+            };
             cx.line(
                 &subtitle,
                 sub_style,
@@ -214,19 +294,19 @@ impl Screen for Books {
             self.draw_continue(cx);
         }
         if self.is_home() && !self.books.is_empty() {
-            let heading = if self.home.recents(1).is_empty() { "Start reading" } else { "Recent books" };
-            cx.line(heading, t.heading, self.header, HAlign::Left);
+            let key = if self.home.recents(1).is_empty() { "home-start-reading" } else { "home-recent-heading" };
+            cx.line(&cx.l10n.t(key), t.heading, self.header, HAlign::Left);
         }
-        let shared_names = self.shared_names();
+        let row_status = if self.list() { rows::status_width(cx) } else { 0 };
         for (i, cell) in self.grid.cells() {
             if self.list() {
-                self.draw_row(cx, i, cell, &shared_names);
+                self.draw_row(cx, i, cell, row_status);
                 continue;
             }
             if let Some(path) = self.folders.get(i) {
                 let folder = &self.collections.folders[path];
                 let name = collections::name(path);
-                let parent_line = shared_names.contains(&name);
+                let parent_line = self.shared_names.contains(&name);
                 let r = self.folder_rect(cell, parent_line, t);
                 // Fields, not preview_books, so the cache can be borrowed too.
                 let picks: Vec<&Book> = self
@@ -245,7 +325,7 @@ impl Screen for Books {
                     r,
                     cell,
                     name: &name,
-                    subtitle: folder_subtitle(folder),
+                    subtitle: folder_subtitle(folder, cx.l10n),
                     pressed,
                     // Like book covers: no Ui hint while selecting, so the
                     // fast circular badge keeps its own mode.
@@ -259,16 +339,19 @@ impl Screen for Books {
                     let y = r.bottom() + t.mm(1.1) + t.mm(3.5);
                     cx.line(&context, t.caption.gray(INK2), Rect::new(cell.x, y, cell.w, t.mm(3.2)), HAlign::Left);
                 }
-                self.draw_tick(cx, Target::Folder(path.clone()), cell, front);
+                if self.selection.is_some() {
+                    self.draw_tick(cx, Target::Folder(path.clone()), cell, front);
+                }
                 continue;
             }
             if self.tile(i).is_some() {
                 self.draw_group_tile(cx, i, cell);
                 continue;
             }
-            let book = &self.books[i - self.lead()];
+            let Some(book) = self.books.get(&self.index.books, i - self.lead()) else { continue };
             let cover = self.cover_rect(cell, t);
-            draw_cover(cx, book, cover, &self.store, &mut self.thumbnails);
+            let tag = format_tag(book).filter(|_| self.format_tags && !self.is_home());
+            draw_cover(cx, book, cover, &self.store, &mut self.thumbnails, tag);
             if self.grid.pressed() == Some(i) {
                 cx.canvas.stroke_rounded_rect(cover, 0.0, (2 * t.border) as f32, INK);
                 cx.hint(cover, RefreshMode::Fast);
@@ -312,7 +395,7 @@ impl Screen for Books {
             cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
             let authors = Rect::new(cell.x, y + title_h, cell.w, t.mm(3.2));
             cx.line(&book.metadata.authors, t.caption.gray(INK2), authors, HAlign::Left);
-            if !self.is_home() {
+            if !self.is_home() && self.selection.is_some() {
                 self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
             }
         }
@@ -322,7 +405,7 @@ impl Screen for Books {
                 && (self.in_groups() || (self.is_top_level() && !self.missing_shown()))
             {
                 let area = Rect::new(t.margin, self.grid.rect().y, self.screen.w - 2 * t.margin, self.grid.rect().h);
-                self.scanning_dots.draw_notice(cx, "Finding books", area);
+                self.scanning_dots.draw_notice(cx, &cx.l10n.t("library-finding-books"), area);
                 if !self.in_groups() && !self.roots.is_empty() {
                     let roots = self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ");
                     let sub_y = area.y + area.h / 2 + (t.heading.line_height() / 2.0).ceil() as i32 + t.mm(2.0);
@@ -339,20 +422,22 @@ impl Screen for Books {
             } else {
                 let message = if let Some(search) = &self.search {
                     if search.folded.is_empty() {
-                        "No books in this scope.".into()
+                        cx.l10n.t("library-search-empty-scope").into_owned()
                     } else {
-                        "No matching books. Try another title, author or filename.".into()
+                        cx.l10n.t("library-search-no-match").into_owned()
                     }
                 } else if self.in_groups() {
-                    self.groups_empty_message()
+                    self.groups_empty_message_with(cx.l10n)
                 } else if !self.is_top_level() {
-                    "This folder is empty".into()
+                    cx.l10n.t("library-empty-folder").into_owned()
                 } else if self.missing_shown() {
-                    missing_message(&self.missing_roots)
+                    missing_message(&self.missing_roots, cx.l10n)
                 } else {
+                    let paths = self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ");
                     format!(
-                        "No books found in {}.\nAdd books, then tap Refresh.",
-                        self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
+                        "{}\n{}",
+                        cx.l10n.fmt("library-no-books-found-in", &[("paths", paths.as_str().into())]),
+                        cx.l10n.t("library-add-books-hint")
                     )
                 };
                 cx.paragraph(
@@ -373,12 +458,20 @@ impl Screen for Books {
         if let Some(search) = &self.search {
             search.keyboard.draw(cx);
         }
-        if let Some(Overlay::Jump(jump)) = &self.overlay {
-            let start = self.page_start(jump.page());
-            jump.draw(cx, self.pager.pages, &start);
+        if matches!(self.overlay, Some(Overlay::Jump(_))) {
+            let page = match &self.overlay {
+                Some(Overlay::Jump(jump)) => jump.page(),
+                _ => unreachable!(),
+            };
+            let start = self.page_start(page);
+            if let Some(Overlay::Jump(jump)) = &mut self.overlay {
+                jump.draw(cx, self.pager.pages, &start);
+            }
         }
         match &mut self.overlay {
-            Some(Overlay::Menu(_, menu) | Overlay::Sort(menu) | Overlay::Browse(menu)) => menu.draw(cx),
+            Some(Overlay::Menu(_, menu) | Overlay::Sort(menu) | Overlay::Browse(menu) | Overlay::Catalogs(_, menu)) => {
+                menu.draw(cx)
+            }
             Some(Overlay::Details(details)) => details.draw(cx),
             Some(Overlay::Synopsis(synopsis)) => synopsis.draw(cx),
             Some(Overlay::Confirm(confirm)) => confirm.draw(cx),
@@ -399,7 +492,7 @@ impl Screen for Books {
             self.library.drew_cover_sizes(sizes);
         }
         // Home's own covers and the warm-up's own the prefetcher there.
-        if !self.is_home() {
+        if !self.is_home() && std::mem::take(&mut self.neighbours_due) {
             let neighbours = self.neighbour_covers(t);
             self.thumbnails.prefetch(neighbours);
         }
@@ -477,24 +570,42 @@ impl Screen for Books {
     /// Scripted screenshots also wait for a running update check or search debounce.
     fn busy(&self) -> bool {
         self.reader.as_ref().map_or(
-            self.working || self.updates.checking() || self.search.as_ref().is_some_and(|s| s.debounce_at.is_some()),
+            self.working
+                || !self.pending_marks.is_empty()
+                || !self.pending_deletes.is_empty()
+                || self.stats_reset.is_some()
+                || self.updates.checking()
+                || self.search.as_ref().is_some_and(|s| s.debounce_at.is_some()),
             Screen::busy,
         )
     }
     fn has_pending_work(&self) -> bool {
-        self.reader.is_none() && matches!(&self.overlay, Some(Overlay::Confirm(c)) if c.working)
+        self.reader.is_none()
+            && self.pending_deletes.is_empty()
+            && self.pending_marks.is_empty()
+            && matches!(&self.overlay, Some(Overlay::Confirm(c)) if c.working)
     }
     fn run_pending_work(&mut self, cx: &mut EventCx) -> Action {
-        if let Some(Overlay::Confirm(confirm)) = self.overlay.take_if(|o| matches!(o, Overlay::Confirm(c) if c.working))
-        {
-            self.delete_target(confirm.target, cx);
+        if !self.pending_deletes.is_empty() || !self.pending_marks.is_empty() {
+            return Action::None;
+        }
+        let Some(Overlay::Confirm(confirm)) = &self.overlay else {
+            return Action::None;
+        };
+        if !confirm.working {
+            return Action::None;
+        }
+        let request = confirm.target.clone();
+        match request {
+            ConfirmRequest::CountItem(_) | ConfirmRequest::CountSelection(_) => self.count_delete_target(request),
+            _ => self.delete_target(request, cx),
         }
         Action::None
     }
     fn deadline(&self) -> Option<std::time::Instant> {
         // A failed navigation write is reported at the next tick.
-        if self.navigation_error.is_some() {
-            return Some(std::time::Instant::now());
+        if let Some((at, _)) = &self.navigation_error {
+            return Some(*at);
         }
         if let Some(reader) = &self.reader {
             return reader.deadline();
@@ -512,7 +623,7 @@ impl Screen for Books {
         self.reader.as_mut().is_some_and(|r| r.on_idle(text))
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
-        if let Some(error) = self.navigation_error.take() {
+        if let Some((_, error)) = self.navigation_error.take() {
             cx.toast(error, None);
         }
         if let Some(reader) = &mut self.reader {
@@ -540,6 +651,12 @@ impl Screen for Books {
     fn top_drawer_book(&self) -> Option<TopDrawerBook> {
         self.reader.as_ref().and_then(Screen::top_drawer_book)
     }
+    fn open_user_guide(&mut self, cx: &mut EventCx) -> bool {
+        self.leave_for_guide(cx)
+    }
+    fn open_book(&mut self, book: &crate::library::Book, cx: &mut EventCx) -> bool {
+        self.open_downloaded(book, cx)
+    }
     fn on_top_drawer_book(&mut self, action: TopDrawerBookAction, cx: &mut EventCx) -> Action {
         if let Some(reader) = &mut self.reader {
             match reader.on_top_drawer_book(action, cx) {
@@ -558,8 +675,16 @@ impl Screen for Books {
     /// Back from Settings or Wi-Fi transfer: take in the KOReader import's
     /// states, and leave a book whose file the transfer deleted.
     fn on_return(&mut self, cx: &mut EventCx) {
+        self.sync_catalogs_action(cx);
         self.reload_bulk_states(cx);
         self.reload_stats_card();
+        while let Some(result) = self.library.take_mark_finished() {
+            self.apply_mark_finished(result, cx);
+        }
+        self.apply_stats_reset(cx);
+        while let Some(result) = self.library.take_delete() {
+            self.apply_delete(result, cx);
+        }
         let Some(reader) = &mut self.reader else { return };
         if self.reader_path.as_ref().is_none_or(|path| path.exists()) {
             reader.on_return(cx);
@@ -570,7 +695,7 @@ impl Screen for Books {
             log::warn!("closing a removed book: {e:#}");
         }
         self.returned(cx);
-        cx.toast("Book was removed", None);
+        cx.toast(cx.l10n.t("library-open-book-removed"), None);
     }
     fn on_background(&mut self, cx: &mut EventCx) {
         if let Some(e) = self.navigation_writer.errors().last() {
@@ -603,9 +728,19 @@ impl Screen for Books {
                 self.pending_opened = true;
             }
         }
+        while let Some(result) = self.library.take_mark_finished() {
+            self.apply_mark_finished(result, cx);
+        }
+        self.apply_stats_reset(cx);
+        while let Some(result) = self.library.take_delete() {
+            self.apply_delete(result, cx);
+        }
         if let Some(warm) = self.library.take_warm() {
             let waiting = self.status_waiting();
             self.apply_warm(warm, cx.theme);
+            if self.relabel_mark_all() {
+                cx.redraw();
+            }
             if waiting && self.reader.is_none() && !self.is_home() {
                 let old_grid = self.grid.rect();
                 self.refresh(cx.theme);
@@ -616,6 +751,8 @@ impl Screen for Books {
         if !repaired.is_empty() {
             // Pixels change in place; no item moves beneath a touch or overlay.
             self.thumbnails.repaired(&repaired);
+            // A repaired neighbour is decoded off the UI thread, not at the page turn.
+            self.neighbours_due = true;
             if self.reader.is_none() {
                 cx.redraw();
             }
@@ -659,7 +796,7 @@ impl Screen for Books {
             if was_scanning && !self.scanning && self.manual_rescan.is_some() {
                 self.manual_rescan = None;
                 if status.errors.is_empty() {
-                    cx.toast("Library updated", None);
+                    cx.toast(cx.l10n.t("library-updated"), None);
                 }
             }
             if status.missing != self.missing_roots {
@@ -709,6 +846,12 @@ impl Screen for Books {
     }
     fn take_page_turn(&mut self) -> bool {
         self.reader.as_mut().is_some_and(|r| r.take_page_turn())
+    }
+    fn update_prelayout(&mut self, battery: Option<crate::platform::Battery>) {
+        self.prelayout_due = opening::prelayout_allowed(self.store.settings().prelayout, battery);
+        if !self.prelayout_due {
+            self.worker.send(Command::StopPrelayout);
+        }
     }
     fn on_sleep(&mut self) {
         // A clash sheet can wait through sleep, and power can fail meanwhile.

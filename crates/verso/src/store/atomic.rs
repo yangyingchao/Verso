@@ -27,7 +27,8 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 /// Reads a file about to be rewritten. Unlike `read`, only a missing file
 /// is None: one that can't be read is an error, so a passing I/O failure
 /// never turns a whole history into the default. A file that doesn't parse
-/// is set aside as `<name>.bad` (it's lost either way) and read as missing.
+/// is set aside as `<name>.bad` (it's lost either way) and read as missing;
+/// in a frozen data folder it stays where it is.
 pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -37,13 +38,32 @@ pub(crate) fn read_to_edit<T: serde::de::DeserializeOwned>(path: &Path) -> Resul
     match serde_json::from_slice(&bytes) {
         Ok(value) => Ok(Some(value)),
         Err(e) => {
-            let mut bad = path.as_os_str().to_owned();
-            bad.push(".bad");
-            log::warn!("setting aside invalid {}: {e}", path.display());
-            std::fs::rename(path, &bad).with_context(|| format!("setting aside invalid {}", path.display()))?;
+            set_aside(path, &e)?;
             Ok(None)
         }
     }
+}
+/// Moves an invalid record aside as `<name>.bad`; in a frozen data folder it
+/// stays where it is.
+pub(crate) fn set_aside(path: &Path, error: &impl std::fmt::Display) -> Result<()> {
+    if frozen(path) {
+        return Ok(());
+    }
+    let mut bad = path.as_os_str().to_owned();
+    bad.push(".bad");
+    log::warn!("setting aside invalid {}: {error}", path.display());
+    std::fs::rename(path, &bad).with_context(|| format!("setting aside invalid {}", path.display()))
+}
+/// Reads a record that a caller decides a write from, leaving the file as it
+/// is: only a missing file is None. One that can't be read (an `io::Error`
+/// underneath) or doesn't parse is an error, never a default.
+pub(crate) fn read_checked<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
+    };
+    serde_json::from_slice(&bytes).map(Some).with_context(|| format!("reading {}", path.display()))
 }
 pub(crate) fn atomic(path: &Path, value: &impl Serialize) -> Result<()> {
     atomic_bytes(path, &serde_json::to_vec(value)?)
@@ -94,9 +114,24 @@ fn sync_dir(parent: &Path, known: Option<bool>) -> Result<()> {
     Ok(())
 }
 
+/// Makes removals inside `dir` durable, as `atomic_bytes` does for its
+/// renames: without it a power cut can bring a removed record back.
+pub(super) fn sync_removals(dir: &Path) -> Result<()> {
+    #[cfg(test)]
+    REMOVAL_SYNCS.with(|n| n.set(n.get() + 1));
+    let known = FOLDERS.lock_unpoisoned().get(dir).copied();
+    sync_dir(dir, known)
+}
+
 #[cfg(test)]
 thread_local! {
     static BATCH_SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static REMOVAL_SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn removal_sync_count() -> usize {
+    REMOVAL_SYNCS.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
@@ -137,11 +172,17 @@ pub(crate) fn atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
-    drop(f);
     if let Err(e) = std::fs::rename(&tmp, path) {
+        drop(f);
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
+    // On Linux VFAT (Kobo's /mnt/onboard), rename attaches the inode to the
+    // target directory entry and only marks it dirty; syncing the parent
+    // directory does not flush that inode's size or start cluster. Syncing the
+    // renamed file itself writes them into the target entry before power can cut.
+    f.sync_all()?;
+    drop(f);
     sync_dir(parent, known)
 }
 
@@ -252,11 +293,17 @@ pub(super) fn atomic_batch_with_progress(
     }
 
     if written > 0 {
+        // Flush the renamed inodes too: on Linux VFAT, `sync_dir` does not
+        // write their size and start cluster into the target directory entries.
+        let post_sync = crate::platform::storage::sync_storage(dir);
         let dir_sync = sync_dir(dir, known);
-        if rename_error.is_none()
-            && let Err(e) = dir_sync
-        {
-            return (written, Some((None, e)));
+        if rename_error.is_none() {
+            if let Err(e) = post_sync {
+                return (written, Some((None, e)));
+            }
+            if let Err(e) = dir_sync {
+                return (written, Some((None, e)));
+            }
         }
     }
     (written, rename_error)

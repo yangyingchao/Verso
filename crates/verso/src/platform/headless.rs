@@ -1,5 +1,6 @@
 //! A simulator without a window, for screenshots: plays scripted touches,
-//! saves the screen as a PNG after every update, then quits.
+//! saves the screen as a PNG after every update, then quits (`--hold`:
+//! runs on until stopped, waking only for background work).
 //! The device follows the simulator's `--device` preset and its overrides
 //! (sim_device.rs): a color preset saves RGB PNGs, through the Kaleido 3
 //! preview with VERSO_SIM_KALEIDO=1. The battery follows VERSO_SIM_BATTERY.
@@ -35,12 +36,17 @@ pub struct Headless {
     wake_tx: std::sync::mpsc::Sender<()>,
     wake_rx: std::sync::mpsc::Receiver<()>,
     light: Option<Frontlight>,
+    /// The simulated ambient reader (sim_device.rs): while auto brightness
+    /// is on and awake, the room lux every 5 s.
+    ambient: super::sim_device::AmbientReader,
     device: SimDevice,
     busy: bool,
     barrier: bool,
     barrier_since: Instant,
     /// Until when the next event waits for background work.
     settle_at: Option<Instant>,
+    /// `--hold`: after the script, wait for background work instead of quitting.
+    hold: bool,
 }
 
 /// How long `--settle` (and `--sleep`, which settles first) lets
@@ -64,6 +70,7 @@ impl Headless {
         let mut t = Instant::now();
         let mut events = VecDeque::new();
         let mut settles = Vec::new();
+        let mut hold = false;
         events.push_back(None); // Wait for initial library discovery before playing touches.
         let touch = |events: &mut VecDeque<_>, phase, pos, at: Instant| {
             events.push_back(Some(Event::Touch(Touch { id: 0, phase, pos, time: at })))
@@ -72,7 +79,7 @@ impl Headless {
             t += Duration::from_secs(1);
             match step {
                 ScriptStep::Text(input) => events.push_back(Some(Event::TextInput { input, repeat: false })),
-                ScriptStep::Key(action) => events.push_back(Some(Event::Key { action, button: true })),
+                ScriptStep::Key(action) => events.push_back(Some(Event::Key { action, from: super::KeyFrom::Button })),
                 ScriptStep::Tap(p) => {
                     touch(&mut events, TouchPhase::Down, p, t);
                     touch(&mut events, TouchPhase::Up, p, t + Duration::from_millis(60));
@@ -92,6 +99,7 @@ impl Headless {
                 }
                 ScriptStep::Press(p) => touch(&mut events, TouchPhase::Down, p, t),
                 ScriptStep::Settle => settles.push(events.len()),
+                ScriptStep::Hold => hold = true,
                 ScriptStep::Sleep => {
                     settles.push(events.len());
                     events.push_back(Some(Event::Sleep));
@@ -107,7 +115,9 @@ impl Headless {
             events.push_back(None);
         }
         events.push_back(None);
-        events.push_back(Some(Event::Quit));
+        if !hold {
+            events.push_back(Some(Event::Quit));
+        }
         let (wake_tx, wake_rx) = std::sync::mpsc::channel();
         Ok(Self {
             info,
@@ -120,11 +130,13 @@ impl Headless {
             wake_tx,
             wake_rx,
             light: device.initial_light(),
+            ambient: super::sim_device::AmbientReader::new(device.light_sensor),
             device,
             busy: false,
             barrier: false,
             barrier_since: Instant::now(),
             settle_at: None,
+            hold,
         })
     }
 }
@@ -149,6 +161,9 @@ impl Platform for Headless {
     fn battery(&mut self) -> Option<super::Battery> {
         sim_battery()
     }
+    fn tracks_busy(&self) -> bool {
+        true
+    }
     fn set_busy(&mut self, busy: bool) {
         self.busy = busy;
     }
@@ -160,6 +175,20 @@ impl Platform for Headless {
     }
     fn frontlight(&mut self) -> Option<Frontlight> {
         self.light
+    }
+    fn initial_frontlight(&mut self) -> Option<super::StartupLight> {
+        Some(super::StartupLight { light: self.light, sensor: self.device.light_sensor })
+    }
+    fn set_auto_brightness(&mut self, on: bool) {
+        self.ambient.set_on(on);
+    }
+    fn prepare_sleep(&mut self) -> Result<()> {
+        self.ambient.set_asleep(true);
+        Ok(())
+    }
+    fn resume(&mut self) -> Result<()> {
+        self.ambient.set_asleep(false);
+        Ok(())
     }
     fn set_frontlight(&mut self, value: Frontlight) -> Result<()> {
         self.light = self.device.accept_light(value);
@@ -187,6 +216,12 @@ impl Platform for Headless {
     }
 
     fn next_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>> {
+        // Deterministic for captures: one fixed reading per run (the room's
+        // dark sample), sent once auto brightness is on and awake, never a
+        // timer. The window simulator keeps the 5 s cadence and the L key.
+        if self.ambient.take_fixed() {
+            return Ok(Some(Event::Ambient(super::sim_device::ROOM_LUX[0].0)));
+        }
         if self.wake_rx.try_recv().is_ok() {
             return Ok(Some(Event::Background));
         }
@@ -214,8 +249,16 @@ impl Platform for Headless {
                 return Ok(event);
             }
         }
+        if self.events.is_empty() && self.hold {
+            let woke = match timeout {
+                Some(wait) => self.wake_rx.recv_timeout(wait).is_ok(),
+                None => self.wake_rx.recv().is_ok(),
+            };
+            return Ok(woke.then_some(Event::Background));
+        }
         self.taken += 1;
-        Ok(self.events.pop_front().unwrap_or(Some(Event::Quit)))
+        let event = self.events.pop_front().unwrap_or(Some(Event::Quit));
+        Ok(event)
     }
 
     fn present(&mut self, canvas: &Canvas, updates: &[Update]) -> Result<()> {

@@ -1,7 +1,7 @@
 //! `settings.json`: the user's settings, their defaults and the fixes
 //! applied when an older or hand-edited file is read.
 use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_to_edit};
-use crate::document::{TextShaping, Typography};
+use crate::document::{FontHinting, TextShaping, Typography};
 use crate::library::format::TextFiles;
 use crate::page_layout::{BarItem, PageLayout, PageNumbers};
 use crate::screens::top_drawer::Tile;
@@ -20,6 +20,11 @@ pub struct Settings {
     /// read through `Settings::page_numbers()`.
     #[serde(default)]
     pub page_numbers: Option<PageNumbers>,
+    /// Characters per generated page in a book without publisher page
+    /// numbers. Missing in a saved file reads as `None`, which
+    /// `Settings::page_chars()` reads as the default; read through it.
+    #[serde(default)]
+    pub page_chars: Option<u32>,
     /// The old progress-footer toggle, read once to migrate into
     /// `page_layout` and never written again.
     #[serde(rename = "footer", skip_serializing)]
@@ -27,16 +32,35 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library_folder: Option<PathBuf>, // Legacy single-folder setting.
     pub library_folders: Option<Vec<PathBuf>>,
+    /// Where downloaded catalogue books go, inside a library folder;
+    /// `None` is the root with the most books. Omitted from reports
+    /// (`report.sh`'s denylist), like the folders themselves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_folder: Option<PathBuf>,
     /// Page turns between full flashes that clear ghosting; 0 never flashes
     /// periodically (chapter starts and pictures still do).
     pub page_flash: u32,
+    /// Screen changes outside the reader (a screen opened or closed, a page
+    /// of a list) between full flashes; 0 never flashes. Settings → Display
+    /// → Full refresh, with `page_flash`.
+    pub screen_flash: u32,
     pub tap_zones: TapZones,
     /// A tap in the top-right corner of a page toggles its bookmark.
     /// Settings → Reading.
     pub bookmark_corner: bool,
+    /// Long-pressing a side margin places the reading mark.
+    /// Settings → Reading → Tap zones.
+    pub reading_mark: bool,
+    /// Flip page-turn taps, swipes and wipe animation for RTL books.
+    /// Settings → Reading → Tap zones.
+    pub rtl_page_turns: bool,
     /// The device's page-turn buttons the other way round; remotes have their
     /// own mapping. Settings → Reading, on devices with buttons.
     pub swap_page_buttons: bool,
+    /// A double-tap on the frame turns to the next page, on devices that
+    /// report one (`Store::has_frame_tap`). Settings → Reading. Off by
+    /// default: a bump shouldn't turn pages until asked for.
+    pub double_tap_turn: bool,
     /// The way the screen is turned when auto-rotate is off; auto turns
     /// don't change it.
     pub orientation: Orientation,
@@ -58,6 +82,8 @@ pub struct Settings {
     pub hostname: String,
     /// Settings → Advanced. Applies from the next book open.
     pub text_shaping: TextShaping,
+    /// Settings → Display. Redraws the open book; no new layout.
+    pub font_hinting: FontHinting,
     /// Settings → Advanced. Applies from the next book open.
     pub hanging_punctuation: bool,
     /// Check for updates when Verso starts or the Kindle wakes (at most every
@@ -69,6 +95,9 @@ pub struct Settings {
     pub library_sort: crate::library::sort::Sort,
     /// Series numbers on library covers. Settings → Library.
     pub series_badges: bool,
+    /// A format tag (PDF, CBZ…) on books in Library and Search; EPUB has
+    /// none. Settings → Library → Covers.
+    pub format_tags: bool,
     /// Stretch book covers to fill their 2:3 frame without margins.
     /// Settings → Library.
     pub stretch_covers: bool,
@@ -94,6 +123,12 @@ pub struct Settings {
     pub untested_seen: Vec<String>,
     /// When a book opens, offer KOReader's newer position. Settings → Reading.
     pub koreader_progress: bool,
+    /// Leave marked non-linear notes out of progress for books without their
+    /// own choice. Settings → Reading.
+    pub hide_notes: bool,
+    /// Page turns from the main text jump over hidden sections (left out of
+    /// progress). Settings → Reading.
+    pub skip_hidden: bool,
     /// The lookup card's size in portrait as ⤢ last left it: it opens
     /// expanded until collapsed.
     pub dictionary_expanded: bool,
@@ -103,6 +138,21 @@ pub struct Settings {
     /// The language Translate translates into, in every book; unset until
     /// the reader chooses one, and nothing is translated before.
     pub translate_language: Option<String>,
+    /// The light's levels where the hardware can't report them (Kobo,
+    /// `Store::keeps_light`), saved when the Top Drawer closes; unset until
+    /// the light is first changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light: Option<KeptLight>,
+    /// The levels a tap on the Top Drawer's Light or Warmth label turns the
+    /// light back on to: the last nonzero levels, saved when the drawer
+    /// closes; unset until it first closes with the light on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light_on: Option<KeptLight>,
+    /// Follow the ambient light sensor (`Platform::set_auto_brightness`),
+    /// on Kindles that have one; the Top Drawer's Auto button in the Light
+    /// row switches it. Off by default; older files read as off, and an
+    /// older Verso drops the key. A Light slider drag turns it off.
+    pub auto_brightness: bool,
     /// Translation service: Google Translate (default) or DeepL.
     pub translate_provider: TranslateProvider,
     /// Optional DeepL API key (Free keys end with `:fx`). Omitted/redacted from
@@ -130,11 +180,20 @@ pub struct Settings {
     /// Automatic Wi-Fi: off until something needs it (`wifi::Keeper`).
     /// On for existing users too.
     pub wifi_auto: bool,
+    /// Whether Wi-Fi transfer asks for the 4-digit code: anyone on the
+    /// same Wi-Fi can open the web app without it. On by default, in
+    /// existing files too. Settings → Wi-Fi & transfer.
+    #[serde(default = "default_true")]
+    pub transfer_code: bool,
     /// What the sleep screen shows. Settings → Display → Sleep screen, like
     /// the two below. The removed `sleep_screen` key is ignored.
     pub sleep_show: SleepShow,
     /// Which sleep picture comes next.
     pub sleep_order: SleepOrder,
+    /// The sleep picture `Selected` always shows, by file name; unset
+    /// until one is picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sleep_picture: Option<String>,
     /// How sleep pictures meet the screen's shape.
     pub sleep_fit: SleepFit,
     /// How the sleep screen's book cover meets the screen's shape: Fit by
@@ -142,6 +201,9 @@ pub struct Settings {
     pub sleep_cover_fit: SleepFit,
     /// What shows through a sleep picture's see-through pixels.
     pub sleep_background: SleepBackground,
+    /// What shows around and through a sleep cover. Baked into the cover,
+    /// so White and Black only; a saved Transparent reads as Black.
+    pub sleep_cover_background: SleepBackground,
     /// The Top Drawer's tiles in drawer order, Settings last. A file without
     /// the key keeps the set from before tiles could be chosen (SSH
     /// included); new installs get `DRAWER_TILES`. Read forgivingly
@@ -152,11 +214,24 @@ pub struct Settings {
     /// and streaks; 0 is off, at most `MAX_DAILY_GOAL_MINS`. Set in Reading Stats
     /// in 15 minute steps; a value off that grid is kept.
     pub daily_reading_goal_mins: u32,
+    /// Whether the daily goal counts minutes or pages (`daily_reading_goal_mins`
+    /// or `daily_reading_goal_pages`); the other kind's value is kept.
+    pub daily_goal_kind: GoalKind,
+    /// Pages a day the reader means to read when the goal counts pages;
+    /// 0 is off, at most `MAX_DAILY_GOAL_PAGES`.
+    pub daily_reading_goal_pages: u32,
     /// Group a day's sessions by book in Reading Stats' Calendar tab.
     pub stats_group_by_book: bool,
+    pub prelayout: PrelayoutMode,
     /// Ask before exiting (about a running SSH server when there is one);
     /// off, exits never ask and SSH keeps running. Settings → Advanced.
     pub confirm_exit: bool,
+    /// The launcher stops Amazon's Kindle Store service (`stored`) while
+    /// Verso runs; on by default. Read by `verso.sh` from this file when Verso
+    /// has started, so it applies from the next launch; keep the key's name
+    /// (the launcher treats anything but an explicit `false` as on). Settings →
+    /// Advanced, on Kindles.
+    pub stop_kindle_store: bool,
     /// The on-screen keyboard's layouts, which Globe cycles; English alone
     /// for everyone until chosen. Settings → Display → Interface → Keyboard layouts.
     /// Read forgivingly (`read_keyboard_layouts`).
@@ -169,6 +244,27 @@ pub struct Settings {
     /// The font that replaces Inter in the interface; `None` is Inter.
     /// Settings → Display → Interface → Interface font.
     pub ui_font: Option<UiFont>,
+    /// Interface language code (`"en"`, `"ru"`, ...), matching a `.ftl` file in `locales/`.
+    /// Settings → Display → Interface → Language.
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+fn default_language() -> String {
+    crate::i18n::DEFAULT_CODE.to_owned()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// [`Settings::light`]: the platform's `Frontlight`, in its own scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptLight {
+    pub brightness: u8,
+    /// `None` without warm LEDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warmth: Option<u8>,
     /// The brightness the drawer's Light icon turns back on to: the level
     /// before that icon switched the light off. 0 until it first does.
     pub frontlight_on: u8,
@@ -188,24 +284,32 @@ impl Default for Settings {
             typography: Typography::default(),
             page_layout: PageLayout::default(),
             page_numbers: Some(PageNumbers::Screen),
+            page_chars: None,
             legacy_footer: None,
             library_folder: None,
             library_folders: None,
+            catalog_folder: None,
             page_flash: DEFAULT_PAGE_FLASH,
+            screen_flash: 0,
             tap_zones: TapZones::Standard,
             bookmark_corner: true,
+            reading_mark: true,
+            rtl_page_turns: true,
             swap_page_buttons: false,
+            double_tap_turn: false,
             orientation: Orientation::Portrait,
             auto_rotate: AutoRotate::Off,
             page_animation: false,
             developer: false,
             hostname: verso_mdns::DEFAULT_LABEL.to_owned(),
             text_shaping: TextShaping::default(),
+            font_hinting: FontHinting::default(),
             hanging_punctuation: true,
             check_updates: true,
             folder_preview: FolderPreview::default(),
             library_sort: Default::default(),
             series_badges: true,
+            format_tags: true,
             stretch_covers: false,
             library_view: LibraryView::default(),
             library_progress_style: ProgressStyle::default(),
@@ -216,9 +320,14 @@ impl Default for Settings {
             home_reading_stats: true,
             untested_seen: Vec::new(),
             koreader_progress: true,
+            hide_notes: false,
+            skip_hidden: false,
             dictionary_expanded: true,
             dictionary_at_bottom: true,
             translate_language: None,
+            light: None,
+            light_on: None,
+            auto_brightness: false,
             translate_provider: TranslateProvider::default(),
             deepl_api_key: None,
             progress_sync: Default::default(),
@@ -229,26 +338,53 @@ impl Default for Settings {
             dark_pictures: DarkPictures::default(),
             dark_full_updates: false,
             wifi_auto: true,
+            transfer_code: true,
             sleep_show: SleepShow::default(),
             sleep_order: SleepOrder::default(),
+            sleep_picture: None,
             sleep_fit: SleepFit::default(),
             sleep_cover_fit: SleepFit::Fit,
             sleep_background: SleepBackground::default(),
+            sleep_cover_background: SleepBackground::Black,
             drawer_tiles: DRAWER_TILES.to_vec(),
             daily_reading_goal_mins: 0,
+            daily_goal_kind: GoalKind::default(),
+            daily_reading_goal_pages: 0,
             stats_group_by_book: false,
+            prelayout: PrelayoutMode::default(),
             confirm_exit: false,
+            stop_kindle_store: true,
             keyboard_layouts: vec![KeyboardLayout::En],
             highlight: Default::default(),
             ui_font: None,
+            language: default_language(),
             frontlight_on: 7,
         }
     }
 }
 impl Settings {
+    /// Default generated-page size in characters, about a paperback page.
+    pub const PAGE_CHARS_DEFAULT: u32 = 1_800;
+    pub const PAGE_CHARS_MIN: u32 = 500;
+    pub const PAGE_CHARS_MAX: u32 = 5_000;
+    pub const PAGE_CHARS_STEP: u32 = 100;
+    /// Shows the interface in `code` and adds that language's keyboard
+    /// layout when Verso has one. Never removes a layout.
+    pub fn set_language(&mut self, code: &str) {
+        self.language = code.to_owned();
+        if let Some(layout) = KeyboardLayout::for_language(code) {
+            self.keyboard_layouts = fix_keyboard_layouts(self.keyboard_layouts.iter().copied().chain([layout]));
+        }
+    }
     /// Which page numbering the reader uses outside the page bars.
     pub fn page_numbers(&self) -> PageNumbers {
         self.page_numbers.unwrap_or(PageNumbers::Screen)
+    }
+    /// Characters per generated page in a book without publisher page
+    /// numbers, clamped to [`Settings::PAGE_CHARS_MIN`]..=[`Settings::PAGE_CHARS_MAX`].
+    pub fn page_chars(&self) -> u32 {
+        self.page_chars
+            .map_or(Settings::PAGE_CHARS_DEFAULT, |c| c.clamp(Settings::PAGE_CHARS_MIN, Settings::PAGE_CHARS_MAX))
     }
     /// Which `.txt` files the library lists.
     pub fn text_files(&self) -> TextFiles {
@@ -263,17 +399,15 @@ impl Settings {
         self.page_layout.migrate(self.legacy_footer.take(), self.typography.legacy_margins.take());
         self.page_layout.normalize();
         if self.page_numbers.is_none() {
-            let shown_has = |item| {
-                [&self.page_layout.top, &self.page_layout.bottom]
-                    .into_iter()
-                    .filter(|bar| bar.on)
-                    .any(|bar| bar.slots.contains(&Some(item)))
-            };
-            self.page_numbers = Some(if shown_has(BarItem::BookPage) && !shown_has(BarItem::PageTotal) {
+            let shows = |item| self.page_layout.shows(item);
+            self.page_numbers = Some(if shows(BarItem::BookPage) && !shows(BarItem::PageTotal) {
                 PageNumbers::Book
             } else {
                 PageNumbers::Screen
             });
+        }
+        if let Some(chars) = self.page_chars {
+            self.page_chars = Some(chars.clamp(Self::PAGE_CHARS_MIN, Self::PAGE_CHARS_MAX));
         }
         self.typography.normalize();
         if !FolderPreview::OFFERED.contains(&self.folder_preview) {
@@ -285,11 +419,39 @@ impl Settings {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }
         self.daily_reading_goal_mins = self.daily_reading_goal_mins.min(MAX_DAILY_GOAL_MINS);
+        self.daily_reading_goal_pages = self.daily_reading_goal_pages.min(MAX_DAILY_GOAL_PAGES);
+        // Covers bake their bars, so Transparent has no meaning for them;
+        // today's black is the graceful reading of a hand-edited file.
+        if self.sleep_cover_background == SleepBackground::Transparent {
+            self.sleep_cover_background = SleepBackground::Black;
+        }
+        self.language = crate::i18n::normalize_code(&self.language).to_owned();
     }
 }
 /// The longest daily reading goal, in minutes: 8 hours. A longer saved one
 /// reads as this.
 pub const MAX_DAILY_GOAL_MINS: u32 = 8 * 60;
+/// The longest daily reading goal, in pages. A longer saved one reads as this.
+pub const MAX_DAILY_GOAL_PAGES: u32 = 1000;
+
+/// When to prepare likely next books while Home or Library is idle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrelayoutMode {
+    #[default]
+    Automatic,
+    ChargingOnly,
+    Off,
+}
+
+/// Whether the daily reading goal counts time or pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalKind {
+    #[default]
+    Time,
+    Pages,
+}
 pub const DEFAULT_PAGE_FLASH: u32 = 0;
 /// The Top Drawer's tiles on a new install.
 pub const DRAWER_TILES: [Tile; 7] =
@@ -306,9 +468,10 @@ pub const LEGACY_DRAWER_TILES: [Tile; 8] = [
     Tile::Transfer,
     Tile::Settings,
 ];
-/// Two rows at most. Bluetooth doesn't count on devices without it, where
-/// it isn't shown, so a saved list can hold one more with Bluetooth in it.
-pub const MAX_DRAWER_TILES: usize = 8;
+/// Three rows upright, two in landscape (`top_drawer::layout`). The tiles
+/// only some devices show don't count (`fix_drawer_tiles`), so a saved list
+/// can hold more.
+pub const MAX_DRAWER_TILES: usize = 12;
 fn legacy_drawer_tiles() -> Vec<Tile> {
     LEGACY_DRAWER_TILES.to_vec()
 }
@@ -371,16 +534,6 @@ impl AutoRotate {
         self != AutoRotate::Off
     }
 
-    /// Its name in Settings and the drawer.
-    pub fn label(self) -> &'static str {
-        match self {
-            AutoRotate::Off => "Off",
-            AutoRotate::Portrait => "Portrait",
-            AutoRotate::Landscape => "Landscape",
-            AutoRotate::All => "All",
-        }
-    }
-
     /// Whether it follows a turn to `o`.
     pub fn allows(self, o: Orientation) -> bool {
         match self {
@@ -437,6 +590,8 @@ pub enum SleepOrder {
     Shuffle,
     /// By file name, in natural order.
     InOrder,
+    /// Always the one picture `sleep_picture` names.
+    Selected,
 }
 /// How a sleep picture meets the screen's shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -596,10 +751,21 @@ mod tests {
         // The removed sleep screen choice is ignored in existing files.
         let mut settings: Settings = serde_json::from_str(r#"{"footer":false,"sleep_screen":"amazon"}"#)?;
         settings.normalize();
+        assert_eq!(settings.prelayout, PrelayoutMode::Automatic);
         assert_eq!(settings.folder_preview, FolderPreview::Stack);
         assert!(settings.koreader_progress, "KOReader progress is on by default, in existing files too");
         assert!(!settings.progress_sync.on, "progress sync is off");
         assert_eq!(settings.ui_font, None, "the interface font is Inter");
+        assert!(settings.stop_kindle_store, "the Kindle Store is stopped by default, in existing files too");
+        // The launcher greps for this exact key.
+        let off = serde_json::to_string(&Settings { stop_kindle_store: false, ..Settings::default() })?;
+        assert!(off.contains(r#""stop_kindle_store":false"#), "{off}");
+        assert!(settings.transfer_code, "Wi-Fi transfer asks for the code by default, in existing files too");
+        let no_code: Settings = serde_json::from_str(r#"{"transfer_code":false}"#)?;
+        assert!(!no_code.transfer_code);
+        let json = serde_json::to_string(&no_code)?;
+        assert!(json.contains(r#""transfer_code":false"#), "{json}");
+        assert!(!serde_json::from_str::<Settings>(&json)?.transfer_code);
         assert_eq!(settings.text_files(), TextFiles { show: true, min_kb: 50 }, "text files too");
         // A minimum over the limit reads as the default; the limit itself stays.
         for (saved, read) in [(100_001, 50), (100_000, 100_000), (0, 0)] {
@@ -612,6 +778,39 @@ mod tests {
             (SleepShow::BookCover, SleepOrder::Shuffle, SleepFit::Fill, SleepBackground::Transparent)
         );
         assert_eq!(settings.sleep_cover_fit, SleepFit::Fit, "sleep covers keep their bars by default");
+        assert_eq!(
+            settings.sleep_cover_background,
+            SleepBackground::Black,
+            "a file without the key reads Black, as today's bars"
+        );
+        assert_eq!(settings.sleep_picture, None, "no picture is selected in an old file");
+        // A hand-edited Transparent for covers degrades to Black; White round-trips.
+        let mut transparent: Settings = serde_json::from_str(r#"{"sleep_cover_background":"transparent"}"#)?;
+        transparent.normalize();
+        assert_eq!(transparent.sleep_cover_background, SleepBackground::Black);
+        let white = Settings { sleep_cover_background: SleepBackground::White, ..Settings::default() };
+        let json = serde_json::to_string(&white)?;
+        assert!(json.contains(r#""sleep_cover_background":"white""#), "{json}");
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!(restored.sleep_cover_background, SleepBackground::White);
+        // Selected with a name round-trips; unset is omitted.
+        settings.sleep_order = SleepOrder::Selected;
+        settings.sleep_picture = Some("cat.png".into());
+        let json = serde_json::to_string(&settings)?;
+        assert!(
+            json.contains(r#""sleep_order":"selected""#) && json.contains(r#""sleep_picture":"cat.png""#),
+            "{json}"
+        );
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!((restored.sleep_order, restored.sleep_picture), (SleepOrder::Selected, Some("cat.png".into())));
+        assert!(!serde_json::to_string(&Settings::default())?.contains("sleep_picture"));
+        // An unknown order (a hand-edited typo, or a rollback to a build
+        // without Selected) falls back to Shuffle, its neighbours kept.
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"sleep_order":"bogus","sleep_picture":"cat.png","page_flash":7}"#)?;
+        let s = read_settings(&path).unwrap();
+        assert_eq!((s.sleep_order, s.sleep_picture, s.page_flash), (SleepOrder::Shuffle, Some("cat.png".into()), 7));
         // Covers is disabled: a saved choice reads as Stack.
         let mut covers: Settings = serde_json::from_str(r#"{"folder_preview":"covers"}"#)?;
         covers.normalize();
@@ -626,6 +825,286 @@ mod tests {
         assert!(!restored.page_layout.bottom.on);
         Ok(())
     }
+    /// One bad key resets only its own field, and `normalize` is idempotent
+    /// by encoded bytes. A valid serialized `Settings` is mutated in exactly
+    /// one key to an arbitrary JSON value; `read_settings` must keep every
+    /// other key's field (plus the documented migration partners: a bad
+    /// `footer`/`margins` falls back inside `page_layout`, a bad `dark_variant`
+    /// neighbor leaves the legacy key stale, and unknown keys are dropped on
+    /// the next encode). Forgiving fields (`drawer_tiles`, `keyboard_layouts`,
+    /// `auto_rotate`, `progress_sync` and its subfields) salvage rather than
+    /// reset — the comparison is against a per-field oracle, so an unexpected
+    /// reset fails here.
+    #[tear_pbt::test]
+    fn one_bad_key_resets_only_its_field_and_normalize_is_idempotent() {
+        use crate::library::format::TextFiles as TF;
+        use tear_pbt::prelude::*;
+
+        // A known-good base document: the default, with a few fields set so
+        // the salvage of their neighbours is observable.
+        fn base_map() -> serde_json::Map<String, serde_json::Value> {
+            let s = Settings {
+                page_flash: 7,
+                developer: true,
+                hostname: "verso".into(),
+                library_sort: crate::library::sort::Sort::Author,
+                daily_reading_goal_mins: 30,
+                daily_goal_kind: GoalKind::Pages,
+                daily_reading_goal_pages: 50,
+                ..Settings::default()
+            };
+            match serde_json::to_value(&s).unwrap() {
+                serde_json::Value::Object(map) => map,
+                _ => unreachable!(),
+            }
+        }
+        fn base_settings() -> Settings {
+            Settings {
+                page_flash: 7,
+                developer: true,
+                hostname: "verso".into(),
+                library_sort: crate::library::sort::Sort::Author,
+                daily_reading_goal_mins: 30,
+                daily_goal_kind: GoalKind::Pages,
+                daily_reading_goal_pages: 50,
+                ..Settings::default()
+            }
+        }
+
+        // Arbitrary JSON the mutation can write into the chosen key.
+        let arbitrary: tear_pbt::r#gen::Gen<serde_json::Value> = r#gen::frequency([
+            (2, r#gen::u64_range(0..=3u64).map(serde_json::Value::from)),
+            (2, r#gen::bool().map(serde_json::Value::from)),
+            (2, r#gen::constant_from(["", "bogus", "yes", "en", "ru-RU", "1", "auto"]).map(|s| serde_json::json!(s))),
+            (1, r#gen::constant(serde_json::Value::Null)),
+            (
+                1,
+                r#gen::vec(
+                    r#gen::constant_from([serde_json::json!("wifi"), serde_json::json!(7), serde_json::json!("en")]),
+                    0..=3,
+                )
+                .map(serde_json::Value::Array),
+            ),
+            (1, r#gen::constant(serde_json::json!({"on": true}))),
+        ]);
+
+        // --- Oracle: the settings a mutated key should produce -------------
+
+        fn oracle_field_for(key: &str) -> String {
+            match key {
+                "margins" => "typography".to_owned(),
+                "dark_variant" => "dark_full_updates".to_owned(),
+                _ => key.to_owned(),
+            }
+        }
+        fn field_value(s: &Settings, field: &str) -> serde_json::Value {
+            let v = serde_json::to_value(s).unwrap();
+            v.get(field).cloned().unwrap_or(serde_json::Value::Null)
+        }
+        fn expected_mutated(key: &str, value: &serde_json::Value) -> Settings {
+            // Whether the field parses alone on the default: if it does (a
+            // forgiving reader, or a valid value), build the expectation from
+            // the base with just this key replaced; otherwise the whole-file
+            // parse fails and the field resets alone to its default, which
+            // the base without the key gives.
+            let mut single = serde_json::Map::new();
+            single.insert(key.to_owned(), value.clone());
+            let salvages = serde_json::from_value::<Settings>(serde_json::Value::Object(single)).is_ok();
+            let mut map = base_map();
+            if salvages {
+                map.insert(key.to_owned(), value.clone());
+            } else {
+                map.remove(key);
+            }
+            let mut out = serde_json::from_value::<Settings>(serde_json::Value::Object(map)).unwrap_or_default();
+            // `read_settings` migrates a lone legacy `dark_variant` (no new
+            // dark key present); the base document carries all of them, so
+            // the mutation there is only the stale-key case.
+            out.normalize();
+            out
+        }
+
+        let keys = r#gen::constant_from([
+            "page_flash",
+            "developer",
+            "series_badges",
+            "text_files",
+            "text_files_min_kb",
+            "library_view",
+            "library_progress_style",
+            "folder_preview",
+            "sleep_order",
+            "sleep_fit",
+            "tap_zones",
+            "orientation",
+            "auto_rotate",
+            "auto_brightness",
+            "dark_pictures",
+            "drawer_tiles",
+            "keyboard_layouts",
+            "progress_sync",
+            "language",
+            "hostname",
+            "font_hinting",
+            "page_numbers",
+            "page_chars",
+            "footer",
+            "daily_goal_kind",
+            "daily_reading_goal_pages",
+            "dark_variant",
+            "unknown_zzz",
+        ]);
+        let inputs = r#gen::tuple((keys, arbitrary));
+
+        tear_pbt::property(inputs, |cx, (key, bad)| {
+            let _ = cx;
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let mut map = base_map();
+            map.insert(key.to_owned(), bad.clone());
+            std::fs::write(&path, serde_json::to_vec(&serde_json::Value::Object(map)).unwrap()).unwrap();
+            // `Store::settings()` normalizes what `read_settings` returns, and
+            // the oracle below is normalized too, so compare like with like:
+            // the legacy `footer` migration into `page_layout` only happens
+            // in `normalize`, not in the raw read.
+            let mut got = read_settings(&path).unwrap();
+            got.normalize();
+            let mut base = base_settings();
+            base.normalize();
+            let want = expected_mutated(key, &bad);
+            let field = oracle_field_for(key);
+            for f in [
+                "typography",
+                "page_layout",
+                "page_numbers",
+                "page_chars",
+                "library_folder",
+                "library_folders",
+                "page_flash",
+                "tap_zones",
+                "bookmark_corner",
+                "reading_mark",
+                "rtl_page_turns",
+                "swap_page_buttons",
+                "double_tap_turn",
+                "orientation",
+                "auto_rotate",
+                "page_animation",
+                "developer",
+                "hostname",
+                "text_shaping",
+                "font_hinting",
+                "hanging_punctuation",
+                "check_updates",
+                "folder_preview",
+                "library_sort",
+                "series_badges",
+                "format_tags",
+                "stretch_covers",
+                "library_view",
+                "library_progress_style",
+                "library_progress_by_length",
+                "home_recent_books",
+                "text_files",
+                "text_files_min_kb",
+                "home_reading_stats",
+                "untested_seen",
+                "koreader_progress",
+                "hide_notes",
+                "skip_hidden",
+                "dictionary_expanded",
+                "dictionary_at_bottom",
+                "translate_language",
+                "light",
+                "light_on",
+                "translate_provider",
+                "deepl_api_key",
+                "progress_sync",
+                "setup_done",
+                "dark_mode",
+                "dark_page_flash",
+                "dark_chapter_flash",
+                "dark_pictures",
+                "dark_full_updates",
+                "wifi_auto",
+                "transfer_code",
+                "sleep_show",
+                "sleep_order",
+                "sleep_picture",
+                "sleep_fit",
+                "sleep_cover_fit",
+                "sleep_background",
+                "sleep_cover_background",
+                "drawer_tiles",
+                "daily_reading_goal_mins",
+                "daily_goal_kind",
+                "daily_reading_goal_pages",
+                "stats_group_by_book",
+                "prelayout",
+                "confirm_exit",
+                "stop_kindle_store",
+                "keyboard_layouts",
+                "highlight",
+                "ui_font",
+                "language",
+            ] {
+                if f == field {
+                    continue;
+                }
+                prop_assert_eq!(
+                    field_value(&got, f),
+                    field_value(&want, f),
+                    "mutating {key} to {bad} changed unrelated field {f}: got {:?}, want {:?}",
+                    field_value(&got, f),
+                    field_value(&want, f)
+                );
+            }
+            // The mutated field itself: salvaged or reset, never a neighbour's.
+            // `language`, `page_numbers` and `footer` are exempt: `language`
+            // and `page_numbers` are folded only by `normalize`
+            // (`normalize_code`, and the bars migration), and `footer` is a
+            // legacy key with no field of its own — its effect lands in
+            // `page_layout`, checked above. That folding is checked by the
+            // idempotence assertions below and by the example tests.
+            if key != "language" && key != "page_numbers" && key != "footer" {
+                prop_assert_eq!(
+                    field_value(&got, &field),
+                    field_value(&want, &field),
+                    "mutating {key} to {bad}: field {field} got {:?}, want {:?}",
+                    field_value(&got, &field),
+                    field_value(&want, &field)
+                );
+            }
+
+            // Unknown keys are dropped on the next encode.
+            let encoded = serde_json::to_string(&got).unwrap();
+            prop_assert!(!encoded.contains("unknown_zzz"), "unknown key survived encode: {encoded}");
+            prop_assert!(!encoded.contains("dark_variant"), "legacy dark key survived encode: {encoded}");
+
+            // normalize(normalize(x)) == normalize(x), by encoded bytes, and
+            // the legacy keys are gone after one round-trip.
+            let mut once = got.clone();
+            once.normalize();
+            let mut twice = once.clone();
+            twice.normalize();
+            prop_assert_eq!(
+                serde_json::to_vec(&twice).unwrap(),
+                serde_json::to_vec(&once).unwrap(),
+                "normalize not idempotent for mutation {key}={bad}"
+            );
+            let round_tripped = serde_json::to_string(&once).unwrap();
+            prop_assert!(!round_tripped.contains("\"footer\""), "footer written again: {round_tripped}");
+            prop_assert!(!round_tripped.contains("\"margins\":2"), "legacy margins written again");
+            // text_files_min_kb clamps (or resets) into range and stays there.
+            prop_assert!(
+                got.text_files_min_kb <= TF::MAX_MIN_KB,
+                "text_files_min_kb {} over the cap",
+                got.text_files_min_kb
+            );
+        })
+        .check();
+    }
+
     #[test]
     fn drawer_tiles_keep_the_old_set_in_old_files_and_are_fixed_on_read() -> Result<()> {
         let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.drawer_tiles);
@@ -641,57 +1120,51 @@ mod tests {
         let wild = r#"{"drawer_tiles":["report","settings","shiny","wifi","report",7,"dark_mode"],"page_flash":3}"#;
         assert_eq!(read(wild)?, [Tile::Report, Tile::Wifi, Tile::DarkMode, Tile::Settings]);
         assert_eq!(read(r#"{"drawer_tiles":["sleep"]}"#)?, [Tile::Sleep, Tile::Settings]);
+        // About keeps the name it was first saved under.
+        assert_eq!(read(r#"{"drawer_tiles":["system_info"]}"#)?, [Tile::About, Tile::Settings]);
+        assert_eq!(serde_json::to_value(Tile::About)?, "system_info");
         assert_eq!(read(r#"{"drawer_tiles":[]}"#)?, [Tile::Settings]);
         // Not a list: as if missing, and the rest of the file still reads.
         let s: Settings = serde_json::from_str(r#"{"drawer_tiles":"wifi","page_flash":3}"#)?;
         assert_eq!((s.drawer_tiles.as_slice(), s.page_flash), (LEGACY_DRAWER_TILES.as_slice(), 3));
-        // Cut to 8 with Settings; Bluetooth doesn't count.
-        let all = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","orientation","refresh","transfer","sleep","report","settings"]}"#;
-        assert_eq!(
-            read(all)?,
-            [
-                Tile::Exit,
-                Tile::Wifi,
-                Tile::Ssh,
-                Tile::DarkMode,
-                Tile::Orientation,
-                Tile::Refresh,
-                Tile::Transfer,
-                Tile::Settings
-            ]
-        );
-        // The tiles not always shown don't count toward the eight.
-        let device_tiles = r#"{"drawer_tiles":["exit","wifi","ssh","dark_mode","bluetooth","orientation","page_animation","swap_page_buttons","sync","refresh","transfer","sleep"]}"#;
-        assert_eq!(
-            read(device_tiles)?,
-            [
-                Tile::Exit,
-                Tile::Wifi,
-                Tile::Ssh,
-                Tile::DarkMode,
-                Tile::Bluetooth,
-                Tile::Orientation,
-                Tile::PageAnimation,
-                Tile::SwapPageButtons,
-                Tile::Sync,
-                Tile::Refresh,
-                Tile::Transfer,
-                Tile::Settings
-            ]
-        );
+        // Every tile fits: the eleven every device shows are under the cap,
+        // and the four only some show don't count toward it.
+        let all = serde_json::to_string(&serde_json::json!({ "drawer_tiles": Tile::ALL }))?;
+        assert_eq!(read(&all)?, Tile::ALL);
         Ok(())
+    }
+    /// A language adds its layout once, in the keyboard's order, and never
+    /// removes one; a language without a layout leaves the list alone.
+    #[test]
+    fn a_language_adds_its_keyboard_layout() {
+        use KeyboardLayout::{Ar, No, Ru, Sv};
+        let mut s = Settings { keyboard_layouts: vec![Ar], ..Default::default() };
+        let mut chose = |code| {
+            s.set_language(code);
+            (s.language.clone(), s.keyboard_layouts.clone())
+        };
+        assert_eq!(chose("ru"), ("ru".into(), vec![Ru, Ar]));
+        assert_eq!(chose("ru"), ("ru".into(), vec![Ru, Ar]), "once");
+        assert_eq!(chose("en"), ("en".into(), vec![Ru, Ar]), "English adds none, removes none");
+        assert_eq!(chose("hy"), ("hy".into(), vec![Ru, Ar]), "no Armenian layout");
+        assert_eq!(chose("nb-NO"), ("nb-NO".into(), vec![No, Ru, Ar]));
+        assert_eq!(chose("fi"), ("fi".into(), vec![No, Sv, Ru, Ar]));
     }
     #[test]
     fn keyboard_layouts_default_to_english_and_read_forgivingly() -> Result<()> {
-        use KeyboardLayout::{Da, En, Ru};
+        use KeyboardLayout::{Ar, Da, En, He, Ru};
         let read = |json: &str| serde_json::from_str::<Settings>(json);
         assert_eq!(read("{}")?.keyboard_layouts, [En], "existing users too");
         assert_eq!(serde_json::to_value(Settings::default())?["keyboard_layouts"], serde_json::json!(["en"]));
         // Unknown codes and repeats go, the keyboard's order is kept, and
         // the rest of the file still reads.
-        let s = read(r#"{"keyboard_layouts":["da","fr","en","da"],"page_flash":3}"#)?;
-        assert_eq!((s.keyboard_layouts.as_slice(), s.page_flash), ([En, Da].as_slice(), 3));
+        let s = read(r#"{"keyboard_layouts":["he","da","fr","ar","en","da"],"page_flash":3}"#)?;
+        assert_eq!((s.keyboard_layouts.as_slice(), s.page_flash), ([En, Da, Ar, He].as_slice(), 3));
         assert_eq!(read(r#"{"keyboard_layouts":["ru"]}"#)?.keyboard_layouts, [Ru]);
+        assert_eq!(read(r#"{"keyboard_layouts":["ar"]}"#)?.keyboard_layouts, [Ar]);
+        assert_eq!(read(r#"{"keyboard_layouts":["he"]}"#)?.keyboard_layouts, [He]);
+        let custom = Settings { keyboard_layouts: vec![Ar, He], ..Default::default() };
+        assert_eq!(serde_json::to_value(custom)?["keyboard_layouts"], serde_json::json!(["ar", "he"]));
         for nothing in ["[]", r#"["fr","xx"]"#, r#""ru""#, "null", "7"] {
             let s = read(&format!(r#"{{"keyboard_layouts":{nothing},"page_flash":3,"developer":true}}"#))?;
             assert_eq!(
@@ -827,7 +1300,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn old_footer_and_margins_migrate_once_and_are_not_written() -> Result<()> {
+    fn old_footer_margins_spacing_and_justify_migrate_once_and_are_not_written() -> Result<()> {
         let old = r#"{"typography":{"font":"Literata","size_pt":11.0,"spacing":0,"margins":2,"justify":false},"footer":false}"#;
         let mut settings: Settings = serde_json::from_str(old)?;
         settings.normalize();
@@ -835,17 +1308,23 @@ mod tests {
         assert!(!settings.page_layout.bottom.on);
         assert_eq!(settings.page_layout.progress, crate::page_layout::ProgressLine::Off, "the footer off had no line");
         assert_eq!(
-            (settings.typography.size_pt, settings.typography.alignment),
-            (11.0, crate::document::Alignment::Book)
+            (settings.typography.size_pt, settings.typography.line_spacing, settings.typography.alignment),
+            (11.0, 100, crate::document::Alignment::Left),
+            "tight spacing and justify off"
         );
+        assert_eq!(settings.typography.paragraph_spacing, 60, "the gap Spaced always had");
         let json = serde_json::to_string(&settings)?;
         assert!(!json.contains("footer") && !json.contains(r#""margins":2"#), "{json}");
+        assert!(!json.contains(r#""spacing""#) && !json.contains(r#""justify""#), "{json}");
         let mut restored: Settings = serde_json::from_str(&json)?;
         restored.normalize();
         assert_eq!(restored.page_layout, settings.page_layout);
+        assert_eq!(restored.typography, settings.typography);
         // Normal margins and the footer on are exactly the new defaults.
-        let mut normal: Settings = serde_json::from_str(r#"{"typography":{"margins":1},"footer":true}"#)?;
+        let mut normal: Settings =
+            serde_json::from_str(r#"{"typography":{"margins":1,"spacing":1,"justify":true},"footer":true}"#)?;
         normal.normalize();
+        assert_eq!(normal.typography, crate::document::Typography::default());
         assert_eq!(
             normal.page_layout,
             PageLayout {
@@ -863,26 +1342,36 @@ mod tests {
         let mut restored: Settings = serde_json::from_str(&serde_json::to_string(&migrated)?)?;
         restored.normalize();
         assert_eq!(restored.page_layout, migrated.page_layout);
-        // Out-of-range margins are clamped.
-        let mut wild: Settings = serde_json::from_str(r#"{"page_layout":{"margins":{"sides":1,"top":50}}}"#)?;
+        // Out-of-range margins, sizes and contrast are clamped.
+        let wild = r#"{"page_layout":{"margins":{"sides":1,"top":50}},"typography":{"size_pt":60.0,"contrast":40}}"#;
+        let mut wild: Settings = serde_json::from_str(wild)?;
         wild.normalize();
         assert_eq!((wild.page_layout.margins.sides, wild.page_layout.margins.top), (2, 20));
+        assert_eq!((wild.typography.size_pt, wild.typography.contrast), (48.0, 34));
         Ok(())
     }
     #[test]
     fn reader_settings_default_and_round_trip() -> Result<()> {
         let mut settings: Settings = serde_json::from_str(r#"{"footer":true}"#)?;
-        assert_eq!((settings.page_flash, settings.tap_zones, settings.bookmark_corner), (0, TapZones::Standard, true));
+        assert_eq!(
+            (settings.page_flash, settings.tap_zones, settings.bookmark_corner, settings.rtl_page_turns),
+            (0, TapZones::Standard, true, true)
+        );
+        assert!(settings.reading_mark);
         assert_eq!((settings.home_recent_books, settings.home_reading_stats), (true, true));
         settings.page_flash = 6;
         settings.tap_zones = TapZones::Mirrored;
         settings.bookmark_corner = false;
+        settings.rtl_page_turns = false;
         settings.home_recent_books = false;
         settings.home_reading_stats = false;
         let json = serde_json::to_string(&settings)?;
         assert!(json.contains(r#""tap_zones":"mirrored""#), "{json}");
         let restored: Settings = serde_json::from_str(&json)?;
-        assert_eq!((restored.page_flash, restored.tap_zones, restored.bookmark_corner), (6, TapZones::Mirrored, false));
+        assert_eq!(
+            (restored.page_flash, restored.tap_zones, restored.bookmark_corner, restored.rtl_page_turns),
+            (6, TapZones::Mirrored, false, false)
+        );
         assert_eq!((restored.home_recent_books, restored.home_reading_stats), (false, false));
         // The daily goal starts off, round-trips and stays within 8 hours.
         assert_eq!(restored.daily_reading_goal_mins, 0);
@@ -895,16 +1384,34 @@ mod tests {
             Ok(s.daily_reading_goal_mins)
         };
         assert_eq!([goal(45)?, goal(20)?, goal(480)?, goal(500)?], [45, 20, 480, 480]);
+        // The goal counts time by default, with no page goal; the page goal
+        // round-trips and stays within 1000.
+        let restored: Settings = serde_json::from_str("{}")?;
+        assert_eq!((restored.daily_goal_kind, restored.daily_reading_goal_pages), (GoalKind::Time, 0));
+        let mut pages =
+            Settings { daily_goal_kind: GoalKind::Pages, daily_reading_goal_pages: 50, ..Settings::default() };
+        let json = serde_json::to_string(&pages)?;
+        assert!(json.contains(r#""daily_goal_kind":"pages""#), "{json}");
+        let restored: Settings = serde_json::from_str(&json)?;
+        assert_eq!((restored.daily_goal_kind, restored.daily_reading_goal_pages), (GoalKind::Pages, 50));
+        pages.daily_reading_goal_pages = 1500;
+        let mut clamped: Settings = serde_json::from_str(&serde_json::to_string(&pages)?)?;
+        clamped.normalize();
+        assert_eq!(clamped.daily_reading_goal_pages, MAX_DAILY_GOAL_PAGES);
         Ok(())
     }
     #[test]
-    fn text_shaping_defaults_to_light_and_round_trips() -> Result<()> {
+    fn text_shaping_and_font_hinting_default_and_round_trip() -> Result<()> {
         let mut settings: Settings = serde_json::from_str(r#"{"footer":true}"#)?;
         assert_eq!(settings.text_shaping, TextShaping::Light, "existing settings switch to light");
+        assert_eq!(settings.font_hinting, FontHinting::Automatic, "settings saved before it read as automatic");
         settings.text_shaping = TextShaping::FreeType;
+        settings.font_hinting = FontHinting::FontsOwn;
         let json = serde_json::to_string(&settings)?;
         assert!(json.contains(r#""text_shaping":"freetype""#), "{json}");
-        assert_eq!(serde_json::from_str::<Settings>(&json)?.text_shaping, TextShaping::FreeType);
+        assert!(json.contains(r#""font_hinting":"fonts_own""#), "{json}");
+        let back = serde_json::from_str::<Settings>(&json)?;
+        assert_eq!((back.text_shaping, back.font_hinting), (TextShaping::FreeType, FontHinting::FontsOwn));
         let full: Settings = serde_json::from_str(r#"{"text_shaping":"full"}"#)?;
         assert_eq!(full.text_shaping, TextShaping::Full);
         Ok(())
@@ -942,6 +1449,48 @@ mod tests {
         let json = serde_json::to_string(&migrated)?;
         assert!(json.contains(r#""page_numbers":"book""#), "{json}");
         assert_eq!(load(&json)?.page_numbers(), PageNumbers::Book);
+        Ok(())
+    }
+    #[test]
+    fn language_normalizes_and_falls_back_across_persisted_formats() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("settings.json");
+
+        // Missing field defaults to "en".
+        std::fs::write(&path, "{}")?;
+        assert_eq!(read_settings(&path).unwrap().language, "en");
+
+        // Canonical and legacy region/case aliases normalize via Settings::normalize().
+        for (raw, expected) in [
+            ("en", "en"),
+            ("ru", "ru"),
+            ("RU", "ru"),
+            ("ru-RU", "ru"),
+            ("ru_RU", "ru"),
+            ("en-US", "en"),
+            ("xx", "en"),
+            ("", "en"),
+        ] {
+            std::fs::write(&path, format!(r#"{{"language":{raw:?}}}"#))?;
+            let mut loaded = read_settings(&path)?;
+            loaded.normalize();
+            assert_eq!(loaded.language, expected, "{raw:?}");
+        }
+
+        // Invalid JSON field types fall back to "en" while keeping valid neighbors.
+        for bad in [r#"{"language":null,"page_flash":5}"#, r#"{"language":7,"page_flash":5}"#] {
+            std::fs::write(&path, bad)?;
+            let loaded = read_settings(&path).unwrap();
+            assert_eq!(loaded.language, "en", "{bad}");
+            assert_eq!(loaded.page_flash, 5, "{bad}");
+        }
+
+        // Round-trip.
+        let saved = Settings { language: "ru".into(), ..Settings::default() };
+        let json = serde_json::to_string(&saved)?;
+        assert!(json.contains(r#""language":"ru""#), "{json}");
+        std::fs::write(&path, json)?;
+        assert_eq!(read_settings(&path).unwrap().language, "ru");
         Ok(())
     }
 }

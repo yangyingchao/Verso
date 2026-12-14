@@ -7,15 +7,18 @@ use crate::stats::tracker::PageMark;
 use crate::store::BookState;
 
 mod ending;
+mod hidden;
 mod jumping;
 mod languages;
 mod menus;
 mod offers;
 mod pdf_view;
+mod reading_mark;
 mod redrawing;
 mod searching;
 mod selecting;
 mod server_sync;
+mod stable_pages;
 mod text_settings;
 
 fn with_bars(top: bool, bottom: bool) -> Settings {
@@ -56,8 +59,12 @@ fn test_page(generation: u64, number: usize) -> Arc<Page> {
         progress: 0,
         offset: None,
         images: false,
+        panels: false,
+        grid: false,
+        part_at: None,
         annotation_revision: 0,
         contrast: 0,
+        hinting: Default::default(),
         dark: false,
         annotations: vec![],
         painted: vec![],
@@ -77,6 +84,7 @@ fn test_cx(theme: &Theme, f: impl FnOnce(&mut EventCx)) {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
 }
 
@@ -98,6 +106,7 @@ fn at(now: Instant, theme: &Theme, f: impl FnOnce(&mut EventCx)) {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
 }
 
@@ -105,7 +114,7 @@ fn draw_reader(r: &mut Reader, theme: &Theme) {
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut hints = vec![];
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, theme, &mut hints));
 }
 
 fn tap_at(r: &mut Reader, theme: &Theme, p: crate::geom::Point) {
@@ -142,6 +151,7 @@ fn refreshes(theme: &Theme, f: impl FnOnce(&mut EventCx)) -> (Vec<crate::platfor
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     });
     (forced, redraw)
 }

@@ -549,6 +549,26 @@ fn random_access_crosses_chunks_and_cache_stays_bounded() -> Result<()> {
     fs::write(&path, zip)?;
     let mut source = Definitions::open(&path, true)?;
     assert_eq!(source.read(0, 10)?, data[..10]);
+    // A file name over several read chunks and a comment, each NUL
+    // terminated after the extra field, are skipped; an unterminated one
+    // is refused at 64 KiB.
+    let plain = dictzip(&data[..5000], 4096)?;
+    let fields = 12 + u16::from_le_bytes([plain[10], plain[11]]) as usize;
+    let named = |name: &[u8], comment: &[u8]| {
+        let mut zip = plain[..fields].to_vec();
+        zip[3] |= 8 | 16;
+        zip.extend_from_slice(name);
+        zip.extend_from_slice(comment);
+        zip.extend_from_slice(&plain[fields..]);
+        zip
+    };
+    let mut name = vec![b'n'; 1500];
+    name.push(0);
+    fs::write(&path, named(&name, b"comment\0"))?;
+    let mut source = Definitions::open(&path, true)?;
+    assert_eq!((source.len, source.read(0, 5000)?), (5000, data[..5000].to_vec()));
+    fs::write(&path, named(&[b'n'; 65536], b"\0"))?;
+    assert!(Definitions::open(&path, true).is_err());
     Ok(())
 }
 #[test]
@@ -889,21 +909,29 @@ fn combined_output_is_capped_on_utf8_boundaries_with_an_omission_notice() -> Res
     let entries = f.backend()?.lookup("word")?;
     assert_eq!(entries.len(), 6);
     let blocks: Vec<_> = entries.iter().flat_map(|e| &e.blocks).collect();
-    assert!(blocks.iter().map(|b| b.text.len()).sum::<usize>() <= 1024 * 1024);
-    assert_eq!(blocks.last().unwrap().text, "[Further entries omitted]");
+    assert!(blocks.iter().map(|b| b.text.len()).sum::<usize>() <= 1024 * 1024 - 64, "room for the notice");
+    assert_eq!(**blocks.last().unwrap(), Block::notice(Notice::Omitted));
     // When a multibyte character cannot fit, later ASCII blocks must not
     // sneak into the retained prefix.
     let f = Fixture::new();
-    let prefix = "x".repeat(1024 * 1024 - "[Further entries omitted]".len() - 1);
+    let prefix = "x".repeat(1024 * 1024 - 64 - 1);
     f.install_words(false, false, &[("word", &prefix), ("word", "<p>Ж</p><p>tail</p>")])?;
     let clipped = f.backend()?.lookup("word")?;
-    assert_eq!(clipped[1].blocks, vec![Block::plain("[Further entries omitted]")]);
+    assert_eq!(clipped[1].blocks, vec![Block::notice(Notice::Omitted)]);
     // No gap is left between the retained text and the notice.
     let f = Fixture::new();
     f.install_words(false, false, &[("word", &prefix[1..]), ("word", "<p>a</p><p></p><p>Ж</p>")])?;
     let clipped = f.backend()?.lookup("word")?;
     let texts: Vec<_> = clipped[1].blocks.iter().map(|b| (b.kind, b.text.as_str())).collect();
-    assert_eq!(texts, [(BlockKind::Text, "a"), (BlockKind::Text, "[Further entries omitted]")]);
+    assert_eq!(texts, [(BlockKind::Text, "a"), (BlockKind::Notice(Notice::Omitted), "")]);
+    // Many tiny blocks hit the block cap long before the text cap.
+    let f = Fixture::new();
+    let tiny = "<p>a</p>".repeat(super::text::MAX_BLOCKS);
+    f.install_words(false, false, &[("word", tiny.as_str()); 2])?;
+    let capped = f.backend()?.lookup("word")?;
+    let count: usize = capped.iter().map(|e| e.blocks.len()).sum();
+    assert!(count <= super::text::MAX_BLOCKS + 1, "{count} blocks");
+    assert_eq!(capped.last().unwrap().blocks.last(), Some(&Block::notice(Notice::Omitted)));
     for b in blocks {
         for s in &b.spans {
             assert!(s.start < s.end && s.end as usize <= b.text.len());
@@ -915,4 +943,132 @@ fn combined_output_is_capped_on_utf8_boundaries_with_an_omission_notice() -> Res
 
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_owned()).collect()
+}
+
+/// A Han window of `units` (one character each) with `anchor` selected.
+fn han_window(units: &[&str], anchor: usize) -> ContextWindow {
+    let mut window = ContextWindow { anchor, ..Default::default() };
+    for unit in units {
+        let start = window.text.len();
+        window.text.push_str(unit);
+        window.units.push(start..window.text.len());
+    }
+    window
+}
+
+/// Runs the split with `words` as the dictionary, counting probes and
+/// asserting each probed text is asked for at most once (the memo's job).
+fn split_of(window: &ContextWindow, words: &[&str]) -> (Option<std::ops::Range<usize>>, Vec<String>) {
+    use std::cell::RefCell;
+    let probed: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    let mut memo = std::collections::HashMap::new();
+    let mut is_word = |text: &str| -> anyhow::Result<bool> {
+        probed.borrow_mut().push(text.to_owned());
+        Ok(words.contains(&text))
+    };
+    let span = window.split_span(&mut memo, &mut is_word).unwrap();
+    let probed = probed.into_inner();
+    let mut seen = std::collections::HashSet::new();
+    for text in &probed {
+        assert!(seen.insert(text.as_str()), "probed twice: {text}");
+    }
+    (span, probed)
+}
+
+#[test]
+fn split_fewer_singles_decides() {
+    // 研究生命: forward 研究生|命, backward 研究|生命. The stretch is the
+    // whole window; both have 2 pieces, and backward has no single, so it
+    // wins. Anchors at the first and last unit.
+    let window = han_window(&["研", "究", "生", "命"], 0);
+    assert_eq!(split_of(&window, &["研究", "研究生", "生命"]).0, Some(0..2));
+    assert_eq!(split_of(&han_window(&["研", "究", "生", "命"], 3), &["研究", "研究生", "生命"]).0, Some(2..4));
+}
+
+#[test]
+fn split_full_tie_takes_backward_in_the_plans_combining_example() {
+    // 结合成分子: forward 结合|成分|子, backward 结|合成|分子; tied on
+    // pieces and singles, so backward wins: 成 gives 合成, 子 gives 分子.
+    let words = ["结合", "合成", "成分", "分子"];
+    let text = ["结", "合", "成", "分", "子"];
+    assert_eq!(split_of(&han_window(&text, 2), &words).0, Some(1..3), "成");
+    assert_eq!(split_of(&han_window(&text, 4), &words).0, Some(3..5), "子");
+    assert_eq!(split_of(&han_window(&text, 0), &words).0, None, "结 is single backward");
+}
+
+#[test]
+fn split_fewer_pieces_decides_and_backward_takes_the_longest_word() {
+    // Forward 甲乙丙丁|戊己庚 (2 pieces) beats backward 甲|乙丙|丁戊己庚
+    // (3 pieces): 丁 gives 甲乙丙丁.
+    let words = ["甲乙丙丁", "乙丙", "戊己庚", "丁戊己庚"];
+    let text = ["甲", "乙", "丙", "丁", "戊", "己", "庚"];
+    assert_eq!(split_of(&han_window(&text, 3), &words).0, Some(0..4));
+    // Backward takes 生物化学, not the shorter 化学 ending at the same
+    // unit: 研究|生物化学 (2 pieces) beats forward 研究生|物化|学 (3).
+    let words = ["研究", "研究生", "生物", "生物化学", "化学", "物化"];
+    let text = ["研", "究", "生", "物", "化", "学"];
+    assert_eq!(split_of(&han_window(&text, 3), &words).0, Some(2..6));
+}
+
+#[test]
+fn split_local_comparison_ignores_distant_text() {
+    // 研究生命 followed by 起源: forward overall 在|研究生|命|起源 (4
+    // pieces) is shorter than backward 在|研究|生命|起源 (4 pieces, tied
+    // overall on pieces and singles: forward 2 singles 在/命, backward 1
+    // single 在). Globally backward would win anyway; the local stretch
+    // 1..5 around 生 is 研究生|命 (1 single) against 研究|生命 (0 singles),
+    // so 生 gives 生命, while 研究生 (forward's choice) never wins there.
+    let words = ["研究", "研究生", "生命", "起源"];
+    let text = ["在", "研", "究", "生", "命", "起", "源"];
+    assert_eq!(split_of(&han_window(&text, 3), &words).0, Some(3..5), "生 gives 生命");
+    assert_eq!(split_of(&han_window(&text, 1), &words).0, Some(1..3), "研 gives 研究");
+    assert_eq!(split_of(&han_window(&text, 4), &words).0, Some(3..5), "命 gives 生命");
+}
+
+#[test]
+fn split_gate_stops_after_the_covering_spans_when_none_is_a_word() {
+    // A dictionary without any covering word: only the gate's covering
+    // spans (starting at most 7 before the anchor) are probed.
+    let text = ["他", "在", "研", "究", "生", "命", "的", "起", "源"];
+    let window = han_window(&text, 4);
+    let (span, probed) = split_of(&window, &["无关"]);
+    assert_eq!(span, None);
+    // Covering spans: starts 0..=4 (anchor 4, SPLIT_BEFORE 7 reaches 0),
+    // ending after the anchor, 2 to 8 units long, inside the window.
+    let mut expected = Vec::new();
+    for start in 0..=4 {
+        for end in 5.max(start + 2)..=9.min(start + 8) {
+            expected.push(text[start..end].concat());
+        }
+    }
+    assert_eq!(probed.len(), expected.len(), "{probed:?}");
+    assert!(probed.iter().all(|p| expected.contains(p)), "{probed:?}");
+}
+
+#[test]
+fn split_gate_breaks_on_the_first_covering_word() {
+    // The whole 8-unit window is a word, and it is the gate's first probe
+    // (starting at 0, covering the anchor at 7): both splits reuse it from
+    // the memo, so nothing else is probed.
+    let text = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛"];
+    let whole: String = text.concat();
+    let (span, probed) = split_of(&han_window(&text, 7), &[&whole]);
+    assert_eq!(span, Some(0..8));
+    assert_eq!(probed, vec![whole]);
+}
+
+#[test]
+fn split_press_left_on_a_single_unit_returns_none() {
+    // 研究生 covers 究, so the gate passes, but both directions split
+    // 在研|究|生命 and leave 究 on a single unit, so none.
+    let window = han_window(&["在", "研", "究", "生", "命"], 2);
+    assert_eq!(split_of(&window, &["在研", "研究生", "生命"]).0, None);
+}
+
+#[test]
+fn split_window_with_kana_returns_none_without_probing() {
+    let window = han_window(&["研", "究", "は", "し"], 0);
+    let (span, probed) = split_of(&window, &["研究", "はし"]);
+    assert_eq!(span, None);
+    assert!(probed.is_empty(), "{probed:?}");
 }

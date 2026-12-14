@@ -78,20 +78,26 @@ fn sync_now_sends_the_page_on_screen_unless_another_device_read_further() {
     let t = setup_with(Some(Direction::Manual), Box::new(|_, _, _| Ok(None)));
     t.record("PHONE", 500);
     let mut reader = sync_reader(&t, 1);
-    let sync_now = || {
+    let sync_now = |expected: Result<(), crate::sync::SyncError>| {
         let id = t.service.ask(crate::sync::service::Asker::Drawer, crate::sync::service::Ask::SyncNow);
         t.service.wait_idle();
-        assert_eq!(t.service.answer(id), Some(Ok(())));
+        assert_eq!(t.service.answer(id), Some(expected.clone()));
+        assert_eq!(t.service.status().last.unwrap().1, expected);
     };
     present(&mut reader, 0);
-    sync_now();
+    sync_now(Err(crate::sync::SyncError::Conflict));
     assert_eq!(t.fake.requests(), ["GET a.epub", "GET a.epub"], "refused: read, not overwritten");
     test_cx(&Theme::for_dpi(150), |cx| reader.receive_sync(cx));
-    assert!(matches!(reader.offer.waiting(), Some(super::offer::Source::Server(r, _)) if r.device_id == "PHONE"));
-    t.record("KINDLE", 500);
-    sync_now();
+    let Some(super::offer::Source::Server(remote, _)) = reader.offer.waiting() else {
+        panic!("the refused position should still be offered");
+    };
+    assert_eq!(remote.device_id, "PHONE");
+    // Stay here, then the phone re-sends the same position at a later time.
+    reader.record_sync_seen(&remote.clone());
+    t.record("PHONE", 600);
+    sync_now(Ok(()));
     present(&mut reader, 1);
-    sync_now();
+    sync_now(Ok(()));
     let sent: Vec<_> = t.fake.requests().into_iter().filter(|r| r.starts_with("PUT")).collect();
     assert_eq!(sent, ["PUT a.epub page-0", "PUT a.epub page-1"], "the unmoved page too");
 }
@@ -112,7 +118,7 @@ fn sending_alone_sends_on_wake() {
     reader.sync_on_wake();
     present(&mut reader, 1);
     t.service.wait_idle();
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1"]);
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1", "GET a.epub"]);
 }
 
 /// With checking Manual, the record that stopped a send at close shows on
@@ -221,6 +227,23 @@ fn sleep_and_close_return_without_waiting_on_the_network() {
     assert_eq!(pending.get("a").map(|l| l.position.0.as_str()), Some("page-2"), "both queued; the newest kept");
 }
 
+/// Quitting queues the moved page without reaching for the network, and
+/// it is saved for the next launch to send.
+#[test]
+fn quitting_queues_the_page_for_the_next_launch() {
+    let reach: Box<Reach> = Box::new(|_, _, _| panic!("quitting reached for the network"));
+    let t = setup_with(Some(Direction::Automatic), reach);
+    // No check at the open: only quitting could reach.
+    t.config.lock().unwrap().check = Direction::Manual;
+    let mut reader = sync_reader(&t, 1);
+    present(&mut reader, 0);
+    present(&mut reader, 1);
+    reader.on_quit().unwrap();
+    assert!(t.service.wait_idle_for(Duration::from_secs(5)));
+    let pending = t.state().pending;
+    assert_eq!(pending.get("a").map(|l| l.position.0.as_str()), Some("page-1"));
+}
+
 /// Closing on the same page after an offline reading push still flushes what
 /// is pending and holds Wi-Fi under the Wi-Fi rule.
 #[test]
@@ -251,6 +274,6 @@ fn close_on_same_page_flushes_after_an_offline_reading_push() {
     reader.close().unwrap();
     t.service.wait_idle();
     assert_eq!(radio.calls(), ["wifi true"], "close holds Wi-Fi to flush");
-    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1"]);
+    assert_eq!(t.fake.requests(), ["GET a.epub", "PUT a.epub page-1", "GET a.epub"]);
     assert!(t.state().pending.is_empty());
 }

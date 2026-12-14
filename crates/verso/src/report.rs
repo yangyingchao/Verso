@@ -21,10 +21,25 @@ pub struct CrashNotice {
 }
 
 impl CrashNotice {
-    /// Display path relative to the Kindle's USB storage root.
+    /// Where the user finds the report over USB ([`shown_path`]).
     pub fn display_path(&self) -> String {
-        format!("verso/reports/{}", self.filename)
+        shown_path(&self.filename)
     }
+}
+
+/// The report `filename` as the user finds it over USB, from the root of
+/// the device's storage: `verso/reports/…` on the Kindle,
+/// `.adds/verso/reports/…` on the Kobo.
+pub fn shown_path(filename: &str) -> String {
+    shown_path_in(crate::platform::storage::paths(), filename)
+}
+
+/// [`shown_path`] with `paths`. Verso's folder outside the storage (the
+/// simulator's) shows as the Kindle's.
+fn shown_path_in(paths: &crate::platform::storage::DevicePaths, filename: &str) -> String {
+    let app = paths.storage.as_deref().and_then(|s| paths.app().strip_prefix(s).ok());
+    let app = app.map_or("verso".into(), |a| a.to_string_lossy());
+    format!("{app}/reports/{filename}")
 }
 
 /// Where crash and problem reports live (`<storage_root>/verso/reports`).
@@ -166,6 +181,14 @@ mod tests {
     }
 
     #[test]
+    fn report_paths_show_from_the_storage_root() {
+        let kobo = crate::platform::storage::kobo(Path::new("/mnt/onboard"));
+        assert_eq!(shown_path_in(&kobo, "crash-1.txt"), ".adds/verso/reports/crash-1.txt");
+        let outside = crate::platform::storage::DevicePaths { storage: None, ..kobo };
+        assert_eq!(shown_path_in(&outside, "crash-1.txt"), "verso/reports/crash-1.txt");
+    }
+
+    #[test]
     fn problem_report_has_all_sections_in_order_and_redacts_books() {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
@@ -175,6 +198,11 @@ mod tests {
         let prev = update.join("previous");
         fs::create_dir_all(&data).unwrap();
         fs::create_dir_all(&prev).unwrap();
+        let sleep = app.join("sleep");
+        fs::create_dir_all(sleep.join("Holiday Photos")).unwrap();
+        for name in ["a.JPG", "b.jpeg", "c.png", "d.webp", "._a.JPG", "Holiday Photos/e.jpg", "Holiday Photos/f.jpg"] {
+            fs::write(sleep.join(name), "").unwrap();
+        }
 
         fs::write(app.join("installed.json"), r#"{"format":1,"version":"0.1.0","dev":true,"components":[]}"#).unwrap();
         fs::write(
@@ -182,14 +210,37 @@ mod tests {
             r#"{
                 "tap_zones": "halves",
                 "library_folders": ["/mnt/us/documents", "/mnt/us/Secret Shelf"],
+                "catalog_folder": "/mnt/us/Secret Shelf/Downloads",
                 "page_flash": 6,
                 "hostname": "my-private-kindle",
                 "translate_provider": "deepl",
                 "deepl_api_key": "12345678-1234-1234-1234-1234567890ab:fx",
-                "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "other", "address": "http://sync.example.lan:3000", "username": "shelf-owner", "key": "0123456789abcdef0123456789abcdef"},
+                "progress_sync": {"on": true, "check": "manual", "send": "automatic", "check_on_open": true, "send_every": 15, "wifi": "battery_10", "preset": "other", "address": "http://sync.example.lan:3000", "username": "shelf-owner", "key": "0123456789abcdef0123456789abcdef", "matching": "filename", "send_details": {"book_orbit": false, "koreader": false, "crosspoint": true, "other": true}},
                 "orientation": "portrait",
                 "sleep_show": "pictures"
             }"#,
+        )
+        .unwrap();
+        // A catalogue with a Kavita-style key in its address, a username and
+        // password, and one whose address is short. catalogs.json is never
+        // copied into the report; its secrets are scrubbed from the logs.
+        // The extra catalogues are the regression cases for the secret
+        // scrubber: credentials holding quotes and backslashes (in the
+        // decoded, JSON-escaped and Debug-escaped spellings a log can
+        // take), a password that contains another secret (the longest
+        // match at a position must win), and a password holding a "}" that
+        // would break a regex-only scrubber out of its JSON value. The
+        // shortest credentials get their own test below, so their
+        // characters cannot rewrite this fixture's expected lines.
+        fs::write(
+            data.join("catalogs.json"),
+            r#"{"version":1,"catalogs":[
+                {"id":"home","name":"Home Shelf","url":"http://server.lan:8080/api/opds/SECRETKEY123","username":"shelf-keeper","password":"correct horse battery staple","preset":"kavita"},
+                {"id":"short","name":"Short","url":"http://h/opds","username":"ab","password":"xq7k","preset":""},
+                {"id":"special","name":"Special","url":"http://s/opds","username":"quo\"te","password":"back\\slash\"and\"quote","preset":""},
+                {"id":"nested","name":"Nested","url":"http://n/opds","username":"outer-user","password":"outer-user-secret","preset":""},
+                {"id":"bracey","name":"Bracey","url":"http://b/opds","username":"brace-user","password":"close}brace","preset":""}
+            ]}"#,
         )
         .unwrap();
         fs::write(prev.join("plan.txt"), "verso-plan\t1\nversion\t0.1.0\nfrom\t0.0.9\n").unwrap();
@@ -213,6 +264,7 @@ mod tests {
             "session frontlight: flIntensity=yes, currentAmberLevel=yes",
             "2026-11-22T08:00:01Z launcher: launched from library (waited 3 of 50 times for Home)",
             "2026-11-22T08:00:01Z launcher: pausing the Kindle UI",
+            "[2026-11-22T08:00:01.500Z INFO  verso] battery: launch percent=85 charging=false charge_now=1234000",
             "[2026-11-22T08:00:02.000Z INFO  verso] frame check 2.0 s after the launch frame: framebuffer intact",
             "[2026-11-22T08:00:03.000Z INFO  verso] screen: Library",
             "2026-11-22T08:00:04Z launcher: Verso ended: bye (code 0) (after 3s, 100B logged)",
@@ -275,6 +327,39 @@ mod tests {
                 "web app: refusing a name in /mnt/us/documents: not",
             ),
             ("File ABC_.epub_noname.571d7876.0.cr3 is not", "File <cache> is not"),
+            // crengine naming a book's insides: raw, %-encoded and bare names.
+            (
+                "[x ERROR crengine] Cannot open stream by name images/01. Secret Map - Frontispiece.jpg",
+                "[x ERROR crengine] Cannot open stream by name <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open stream by name images/01.%20Secret%20Map%20-%20Frontispiece.jpg",
+                "[x ERROR crengine] Cannot open stream by name <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open stream by name V01A%20-%20Front%20Cover.jpg",
+                "[x ERROR crengine] Cannot open stream by name <redacted>",
+            ),
+            (
+                "[x ERROR crengine prelayout] Cannot open stream by name revolution.jpg",
+                "[x ERROR crengine prelayout] Cannot open stream by name <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open archive file /mnt/us/documents/My Novels/Secret Book.zip",
+                "[x ERROR crengine] Cannot open archive file <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot read archive contents from OEBPS/content.opf",
+                "[x ERROR crengine] Cannot read archive contents from <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open archive file item stream chapter1.html",
+                "[x ERROR crengine] Cannot open archive file <redacted>",
+            ),
+            (
+                "[x ERROR crengine] Cannot open coverpage image from images/cover photo.jpg",
+                "[x ERROR crengine] Cannot open coverpage image from <redacted>",
+            ),
             // The device's name and addresses.
             ("mDNS: advertising my-private-kindle.local", "mDNS: advertising <redacted>"),
             (
@@ -293,6 +378,49 @@ mod tests {
                 "sync: shelf-owner at http://sync.example.lan:3000 key 0123456789abcdef0123456789abcdef",
                 "sync: <redacted> at <redacted> key <redacted>",
             ),
+            // So do catalogue addresses (with a Kavita key), usernames and
+            // passwords, at any length: a short address still holds a key,
+            // and a short username or password is still a credential. The
+            // second catalogue's 2-character username and 4-character
+            // password are scrubbed too.
+            (
+                "opds: shelf-keeper at http://server.lan:8080/api/opds/SECRETKEY123 pw correct horse battery staple",
+                "opds: <redacted> at <redacted> pw <redacted>",
+            ),
+            ("opds2: ab at http://h/opds xq7k", "opds2: <redacted> at <redacted> <redacted>"),
+            // Credentials holding quotes and backslashes, in every spelling
+            // a log line can take: decoded (raw bytes), JSON-escaped (as in
+            // a JSON fragment) and Rust-Debug-escaped (as in {:?}), plus the
+            // structural pass blanking a JSON value whatever it holds. The
+            // JSON form is the file's own text: "back\\slash\"and\"quote".
+            (r#"opds3: quo"te pw back\slash"and"quote raw"#, "opds3: <redacted> pw <redacted> raw"),
+            (
+                r#"opds4: {"username":"quo\"te","password":"back\\slash\"and\"quote"}"#,
+                r#"opds4: {"username":"<redacted>","password":"<redacted>"}"#,
+            ),
+            (
+                // Rust Debug of the same strings: the quote is \" too, the
+                // backslash is \\, and the whole thing sits inside quotes.
+                r#"opds5: "quo\"te" "back\\slash\"and\"quote""#,
+                r#"opds5: "<redacted>" "<redacted>""#,
+            ),
+            // A secret inside a longer secret: the longest match at the
+            // position wins, so "outer-user-secret" blanks as one.
+            ("opds6: login outer-user-secret done", "opds6: login <redacted> done"),
+            // A password holding "}": the structural scan respects the
+            // string boundary, so the value blanks whole and the JSON
+            // after it stays readable.
+            (r#"opds7: {"password":"close}brace","name":"kept"}"#, r#"opds7: {"password":"<redacted>","name":"kept"}"#),
+            // Malformed JSON: an unterminated value ends the structural
+            // scan instead of looping, the rest of the line passes
+            // through the structural pass untouched (the plain scan finds
+            // no stored secret in it), and a later well-formed value on
+            // its own line still blanks.
+            (
+                r#"opds8: {"password":"unterminated tail with no stored secret in it"#,
+                r#"opds8: {"password":"unterminated tail with no stored secret in it"#,
+            ),
+            (r#"opds9: {"password":"xq7k"} tail"#, r#"opds9: {"password":"<redacted>"} tail"#),
             // Markdown (.md and .markdown) book paths and cache files.
             ("opened /mnt/us/documents/Field Notes.md: parse 3 ms", "opened <book 22>: parse 3 ms"),
             ("opened /mnt/us/documents/Long Essay.markdown: parse 5 ms", "opened <book 23>: parse 5 ms"),
@@ -358,8 +486,13 @@ mod tests {
 
         // The summary has the sessions' key lines and nothing else.
         let summary: Vec<_> = text[sessions..s1].lines().filter(|l| !l.is_empty()).skip(1).collect();
-        assert_eq!(summary.len(), 3, "{summary:?}");
-        for (line, part) in summary.iter().zip(["launched from library", "frame check", "Verso ended: bye"]) {
+        assert_eq!(summary.len(), 4, "{summary:?}");
+        for (line, part) in summary.iter().zip([
+            "launched from library",
+            "battery: launch percent=85 charging=false charge_now=1234000",
+            "frame check",
+            "Verso ended: bye",
+        ]) {
             assert!(line.contains(part), "{line}");
         }
 
@@ -369,11 +502,19 @@ mod tests {
         assert!(text.contains("tap_zones: \"halves\""));
         assert!(text.contains("page_flash: 6"));
         assert!(text.contains("sleep_show: \"pictures\""));
+        // The sleep folder as counts, without its names.
+        assert!(
+            text.contains(
+                "Sleep folder (counts only): 2 JPEG, 1 PNG, 1 other; 1 dotfile(s); 1 subfolder(s) holding 2 file(s)"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("Holiday"), "{text}");
         assert!(text.contains("translate_provider: \"deepl\""));
         assert!(text.contains("deepl_api_key: <redacted>"));
         assert!(
             text.contains(
-                r#"progress_sync: {"on": true, "check": "manual", "send": "automatic", "send_every": 15, "wifi": "battery_10", "preset": "other"} (address, username and key redacted)"#
+                r#"progress_sync: {"on": true, "check": "manual", "send": "automatic", "send_every": 15, "wifi": "battery_10", "preset": "other", "matching": "filename", "send_details": true} (address, username and key redacted)"#
             ),
             "{text}"
         );
@@ -383,6 +524,11 @@ mod tests {
         assert!(!text.contains("12345678-1234-1234-1234-1234567890ab"), "DeepL API key leaked into report:\n{text}");
         assert!(!text.contains("99999999-aaaa-bbbb"), "DeepL-Auth-Key header leaked into report:\n{text}");
         assert!(!text.contains("Secret Shelf"), "library folder leaked into report:\n{text}");
+        assert!(!text.contains("catalog_folder"), "catalogue folder leaked into report:\n{text}");
+        assert!(!text.contains("Downloads"), "catalogue folder leaked into report:\n{text}");
+        for secret in ["SECRETKEY123", "shelf-keeper", "correct horse battery", "Home Shelf"] {
+            assert!(!text.contains(secret), "catalogue secret leaked into report:\n{text}");
+        }
         assert!(!text.contains("my-private-kindle"), "hostname leaked into report");
 
         // 3. Update state present.
@@ -437,6 +583,230 @@ mod tests {
         let raw_log = fs::read_to_string(app.join("verso.log")).unwrap();
         assert!(raw_log.contains("The Hobbit.epub"));
         assert!(raw_log.contains("Война и мир.epub"));
+    }
+
+    #[test]
+    fn short_credentials_neither_loop_nor_break_storage_paths() {
+        // Regression: a 1-character password ("a") looped forever in the
+        // old per-secret loop -- its replacement "<redacted>" contains an
+        // "a", which matched again and again. A username of "us" scrubbed
+        // first broke every /mnt/us path into /mnt/<redacted>. Both must
+        // now terminate promptly and scrub where they stand. The plain
+        // scan is deliberately indiscriminate about a 1-2 character
+        // match: with the password "a" it blanks that letter inside
+        // ordinary words too ("parse" loses its "a"). That is the
+        // documented cost of keeping every credential at any length, and
+        // it is contained: the structural pass runs first (a JSON value
+        // blanks whole), generated placeholders are never matched, and
+        // paths are recognised before the plain scan, so a book path
+        // stays exactly one <book N> token and a bare folder stays the
+        // folder, its "us" blanked in place rather than promoted into a
+        // different path. Separate fixture, so these characters cannot
+        // rewrite the main test's expected lines.
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let app = root.join("verso");
+        let data = app.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(app.join("installed.json"), r#"{"format":1,"version":"0.1.0","dev":true,"components":[]}"#).unwrap();
+        fs::write(data.join("settings.json"), r#"{"library_folders":["/mnt/us/documents"]}"#).unwrap();
+        fs::write(
+            data.join("catalogs.json"),
+            r#"{"version":1,"catalogs":[{"id":"tiny","name":"Tiny","url":"http://t/opds","username":"us","password":"a","preset":""}]}"#,
+        )
+        .unwrap();
+        let log = [
+            // The 1-character password and the 2-character username in
+            // prose: each occurrence blanks where it stands.
+            "tiny creds user us pw a end",
+            // A book path: recognised (and numbered) before the plain
+            // scan, so it is one token whatever its name holds -- the
+            // "a" in "Name" and the "us" in the path never split it.
+            "deleted /mnt/us/documents/Name With a Cat.epub",
+            // A bare library folder: kept as the folder, its "us" blanked
+            // in place by the plain scan (the documented cost of keeping
+            // every credential at any length) -- never broken into a
+            // different path.
+            "Couldn't read /mnt/us/documents: Denied (os error 13)",
+            "opened /mnt/us/documents/Plain.epub: parse 1 ms",
+            // A JSON fragment: structured values blank whole.
+            r#"{"username":"us","password":"a"}"#,
+            "auth us for /mnt/us/documents/Plain.epub pw a",
+        ]
+        .join("\n");
+        fs::write(app.join("verso.log"), format!("{log}\n")).unwrap();
+
+        let out_file = root.join("out-report.txt");
+        let rep = Command::new("sh")
+            .arg(script_path())
+            .args(["report", "--output", out_file.to_str().unwrap()])
+            .env("VERSO_STORAGE_ROOT", root)
+            .env("VERSO_DATA", &data)
+            .env("VERSO_COLLECTOR", write_fake_collector(root))
+            .output()
+            .unwrap();
+        // Reaching here at all (promptly, with a success status) is half
+        // the regression: the old loop never finished.
+        assert!(rep.status.success(), "{}", String::from_utf8_lossy(&rep.stderr));
+        let text = fs::read_to_string(&out_file).unwrap();
+        // No credential survives in its own right: every "a" and "us" the
+        // scan could reach is blanked, and paths ran before it, so a book
+        // path is still exactly one <book N> token.
+        assert!(text.contains("deleted <book 1>"), "one book, un-split:\n{text}");
+        assert!(text.contains("opened <book 2>"), "{text}");
+        // The JSON keys themselves lose their "a"s to the plain scan, so
+        // assert on the values: blanked whole by the structural pass, no
+        // credential text survives between the quotes.
+        assert!(
+            text.contains(r#"":"<redacted>",""#) && text.contains(r#"":"<redacted>""#),
+            "structural values blank whole:\n{text}"
+        );
+        assert!(text.contains("pw <redacted> end"), "{text}");
+        assert!(!text.contains("user us pw a"), "prose credentials scrubbed:\n{text}");
+        // A bare folder keeps its shape ("/mnt/.../documents"), only its
+        // "us" blanked in place.
+        assert!(text.contains("/mnt/<redacted>/documents: Denied"), "{text}");
+        assert!(!text.contains("/mnt/us/documents"), "{text}");
+        // The loop regression, pinned exactly: with password "a" the old
+        // loop spun on the "a" inside its own "<redacted>". Here every
+        // generated placeholder survives whole -- had the scan rescanned
+        // one, its "a" would have been eaten and the text would not
+        // contain "<redacted>" intact next to the book tokens.
+        assert!(text.contains("<book 1>"), "{text}");
+        assert!(text.contains("<redacted>"), "{text}");
+        assert!(!text.contains("<redacted>dacted>"), "a placeholder was rescanned:\n{text}");
+    }
+
+    #[test]
+    fn large_catalogues_do_not_break_the_report_log() {
+        // Regression: 50 in-limit catalogues expand to ~141 KiB of secret
+        // spellings, over the 128 KiB limit on one environment string.
+        // Passing them to awk that way stopped awk starting ("Argument
+        // list too long") and left the report's log section empty -- the
+        // report still "succeeded", minus the one section a problem
+        // report exists for. Secrets now travel on the redactor's stdin,
+        // framed ahead of the log itself; there is no limit on their
+        // total size, and the log is always present and redacted.
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let app = root.join("verso");
+        let data = app.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(app.join("installed.json"), r#"{"format":1,"version":"0.1.0","dev":true,"components":[]}"#).unwrap();
+        fs::write(data.join("settings.json"), r#"{"library_folders":["/mnt/us/documents"]}"#).unwrap();
+        // Each field at its limit: a 1,024-byte address holding a key, a
+        // 256-byte username, and a password of 255 z's plus a quote (256
+        // bytes decoded; its JSON- and Debug-escaped spellings, with the
+        // quote escaped, are longer still).
+        let password_json = format!("{}\\\"", "z".repeat(255));
+        let password = format!("{}\"", "z".repeat(255));
+        let escaped = format!("{}\\\"", "z".repeat(255));
+        let catalogs: Vec<String> = (0..50)
+            .map(|i| {
+                format!(
+                    r##"{{"id":"c{i}","name":"C{i}","url":"https://host/{i}/{}","username":"{}","password":"{}","preset":""}}"##,
+                    "x".repeat(1008),
+                    "y".repeat(256),
+                    password_json,
+                )
+            })
+            .collect();
+        fs::write(data.join("catalogs.json"), format!(r#"{{"version":1,"catalogs":[{}]}}"#, catalogs.join(",")))
+            .unwrap();
+        let log = [
+            "hello log line with https://host/0/ and end".to_owned(),
+            format!("opds pw {password} tail"),
+            format!("opds pw2 {escaped} tail"),
+            "unrelated line that should pass through unchanged".to_owned(),
+            "deleted /mnt/us/documents/Some Book.epub".to_owned(),
+        ]
+        .join("\n");
+        fs::write(app.join("verso.log"), format!("{log}\n")).unwrap();
+
+        let out_file = root.join("out-report.txt");
+        let rep = Command::new("sh")
+            .arg(script_path())
+            .args(["report", "--output", out_file.to_str().unwrap()])
+            .env("VERSO_STORAGE_ROOT", root)
+            .env("VERSO_DATA", &data)
+            .env("VERSO_COLLECTOR", write_fake_collector(root))
+            .output()
+            .unwrap();
+        assert!(rep.status.success(), "{}", String::from_utf8_lossy(&rep.stderr));
+        let text = fs::read_to_string(&out_file).unwrap();
+        // The log section is there, in full...
+        assert!(text.contains("hello log line with https://host/0/ and end"), "{text}");
+        assert!(text.contains("unrelated line that should pass through unchanged"), "{text}");
+        assert!(text.contains("deleted <book 1>"), "{text}");
+        // ...and every secret spelling is scrubbed from it.
+        assert!(text.contains("opds pw <redacted> tail"), "{text}");
+        assert!(text.contains("opds pw2 <redacted> tail"), "{text}");
+        assert!(!text.contains(&"z".repeat(20)), "password leaked:\n{text}");
+        assert!(!text.contains(&"x".repeat(20)), "address leaked:\n{text}");
+        assert!(!text.contains("verso-redact-header-end"), "framing leaked into the report:\n{text}");
+    }
+
+    #[test]
+    fn secret_extraction_decodes_hex_escapes_and_the_scan_handles_odd_secrets() {
+        // Regressions around the secrets' own shapes, through the same
+        // stdin framing as above (the plan, Decision: report.sh scrubs
+        // catalogue secrets...):
+        // - hexval turned \uXXXX escapes with a-f digits into negative
+        //   code points (awk converts a letter to 0, so the old
+        //   arithmetic gave -87 for "a"): a password stored as
+        //   `abcdef` must still be recognised.
+        // - A decoded secret holding a newline arrives as physical
+        //   lines; its JSON-escaped spelling is what a log line holds.
+        // - Secrets that look like generated placeholders, or are
+        //   purely numeric, obscure nothing and loop on nothing.
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let app = root.join("verso");
+        let data = app.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(app.join("installed.json"), r#"{"format":1,"version":"0.1.0","dev":true,"components":[]}"#).unwrap();
+        fs::write(data.join("settings.json"), r#"{"library_folders":["/mnt/us/documents"]}"#).unwrap();
+        fs::write(
+            data.join("catalogs.json"),
+            concat!(
+                r#"{"version":1,"catalogs":["#,
+                r#"{"id":"hex","name":"Hex","url":"http://h/opds","username":"u\u0061ser","password":"\u0061bcdef","preset":""},"#,
+                r#"{"id":"nl","name":"Nl","url":"http://n/opds","username":"nl-user","password":"line1\nline2","preset":""},"#,
+                r#"{"id":"ph","name":"Ph","url":"http://p/opds","username":"ph-user","password":"<redacted>","preset":""},"#,
+                r#"{"id":"num","name":"Num","url":"http://m/opds","username":"007","password":"7","preset":""}"#,
+                r#"]}"#,
+            ),
+        )
+        .unwrap();
+        let log = [
+            "pw abcdef and user uaser end",
+            r"json line1\nline2 here",
+            "x <redacted> y book z",
+            "code 007 and 7 end",
+            "deleted /mnt/us/documents/Novel.epub",
+        ]
+        .join("\n");
+        fs::write(app.join("verso.log"), format!("{log}\n")).unwrap();
+
+        let out_file = root.join("out-report.txt");
+        let rep = Command::new("sh")
+            .arg(script_path())
+            .args(["report", "--output", out_file.to_str().unwrap()])
+            .env("VERSO_STORAGE_ROOT", root)
+            .env("VERSO_DATA", &data)
+            .env("VERSO_COLLECTOR", write_fake_collector(root))
+            .output()
+            .unwrap();
+        assert!(rep.status.success(), "{}", String::from_utf8_lossy(&rep.stderr));
+        let text = fs::read_to_string(&out_file).unwrap();
+        assert!(text.contains("pw <redacted> and user <redacted> end"), "{text}");
+        assert!(text.contains(r"json <redacted> here"), "{text}");
+        // The word "book" is not itself a secret here and stays; the
+        // generated-looking placeholder in the original line is copied
+        // through whole, neither matched nor looped on.
+        assert!(text.contains("x <redacted> y book z"), "{text}");
+        assert!(text.contains("code <redacted> and <redacted> end"), "{text}");
+        assert!(text.contains("deleted <book 1>"), "{text}");
     }
 
     #[test]
@@ -545,6 +915,24 @@ mod tests {
         assert!(leg_text.contains("Kindle model: Kindle Paperwhite 2 (2013) (code 17, id=0x17)"), "{leg_text}");
         assert!(leg_text.contains("Kindle firmware: Kindle 5.18.5.0.1\n"), "{leg_text}");
         assert!(!leg_text.contains("987654321012"), "legacy serial digits leaked:\n{leg_text}");
+
+        // A Kobo: model from the version file's last three characters, no Kindle lines, no serial.
+        let kobo_version = root.join("kobo-version");
+        fs::write(&kobo_version, "N4181234567890,4.9.77,4.46.23852,4.9.77,4.9.77,00000000-0000-0000-0000-000000000391")
+            .unwrap();
+        let kobo_out = Command::new("sh")
+            .arg(&collector)
+            .arg("--identity")
+            .env("VERSO_KOBO_VERSION_FILE", &kobo_version)
+            .env("VERSO_USID_FILE", &usid)
+            .output()
+            .unwrap();
+        let kobo_text = String::from_utf8_lossy(&kobo_out.stdout);
+        assert!(
+            kobo_text.contains("Kobo model: Kobo Clara BW (2024) (id 391)\nKobo firmware: 4.46.23852\n"),
+            "{kobo_text}"
+        );
+        assert!(!kobo_text.contains("Kindle") && !kobo_text.contains("1234567890"), "{kobo_text}");
         fs::write(&pv, "Kindle 5.18.2.1.1 (4358970010)\n").unwrap();
 
         // Crash report embeds Installed version + Device identity even with no session header.

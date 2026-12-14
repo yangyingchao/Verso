@@ -59,6 +59,9 @@ pub struct Device {
     /// code, and a phase shown without starting anything.
     pub display_port: Option<u16>,
     pub code: Option<String>,
+    /// Simulator captures: `code=none` turns the code off for the session,
+    /// whatever the saved setting says.
+    pub require_code: Option<bool>,
     pub forced: Option<Phase>,
     /// The activity list to start with.
     pub activity: Vec<Activity>,
@@ -71,16 +74,16 @@ impl Device {
     /// This device, or the desktop simulator. Verso's data folder stands in
     /// for user storage where the device has none.
     pub fn current(store: &Store) -> Device {
-        #[cfg(feature = "kindle")]
+        #[cfg(any(feature = "kindle", feature = "kobo"))]
         {
             device(store.root(), store.wifi())
         }
-        #[cfg(not(feature = "kindle"))]
+        #[cfg(not(any(feature = "kindle", feature = "kobo")))]
         simulator(store.root(), &std::env::var("VERSO_SIM_TRANSFER").unwrap_or_default())
     }
 }
 
-#[cfg(feature = "kindle")]
+#[cfg(any(feature = "kindle", feature = "kobo"))]
 fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
     use crate::platform::{awake, firewall, mdns};
     const PORT: u16 = 80;
@@ -108,6 +111,7 @@ fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
         idle: IDLE,
         display_port: None,
         code: None,
+        require_code: None,
         forced: None,
         activity: Vec::new(),
         edited: false,
@@ -117,11 +121,12 @@ fn device(data: PathBuf, wifi: Arc<wifi::Keeper>) -> Device {
 /// The simulator serves on 127.0.0.1:8080 (VERSO_TRANSFER_PORT), with no
 /// firewall and Wi-Fi of its own, with Automatic mode off. VERSO_SIM_TRANSFER, a comma-separated list, sets it
 /// up for captures: `kindle` shows a Kindle's address and name, `code=NNNN`
-/// fixes the code, `activity` fills the list, `wifi-off` starts with Wi-Fi
+/// fixes the code, `code=none` turns the code off for the session,
+/// `activity` fills the list, `wifi-off` starts with Wi-Fi
 /// off, `edited` counts Verso's data as edited (the Restart sheet), and
 /// `phase=starting|waiting|no-network|idle|slept|no-wifi|port` shows that
 /// state without starting anything.
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 pub fn simulator(storage: PathBuf, options: &str) -> Device {
     let has = |name: &str| options.split(',').any(|o| o.trim() == name);
     let value = |name: &str| options.split(',').find_map(|o| o.trim().strip_prefix(name)?.strip_prefix('='));
@@ -159,14 +164,15 @@ pub fn simulator(storage: PathBuf, options: &str) -> Device {
         network_wait: NETWORK_WAIT,
         idle: IDLE,
         display_port: kindle_like.then_some(80),
-        code: value("code").map(str::to_owned),
+        code: value("code").filter(|c| *c != "none").map(str::to_owned),
+        require_code: (value("code") == Some("none")).then_some(false),
         forced,
         activity: if has("activity") { sample_activity() } else { Vec::new() },
         edited: has("edited"),
     }
 }
 
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 mod sim {
     use crate::platform::wifi::{self, Link};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -191,7 +197,7 @@ mod sim {
 }
 
 /// What a few minutes of use look like, for captures.
-#[cfg(not(feature = "kindle"))]
+#[cfg(not(any(feature = "kindle", feature = "kobo")))]
 fn sample_activity() -> Vec<Activity> {
     let received = |name: &str, folder: &str| Activity::Received { name: name.into(), folder: folder.into() };
     vec![
@@ -336,6 +342,7 @@ pub mod fake {
             idle: Duration::from_millis(400),
             display_port: None,
             code: None,
+            require_code: None,
             forced: None,
             activity: Vec::new(),
             edited: false,

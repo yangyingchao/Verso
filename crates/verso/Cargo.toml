@@ -50,21 +50,37 @@ pulldown-cmark = { version = "0.13", default-features = false }
 unicode-normalization = { workspace = true }
 caseless = { workspace = true }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
+# Percent-encoding for OPDS hrefs and search queries (already brought in by ureq;
+# named here so the OPDS resolver doesn't need the `url` crate's IDNA tables).
+percent-encoding = "2"
 verso-update = { path = "../verso-update", default-features = false }
 # Text files without a BOM or valid UTF-8: Mozilla's detector guesses the
 # legacy encoding (windows-1251, KOI8-R, …) and encoding_rs decodes it.
 chardetng = "1.0.0"
 encoding_rs = "0.8"
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
+unic-langid = "0.9.6"
 
 [features]
 default = ["desktop"]
 # Desktop simulator: runs natively in a window.
 desktop = ["dep:winit", "dep:softbuffer", "env_logger/auto-color"]
 # Kindle backend: FBInk display + raw evdev input.
-kindle = ["dep:fbink-sys"]
+kindle = ["dep:fbink-sys", "fbink-sys/kindle"]
+# Kobo backend (in progress): FBInk built for Kobo.
+kobo = ["dep:fbink-sys", "fbink-sys/kobo"]
+
+[build-dependencies]
+# build.rs checks every locales/*.ftl, so a broken translation fails the build
+# instead of panicking at startup.
+fluent-syntax = "0.12.0"
+unic-langid = "0.9.6"
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# Tests sign release zips with a key made for the run.
+minisign = "0.11"
 # Tests write small word-form packs with the builder.
 verso-wordforms = { path = "../verso-wordforms", features = ["build"] }
 # Tests build dictionary packs with the builder.
@@ -73,3 +89,4 @@ verso-dict = { path = "../verso-dict", features = ["build"] }
 verso-update = { path = "../verso-update", features = ["release"] }
 # Tests compress .tar.bz2 dictionary archives; the app only decodes them.
 bzip2 = "0.6.1"
+tear-pbt = { git = "https://github.com/anomalyco/tear" }

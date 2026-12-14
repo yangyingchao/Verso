@@ -1,6 +1,7 @@
 //! Shared helpers for the top drawer tests: drawers, taps, network states
 //! and `FakeNet`, which `app/drawer.rs` also uses. The tests are in `tests/`.
 
+use super::layout::MIN_ROW_TILE_MM;
 use super::*;
 use crate::geom::Point;
 use crate::gfx::Canvas;
@@ -55,6 +56,7 @@ fn drawer(net: NetState) -> (Theme, TopDrawer) {
         LEGACY_DRAWER_TILES.to_vec(),
         None,
         Instant::now(),
+        crate::i18n::L10n::english(),
     );
     (t, d)
 }

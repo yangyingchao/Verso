@@ -33,6 +33,69 @@ fn catalog_without_a_query_lists_dictionaries_and_sources() {
 }
 
 #[test]
+fn deleting_a_native_dictionary_removes_its_files_cache_and_set_entries() {
+    let f = Fixture::new();
+    install(&f.join("dictionaries/nested/n.ifo"), "Native", "word");
+    install(&f.join("ext/e.ifo"), "External", "word");
+    f.store.save_dictionary_folders(&[f.join("ext")]).unwrap();
+    // The native dictionary is searched, so its index cache is built.
+    assert!(matches!(f.lookup("word").state, Some(State::Definition { .. })));
+    let indexes = || {
+        fs::read_dir(f.store.dictionary_cache())
+            .map(|r| r.flatten().filter(|e| e.path().extension().is_some_and(|e| e == "index")).count())
+            .unwrap_or(0)
+    };
+    assert_eq!(indexes(), 2, "both searched dictionaries built an index");
+    edit(&f.worker, Edit::Create { id: "bits".into(), name: "Bits".into() });
+    let reply = f.catalog();
+    assert!(reply.sets.iter().any(|s| s.id == "bits" && s.dictionaries.iter().any(|p| p.id == "nested/n.ifo")));
+
+    // An external dictionary refuses, and nothing changes.
+    let external = f.join("ext/e.ifo").to_string_lossy().into_owned();
+    let refused = wait_client(&f.worker, f.worker.delete(DEFAULT, &external));
+    assert_eq!(refused.change_error, Some(DeleteError::NotNative.text(f.store.l10n())));
+    assert!(f.join("ext/e.ifo").is_file());
+
+    // Deleting from another set's page replies with that set applied.
+    let reply = wait_client(&f.worker, f.worker.delete("bits", "nested/n.ifo"));
+    assert!(reply.change_error.is_none(), "{:?}", reply.change_error);
+    assert_eq!(reply.active_set, "bits");
+    assert!(reply.dictionaries.iter().any(|d| d.id == external && d.disabled), "{:?}", reply.dictionaries);
+    assert!(!f.join("dictionaries/nested/n.ifo").exists(), "its files are gone");
+    assert!(!f.join("dictionaries/nested").exists(), "its emptied folder is pruned");
+    assert_eq!(indexes(), 1, "its index cache is gone; the external dictionary's stays");
+    assert!(reply.dictionaries.iter().all(|d| d.id != "nested/n.ifo"), "{:?}", reply.dictionaries);
+    assert!(reply.sets.iter().all(|s| s.dictionaries.iter().all(|p| p.id != "nested/n.ifo")), "{:?}", reply.sets);
+    let saved = fs::read_to_string(f.store.dictionary_preferences()).unwrap();
+    assert!(!saved.contains("nested/n.ifo"), "{saved}");
+}
+
+#[test]
+fn a_failed_file_removal_leaves_the_dictionary_listed_to_delete_again() {
+    let f = Fixture::new();
+    install(&f.join("dictionaries/n.ifo"), "Native", "word");
+    // A directory where the .idx file belongs can't be removed as a file.
+    // The .ifo goes last, so the dictionary stays listed (with an error)
+    // instead of vanishing with hidden leftovers behind.
+    fs::remove_file(f.join("dictionaries/n.idx")).unwrap();
+    fs::create_dir(f.join("dictionaries/n.idx")).unwrap();
+    let refused = wait_client(&f.worker, f.worker.delete(DEFAULT, "n.ifo"));
+    assert!(refused.change_error.is_some(), "{:?}", refused.change_error);
+    assert!(f.join("dictionaries/n.ifo").is_file(), "the .ifo stays, so the dictionary stays listed");
+    assert!(
+        refused.dictionaries.iter().any(|d| d.id == "n.ifo"),
+        "still listed after the failed delete: {:?}",
+        refused.dictionaries
+    );
+    // Clearing the blocker lets the same delete finish.
+    fs::remove_dir(f.join("dictionaries/n.idx")).unwrap();
+    fs::write(f.join("dictionaries/n.idx"), b"").unwrap();
+    let reply = wait_client(&f.worker, f.worker.delete(DEFAULT, "n.ifo"));
+    assert!(reply.change_error.is_none(), "{:?}", reply.change_error);
+    assert!(reply.dictionaries.iter().all(|d| d.id != "n.ifo"), "{:?}", reply.dictionaries);
+}
+
+#[test]
 fn source_problems_are_warnings_next_to_working_lookups() {
     let f = Fixture::new();
     install(&f.join("dictionaries/n.ifo"), "Native", "word");
@@ -47,10 +110,14 @@ fn source_problems_are_warnings_next_to_working_lookups() {
         matches!(&reply.state, Some(State::Definition { entries: t, .. }) if t.iter().any(|e| e.blocks.iter().any(|b| b.text.contains("Native text"))))
     );
     assert!(reply.dictionaries.iter().any(|d| d.name == "broken" && d.error.is_some()), "broken stays listed");
-    assert!(reply.warnings[0].contains("gone") && reply.warnings[0].contains("not available"));
+    let english = |w: &Warning| w.text(L10n::english());
+    assert!(english(&reply.warnings[0]).contains("gone") && english(&reply.warnings[0]).contains("not available"));
+    // The screen words it in its own language, so a switch shows the new one.
+    let russian = reply.warnings[0].text(crate::i18n::locale("ru"));
+    assert!(russian.contains("gone") && russian != english(&reply.warnings[0]), "{russian}");
     if !readable {
         assert_eq!(reply.warnings.len(), 2);
-        assert!(reply.warnings[1].contains("locked"), "{:?}", reply.warnings);
+        assert!(english(&reply.warnings[1]).contains("locked"), "{:?}", reply.warnings);
     }
 
     // An invalid configuration is a warning; the native folder still works.
@@ -58,7 +125,7 @@ fn source_problems_are_warnings_next_to_working_lookups() {
     let reply = f.reply(f.worker.lookup("word".into(), true)).0;
     assert!(matches!(reply.state, Some(State::Definition { .. })));
     assert_eq!(reply.sources.len(), 2, "Verso's folder and Downloads");
-    assert!(reply.warnings[0].contains("only Verso's folder"), "{:?}", reply.warnings);
+    assert!(english(&reply.warnings[0]).contains("only Verso's folder"), "{:?}", reply.warnings);
 
     // Only broken sources: Missing, with the reasons alongside.
     fs::remove_dir_all(f.store.dictionary_dir()).unwrap();
@@ -209,7 +276,7 @@ fn worker_forms_exceptions_possessives_function_words_and_non_english_exact() {
         let reply = f.lookup(query);
         let Some(State::Definition { entries, base_forms }) = reply.state else { panic!("no forms for {query}") };
         assert_eq!(entries.iter().map(|e| e.headword.as_str()).collect::<Vec<_>>(), expected, "{query}");
-        assert_eq!(base_forms, Some(BaseForms { query: query.into(), count: expected.len() }));
+        assert_eq!(base_forms, Some(BaseForms { query: query.into(), count: expected.len(), parts: false }));
     }
     for query in ["zzqxyings", "his", "against", "this", "two words"] {
         assert_eq!(f.lookup(query).state, Some(State::NoResult), "{query}");
@@ -431,6 +498,12 @@ fn cancellation_at_any_point_marks_no_errors() {
     let f = Fixture::new();
     install(&f.join("dictionaries/a.ifo"), "A", "other");
     install(&f.join("dictionaries/b.ifo"), "B", "thunder");
+    install_entries(
+        &f.join("dictionaries/c.ifo"),
+        "C",
+        &[("研究", "research"), ("研究生", "graduate student"), ("生命", "life")],
+        &[],
+    );
     let mut inner = inner(&f);
     // Cancel at the nth check, through index building, exact and forms, the
     // dictionary switches and every base-form candidate, until one completes.
@@ -451,6 +524,33 @@ fn cancellation_at_any_point_marks_no_errors() {
         }
         if let State::Definition { base_forms, .. } = state {
             assert!(base_forms.is_some(), "cancelled at check {n}");
+        }
+        assert!(inner.catalog.dictionaries.iter().all(|d| d.error.is_none()), "cancelled at check {n}");
+    }
+    // The same sweep through an all-Han window's split (dictionary C), which
+    // probes many spans per dictionary: cancelling during the split must
+    // likewise mark no dictionary failed.
+    let text: Vec<std::ops::Range<usize>> = (0..4).map(|i| i * "研".len()..(i + 1) * "研".len()).collect();
+    let context = ContextWindow { text: "研究生命".into(), units: text, anchor: 2 };
+    let query = context.text[context.units[context.anchor].clone()].to_owned();
+    for n in 0.. {
+        assert!(n < 5000, "the split lookup never completed");
+        let checks = Cell::new(0);
+        let current = || {
+            checks.set(checks.get() + 1);
+            checks.get() <= n
+        };
+        let mailbox = Arc::new(Mailbox {
+            result: Mutex::new(None),
+            ready: Condvar::new(),
+            session: Mutex::new(None),
+            latest: AtomicU64::new(0),
+            waker: Waker::new(|| {}),
+        });
+        let request = Request { id: 0, mailbox: mailbox.clone(), revision: 0 };
+        inner.lookup_session(&request, &query, "zh", Some(&context), &current);
+        if checks.get() <= n {
+            break;
         }
         assert!(inner.catalog.dictionaries.iter().all(|d| d.error.is_none()), "cancelled at check {n}");
     }

@@ -11,20 +11,21 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("jump-back");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let entry = |title: &str, page: usize| TocEntry {
         title: title.into(),
         level: 1,
         page,
         position: Position(format!("page-{page}")),
+        y: None,
     };
-    r.toc = vec![entry("One", 0), entry("Nine", 9)];
+    r.toc = vec![entry("One", 0), entry("Nine", 9)].into();
     r.shown = Some(test_page(1, 3));
     r.target = 3;
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut draw = |r: &mut Reader| {
         let mut hints = vec![];
-        r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+        r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
         r.back_rect
     };
     // The book thread locates the latest jump and sends its page.
@@ -53,8 +54,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     arrive(&mut r, 9);
     assert_eq!(r.back_label(), "Back to p. 4 · One");
     // In Book pages mode, the pill uses the book label, or falls back before the first marker.
-    r.page_map =
-        PageMap { publisher: true, entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 3 }] };
+    r.page_map = PageMap { entries: vec![crate::document::PageMapEntry { label: "12".into(), page: 3 }] };
     r.settings.page_numbers = Some(crate::page_layout::PageNumbers::Book);
     assert_eq!(r.back_label(), "Back to p. 12 · One");
     r.page_map.entries[0].page = 5;
@@ -94,7 +94,7 @@ fn jumps_offer_one_tap_back_until_the_next_page_turn() {
     // Search hits keep their own Return on the search bar.
     test_cx(&theme, |cx| r.jump_away(None, Position("page-9".into()), cx));
     arrive(&mut r, 9);
-    r.search_bar = Some(SearchBar::new(&theme, r.screen));
+    r.search_bar = Some(SearchBar::new(&theme, r.screen, L10n::default()));
     assert!(draw(&mut r).is_empty());
 }
 
@@ -106,7 +106,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     let theme = Theme::for_dpi(150);
     let (mut r, commands) = test_reader("footnotes");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     let mut page = (*test_page(1, 3)).clone();
     page.links = vec![(4, Rect::new(200, 300, 10, 12)), (7, Rect::new(100, 500, 200, 20))];
     let linked = Arc::new(page);
@@ -148,7 +148,7 @@ fn a_footnote_marker_opens_its_note_and_other_links_jump() {
     assert_eq!(r.target, 3, "the reading position stays");
     let (mut canvas, mut text, mut icons) = (Canvas::new(600, 800), TextRenderer::new(), IconRenderer::default());
     let mut hints = vec![];
-    r.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
+    r.draw(&mut DrawCx::english(&mut canvas, &mut text, &mut icons, &theme, &mut hints));
 
     // Go to note jumps there and offers the way back.
     let Overlay::Footnote(sheet) = &r.overlay else { unreachable!() };
@@ -192,7 +192,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
     let theme = Theme::for_dpi(150); // 8 mm is 47 px
     let (mut r, commands) = test_reader("image-viewer");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 3;
     let mut page = (*test_page(1, 3)).clone();
     let (picture, icon, strip) =
@@ -212,6 +212,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
             swipe: &mut None,
             battery: None,
             dark: false,
+            l10n: L10n::default(),
         };
         for g in gestures {
             r.on_gesture(*g, &mut cx);
@@ -268,6 +269,7 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
         swipe: &mut None,
         battery: None,
         dark: false,
+        l10n: L10n::default(),
     };
     r.receive(Reply::Image { request, result: image() }, &mut cx);
     assert_eq!(cx_forced, clean);
@@ -286,10 +288,41 @@ fn holding_a_picture_opens_the_viewer_before_text_selection() {
 }
 
 #[test]
+fn dropped_prefetches_are_asked_for_again_when_needed() {
+    let (mut r, commands) = test_reader("prefetch-dropped");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.target = 5;
+    r.shown = Some(test_page(1, 5));
+    r.cache.insert(test_page(1, 5), (5, 0));
+    assert!(r.cache.request(4, 0) && r.cache.request(6, 0));
+    test_cx(&Theme::for_dpi(150), |cx| {
+        // A neighbour of the page on screen: prefetched again at once.
+        r.receive(Reply::PrefetchDropped { generation: 1, number: 4, part: 0 }, cx);
+        assert!(matches!(commands.try_recv(), Ok(Command::Page { number: 4, prefetch: true, .. })));
+        assert!(commands.try_recv().is_err());
+        // Turned to while on its way: it is asked for at once, as a turn.
+        r.go(6, cx);
+        assert!(commands.try_iter().next().is_none(), "page 6 is on its way");
+        r.receive(Reply::PrefetchDropped { generation: 1, number: 6, part: 0 }, cx);
+        assert!(matches!(commands.try_recv(), Ok(Command::Page { number: 6, prefetch: false, .. })));
+        r.receive(Reply::Page(test_page(1, 6)), cx);
+        commands.try_iter().for_each(drop);
+        // No longer a neighbour: nothing is sent.
+        r.receive(Reply::PrefetchDropped { generation: 1, number: 4, part: 0 }, cx);
+        assert!(commands.try_recv().is_err());
+        // Back on page 5, its dropped neighbour is prefetched again.
+        r.go(5, cx);
+        assert!(commands.try_iter().any(|c| matches!(c, Command::Page { number: 4, prefetch: true, .. })));
+    });
+    remove_store("prefetch-dropped");
+}
+
+#[test]
 fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
     let (mut r, commands) = test_reader("page-retry");
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.target = 5;
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
@@ -297,9 +330,9 @@ fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
     assert!(r.cache.request(6, 0));
     test_cx(&Theme::for_dpi(150), |cx| {
         r.go(6, cx);
-        r.receive(Reply::PageFailed { generation: 0, number: 6, message: "stale".into() }, cx);
+        r.receive(Reply::PageFailed { generation: 0, number: 6, part: 0, message: "stale".into() }, cx);
         assert!(!r.cache.request(6, 0), "a stale failure must not release this generation's request");
-        r.receive(Reply::PageFailed { generation: 1, number: 6, message: "transient".into() }, cx);
+        r.receive(Reply::PageFailed { generation: 1, number: 6, part: 0, message: "transient".into() }, cx);
         assert_eq!(r.target, 5);
         assert!(r.error.is_none() && cx.toast.is_some(), "over a shown page, a failure is only toasted");
         assert!(!r.cache.request(4, 0), "another in-flight page stays requested");
@@ -307,7 +340,7 @@ fn failed_page_requests_retry_without_releasing_other_inflight_pages() {
         r.go(6, cx);
         assert!(matches!(commands.try_recv(), Ok(Command::Page { generation: 1, number: 6, .. })));
         // A failed speculative page must not discard this retry's target.
-        r.receive(Reply::PageFailed { generation: 1, number: 4, message: "prefetch".into() }, cx);
+        r.receive(Reply::PageFailed { generation: 1, number: 4, part: 0, message: "prefetch".into() }, cx);
         assert_eq!(r.target, 6);
         assert!(r.cache.request(4, 0));
         r.receive(Reply::Page(test_page(1, 6)), cx);
@@ -328,9 +361,9 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
     let (mut r, commands) = test_reader("pending-navigation");
     let theme = Theme::for_dpi(150);
     r.pages = 20;
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.shown = Some(test_page(1, 0));
-    r.layout_at = Some(Instant::now() + Duration::from_secs(1));
+    r.layout.debounce(Instant::now() + Duration::from_secs(1));
     r.cache.reset(2);
     test_cx(&theme, |cx| {
         assert!(r.jump_position(Some(9), Position("chapter".into()), cx));
@@ -348,21 +381,24 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
         }
         cx.now += Duration::from_secs(2);
         r.on_tick(cx);
-        assert!(r.laying_out);
+        assert!(r.layout.running());
         assert!(matches!(commands.try_recv(), Ok(Command::Layout { generation: 2, .. })));
         // A passage chosen during layout supersedes the earlier chapter.
         assert!(r.jump_position(None, Position("passage".into()), cx));
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 2,
                 metadata: Metadata::default(),
-                toc: vec![],
+                toc: Default::default(),
                 page_map: Default::default(),
                 pages: 40,
                 current: 1,
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -389,7 +425,7 @@ fn repagination_keeps_the_latest_stable_destination_and_disables_old_page_number
 #[test]
 fn search_started_during_layout_debounce_is_reissued_after_layout() {
     let (mut r, commands) = test_reader("debounced-search");
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.search.start("chapter", 1, &r.worker);
     assert!(matches!(commands.try_recv(), Ok(Command::Search { request, .. }) if request.generation == 1));
     r.changed();
@@ -411,7 +447,7 @@ fn search_started_during_layout_debounce_is_reissued_after_layout() {
 #[test]
 fn in_flight_jump_survives_repagination() {
     let (mut r, commands) = test_reader("jump-layout-race");
-    r.laying_out = false;
+    r.layout = LayoutState::Idle { trying: false };
     r.pages = 20;
     r.shown = Some(test_page(1, 0));
     test_cx(&Theme::for_dpi(150), |cx| {
@@ -430,15 +466,18 @@ fn in_flight_jump_survives_repagination() {
         assert!(matches!(commands.try_recv(), Ok(Command::Layout { generation: 2, .. })));
         r.receive(
             Reply::Opened {
+                contents_pending: false,
                 generation: 2,
                 metadata: Metadata::default(),
-                toc: vec![],
+                toc: Default::default(),
                 page_map: Default::default(),
                 pages: 20,
                 current: 0,
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
@@ -460,10 +499,24 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
     r.target = 0;
     r.shown = Some(test_page(2, 0));
     r.cache.insert(test_page(2, 1), (0, 0));
-    let old_toc = vec![TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()) }];
+    let old_toc: Arc<[TocEntry]> =
+        [TocEntry { title: "Chapter".into(), level: 1, page: 1, position: Position("chapter".into()), y: None }].into();
     let numbering = r.page_numbering();
-    r.overlay = Overlay::Contents(Box::new(Contents::new(&theme, r.screen, &old_toc, numbering, 0, r.pages, false)));
-    r.laying_out = false; // The new layout has finished since opening Contents.
+    r.overlay = Overlay::Contents(Box::new(Contents::new(
+        &theme,
+        r.screen,
+        old_toc,
+        numbering,
+        None,
+        None,
+        0,
+        r.pages,
+        false,
+        None,
+        None,
+        L10n::default(),
+    )));
+    r.layout = LayoutState::Idle { trying: false }; // The new layout has finished since opening Contents.
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.on_gesture(Gesture::Down(p), cx);
@@ -477,36 +530,61 @@ fn contents_opened_before_repagination_uses_positions_after_it_finishes() {
 }
 
 #[test]
-fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
+fn contents_opened_while_book_is_opening_populates_when_contents_arrive() {
     let (mut r, commands) = test_reader("early-contents");
     let theme = Theme::for_dpi(150);
     // Initial open hasn't finished yet: pages is 0 and toc is empty.
     assert_eq!(r.pages, 0);
     r.bars.pages_stale = true;
+    // A relayout keeps the text map of the earlier layout (none follows),
+    // so the left-out appendix resolves only once the Contents come.
+    let starts = [("ch1", 0), ("appendix", 8_000)];
+    r.bars.text = Some(Arc::new(crate::reader::TextMap {
+        length: 10_000,
+        starts: starts.into_iter().map(|(p, o)| (p.into(), o)).collect(),
+        ..Default::default()
+    }));
+    r.hidden_sections(vec![crate::store::HiddenSection { position: "appendix".into(), level: 1 }]);
     r.open_contents(&theme);
-    let toc = vec![TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()) }];
+    let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
+    assert!(contents.shows_loading());
+    let toc = vec![
+        TocEntry { title: "Chapter 1".into(), level: 1, page: 2, position: Position("ch1".into()), y: None },
+        TocEntry { title: "Appendix".into(), level: 1, page: 8, position: Position("appendix".into()), y: None },
+    ];
     let p = crate::geom::Point::new(300, theme.top_bar + theme.mm(2.0) + theme.row / 2);
     test_cx(&theme, |cx| {
         r.receive(
             Reply::Opened {
+                contents_pending: true,
                 generation: r.cache.generation,
                 metadata: Metadata::default(),
-                toc,
+                toc: Default::default(),
                 page_map: Default::default(),
                 pages: 10,
                 current: 0,
                 part: 0,
                 pdf: None,
                 lost: false,
+                flows: vec![],
+                starts: vec![],
             },
             cx,
         );
+        // A huge book: the contents' pages follow the first page.
+        let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
+        assert!(contents.shows_loading(), "pages known, contents still loading");
+        assert_eq!(r.bars.hidden.label(4, 10), "5 / 10", "nothing to resolve the appendix against yet");
+        r.receive(Reply::Contents { generation: r.cache.generation, toc: toc.into() }, cx);
+        assert!(!r.contents_pending);
+        assert_eq!(r.bars.hidden.label(4, 10), "5 / 8", "the appendix is left out again");
+        assert_eq!(r.hidden_sections.len(), 1, "and kept for the book");
         // Pages are still stale until the first page of the new layout arrives.
         let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
         assert_eq!(contents.position(), "");
         r.receive(Reply::Page(test_page(r.cache.generation, 0)), cx);
         let Overlay::Contents(contents) = &r.overlay else { panic!("Contents closed") };
-        assert_eq!(contents.position(), "p. 1 / 10");
+        assert_eq!(contents.position(), "p. 1 / 8");
         while commands.try_recv().is_ok() {}
         r.on_gesture(Gesture::Down(p), cx);
         r.on_gesture(Gesture::Tap(p), cx);
@@ -516,4 +594,99 @@ fn contents_opened_while_book_is_opening_populates_when_opened_arrives() {
         matches!(commands.try_recv(), Ok(Command::Position { position: Position(pos), .. }) if pos == "ch1"),
         "tapping the populated row jumps to the chapter"
     );
+}
+
+#[test]
+fn a_failed_pdf_part_does_not_cancel_a_turn_to_another_part() {
+    let (mut r, _commands) = test_reader("failed-part");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.target = 5;
+    r.shown = Some(test_page(1, 5));
+    assert!(r.cache.request(5, 1) && r.cache.request(5, 2));
+    r.target_part = 2;
+    test_cx(&Theme::for_dpi(150), |cx| {
+        r.receive(Reply::PageFailed { generation: 1, number: 5, part: 1, message: "prefetch".into() }, cx);
+        assert_eq!((r.target, r.target_part), (5, 2), "the turn to part 2 stays");
+        assert!(cx.toast.is_none());
+        assert!(!r.cache.request(5, 2), "part 2 is still in flight");
+        assert!(r.cache.request(5, 1), "part 1 can be asked for again");
+        r.receive(Reply::PageFailed { generation: 1, number: 5, part: 2, message: "turn".into() }, cx);
+        assert!(cx.toast.is_some());
+    });
+    remove_store("failed-part");
+}
+
+#[test]
+fn a_text_map_sent_under_a_later_layout_generation_is_kept() {
+    let (mut r, _commands) = test_reader("late-text-map");
+    let map = Arc::new(crate::reader::TextMap::default());
+    test_cx(&Theme::for_dpi(150), |cx| {
+        // A relayout overtook the contents: the map comes under its generation.
+        r.receive(Reply::TextMap { generation: r.bars.opened + 1, map: map.clone() }, cx);
+        assert!(r.bars.text.is_some());
+        r.bars.text = None;
+        // From an earlier book it is not.
+        r.bars.opened = 5;
+        r.receive(Reply::TextMap { generation: 4, map }, cx);
+        assert!(r.bars.text.is_none());
+    });
+    remove_store("late-text-map");
+}
+
+#[test]
+fn showing_or_failing_the_target_page_ends_a_pending_repaint() {
+    let (mut r, _commands) = test_reader("paint-pending");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    r.target = 6;
+    r.annotations.paint_pending = true;
+    test_cx(&Theme::for_dpi(150), |cx| r.display(test_page(1, 6), cx));
+    assert!(!r.annotations.paint_pending);
+    // A failed render of the target never displays, and nothing else would
+    // clear it: busy() would hold a headless run.
+    let generation = r.cache.generation;
+    for failed in [
+        Reply::PageFailed { generation, number: 6, part: 0, message: "boom".into() },
+        Reply::Error { generation, message: "boom".into() },
+    ] {
+        r.annotations.paint_pending = true;
+        test_cx(&Theme::for_dpi(150), |cx| r.receive(failed, cx));
+        assert!(!r.annotations.paint_pending);
+    }
+    remove_store("paint-pending");
+}
+
+#[test]
+fn a_link_reply_leaves_a_hold_that_started_meanwhile_its_touch() {
+    use crate::document::{Link, Note};
+    use crate::geom::Point;
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("late-link");
+    r.pages = 20;
+    r.layout = LayoutState::Idle { trying: false };
+    let mut page = (*test_page(1, 3)).clone();
+    page.links = vec![(4, Rect::new(200, 300, 10, 12))];
+    r.shown = Some(Arc::new(page));
+    r.target = 3;
+    let marker = Point::new(205, 306);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(marker), cx);
+        r.on_gesture(Gesture::Tap(marker), cx);
+    });
+    let request = commands
+        .try_iter()
+        .find_map(|c| if let Command::Link(request) = c { Some(request) } else { None })
+        .expect("the marker is followed");
+    // A hold starts before the note arrives; its word is still on the way.
+    let word = Point::new(300, 600);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(word), cx);
+        r.on_gesture(Gesture::LongPress(word), cx);
+    });
+    assert!(r.selection.busy());
+    let note = Note { label: "12".into(), html: "<div>The note.</div>".into() };
+    let link = Link { target: Position("note-12".into()), note: Some(note) };
+    test_cx(&theme, |cx| r.receive(Reply::Link { request, result: Ok(Some(link)) }, cx));
+    assert!(matches!(r.overlay, Overlay::None), "no note opens under the held finger");
 }

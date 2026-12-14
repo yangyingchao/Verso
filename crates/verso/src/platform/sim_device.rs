@@ -1,5 +1,5 @@
 //! The simulator's device presets: screen size, density and capabilities of
-//! the Kindle models Verso targets, picked with `--device <name>` or
+//! the Kindle and Kobo models Verso targets, picked with `--device <name>` or
 //! `VERSO_SIM_DEVICE=<name>` (the flag wins). `VERSO_SIM_SIZE`,
 //! `VERSO_SIM_DPI`, `VERSO_SIM_SCALE` and `VERSO_SIM_LIGHT` still override
 //! single fields. `VERSO_SIM_UNTESTED=1` makes the model untested, to see
@@ -34,8 +34,15 @@ pub struct Preset {
     pub eclipse: bool,
     /// A motion sensor, as on the Oasis line and the Scribe 2.
     pub accelerometer: bool,
+    /// Frame double-taps, as on the Colorsoft and the PW6 Signature Edition.
+    pub frame_tap: bool,
+    /// An ambient light sensor, as on the Colorsoft and the PW6 Signature
+    /// Edition: the simulator reports it and L cycles the room's light.
+    pub light_sensor: bool,
     /// Animated page turns, as on MediaTek Kindles.
     pub page_animation: bool,
+    /// A Kobo: Verso's text calls the device "Kobo".
+    pub kobo: bool,
     /// The window's starting size relative to the screen.
     pub scale: f64,
 }
@@ -51,9 +58,18 @@ const fn preset(name: &'static str, width: u32, height: u32, dpi: u32, light: Li
         color: false,
         eclipse: false,
         accelerometer: false,
+        frame_tap: false,
+        light_sensor: false,
         page_animation: false,
+        kobo: false,
         scale: 0.5,
     }
+}
+
+/// A Kobo: warm light on every model in scope, eclipse waveforms from the
+/// Libra 2 on.
+const fn kobo(name: &'static str, width: u32, height: u32, dpi: u32) -> Preset {
+    Preset { kobo: true, eclipse: true, ..preset(name, width, height, dpi, Light::WhiteWarm) }
 }
 
 pub const DEFAULT: &str = "pw6";
@@ -68,6 +84,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         color: true,
         eclipse: true,
+        frame_tap: true,
+        light_sensor: true,
         page_animation: true,
         ..preset("colorsoft", 1264, 1680, 300, Light::WhiteWarm)
     },
@@ -79,6 +97,12 @@ pub const PRESETS: &[Preset] = &[
         page_animation: true,
         ..preset("scribe", 1860, 2480, 300, Light::WhiteWarm)
     },
+    kobo("clara-bw", 1072, 1448, 300),
+    Preset { color: true, ..kobo("clara-colour", 1072, 1448, 300) },
+    Preset { color: true, page_buttons: true, accelerometer: true, ..kobo("libra-colour", 1264, 1680, 300) },
+    Preset { scale: 0.4, eclipse: false, page_buttons: true, accelerometer: true, ..kobo("forma", 1440, 1920, 300) },
+    Preset { page_buttons: true, accelerometer: true, ..kobo("libra-2", 1264, 1680, 300) },
+    Preset { scale: 0.4, accelerometer: true, ..kobo("elipsa-2e", 1404, 1872, 227) },
 ];
 
 /// The simulated device after the environment's overrides.
@@ -93,7 +117,10 @@ pub struct SimDevice {
     pub color: bool,
     pub eclipse: bool,
     pub accelerometer: bool,
+    pub frame_tap: bool,
+    pub light_sensor: bool,
     pub page_animation: bool,
+    pub kobo: bool,
     pub scale: f64,
     /// `VERSO_SIM_SIZE` or `VERSO_SIM_DPI` changed the preset's screen.
     pub custom_screen: bool,
@@ -108,6 +135,11 @@ impl SimDevice {
     /// From the `--device` flag (if given) and the process environment.
     pub fn from_env(flag: Option<&str>) -> Result<Self> {
         resolve(flag, |name| std::env::var(name).ok())
+    }
+
+    /// What Verso's text calls the device.
+    pub fn device_name(&self) -> &'static str {
+        if self.kobo { "Kobo" } else { "Kindle" }
     }
 
     /// How the app's canvas stores pixels on this device.
@@ -143,6 +175,7 @@ impl SimDevice {
             page_buttons: self.page_buttons,
             eclipse_waveforms: self.eclipse,
             accelerometer: self.accelerometer,
+            frame_tap: self.frame_tap,
             page_animation: self.page_animation,
             ..DeviceModel::default()
         }
@@ -162,19 +195,106 @@ impl SimDevice {
             Light::WhiteWarm => "white + warm",
         };
         format!(
-            "sim device: {}{}, frontlight: {light}, page buttons: {}, color: {}, eclipse: {}, motion sensor: {}",
+            "sim device: {}{}, frontlight: {light}, page buttons: {}, color: {}, eclipse: {}, motion sensor: {}, double-tap: {}",
             self.name,
             if self.custom_screen { " (custom screen)" } else { "" },
             yes_no(self.page_buttons),
             yes_no(self.color),
             yes_no(self.eclipse),
             yes_no(self.accelerometer),
+            yes_no(self.frame_tap),
         )
     }
 }
 
 fn yes_no(v: bool) -> &'static str {
     if v { "yes" } else { "no" }
+}
+
+/// The simulated room's light, cycled by the window's L key: sample lux for
+/// dark, dim, neutral, bright and dazzling.
+pub const ROOM_LUX: [(u32, &str); 5] =
+    [(3, "dark"), (50, "dim"), (150, "neutral"), (1000, "bright"), (40000, "dazzling")];
+
+/// The simulated ambient reader shared by the window and headless backends:
+/// while auto brightness is on and the simulator is awake it sends the
+/// current room lux every 5 s (at once when it starts). Without the preset's
+/// sensor it never starts.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AmbientReader {
+    pub sensor: bool,
+    pub on: bool,
+    pub asleep: bool,
+    /// Index into [`ROOM_LUX`].
+    pub room: usize,
+    /// When the next reading is due.
+    pub due: Option<std::time::Instant>,
+    /// The headless backend already sent its one fixed reading this run.
+    pub fixed_sent: bool,
+}
+
+impl AmbientReader {
+    pub fn new(sensor: bool) -> Self {
+        Self { sensor, ..Self::default() }
+    }
+
+    fn wants(&self) -> bool {
+        self.sensor && self.on && !self.asleep
+    }
+
+    /// The lux to send now, when one is due; starts the 5 s cadence.
+    pub fn take(&mut self) -> Option<u32> {
+        if !self.wants() {
+            self.due = None;
+            return None;
+        }
+        let now = std::time::Instant::now();
+        if self.due.is_some_and(|due| now < due) {
+            return None;
+        }
+        self.due = Some(now + std::time::Duration::from_secs(5));
+        Some(ROOM_LUX[self.room].0)
+    }
+
+    /// The next reading's time, for the window's event wait.
+    pub fn due(&self) -> Option<std::time::Instant> {
+        self.wants().then_some(self.due).flatten()
+    }
+
+    /// For the headless backend: one fixed reading per run, never a timer, so
+    /// a capture's level doesn't depend on run time. True once while auto
+    /// brightness is on and awake (and again after a wake, like the start).
+    pub fn take_fixed(&mut self) -> bool {
+        if !self.wants() || self.fixed_sent {
+            return false;
+        }
+        self.fixed_sent = true;
+        true
+    }
+
+    /// L: the next room, wrapping. A start (or a new room) sends at once.
+    pub fn cycle_room(&mut self) -> (u32, &'static str) {
+        self.room = (self.room + 1) % ROOM_LUX.len();
+        self.due = None;
+        ROOM_LUX[self.room]
+    }
+
+    pub fn set_on(&mut self, on: bool) {
+        self.on = on;
+        if !on {
+            self.due = None;
+            self.fixed_sent = false;
+        }
+    }
+
+    pub fn set_asleep(&mut self, asleep: bool) {
+        self.asleep = asleep;
+        if asleep {
+            self.due = None;
+        } else {
+            self.fixed_sent = false;
+        }
+    }
 }
 
 pub fn find(name: &str) -> Option<&'static Preset> {
@@ -205,7 +325,10 @@ pub fn resolve(flag: Option<&str>, env: impl Fn(&str) -> Option<String>) -> Resu
         color: p.color,
         eclipse: p.eclipse,
         accelerometer: p.accelerometer,
+        frame_tap: p.frame_tap,
+        light_sensor: p.light_sensor,
         page_animation: p.page_animation,
+        kobo: p.kobo,
         scale: p.scale,
         custom_screen: false,
         untested: env("VERSO_SIM_UNTESTED").is_some_and(|v| v.trim() == "1"),
@@ -281,7 +404,24 @@ mod tests {
             assert!(d.width < d.height && d.dpi >= 160, "{}", p.name);
         }
         let names: Vec<_> = PRESETS.iter().map(|p| p.name).collect();
-        assert_eq!(names, ["basic-167", "basic-300", "pw5", "pw6", "oasis3", "colorsoft", "scribe"]);
+        assert_eq!(
+            names,
+            [
+                "basic-167",
+                "basic-300",
+                "pw5",
+                "pw6",
+                "oasis3",
+                "colorsoft",
+                "scribe",
+                "clara-bw",
+                "clara-colour",
+                "libra-colour",
+                "forma",
+                "libra-2",
+                "elipsa-2e"
+            ]
+        );
     }
 
     #[test]
@@ -294,6 +434,7 @@ mod tests {
         assert!(get("oasis3").model().accelerometer && !get("pw6").model().accelerometer);
         assert!(get("pw6").model().page_animation && !get("oasis3").model().page_animation);
         assert!(get("colorsoft").color && !get("oasis3").color);
+        assert!(get("colorsoft").light_sensor && !get("pw6").light_sensor, "the Colorsoft has the sensor");
         assert!(get("pw5").eclipse && get("colorsoft").eclipse && !get("basic-167").eclipse && !get("oasis3").eclipse);
         assert_eq!(get("colorsoft").color_mode(), ColorMode::Color32);
         assert_eq!(get("pw6").color_mode(), ColorMode::Gray8);
@@ -302,6 +443,8 @@ mod tests {
         assert!(resolve(Some("colorsoft"), env(&kaleido)).unwrap().kaleido);
         assert!(!resolve(Some("pw6"), env(&kaleido)).unwrap().kaleido, "only color panels have one");
         assert!(get("scribe").scale < 0.5);
+        assert_eq!((get("clara-bw").device_name(), get("pw6").device_name()), ("Kobo", "Kindle"));
+        assert!(get("libra-colour").color && get("libra-colour").page_buttons && !get("clara-bw").color);
         let warm = resolve(Some("basic-300"), env(&[("VERSO_SIM_LIGHT", "warm")])).unwrap();
         assert_eq!(warm.light, Light::WhiteWarm);
     }
@@ -347,6 +490,36 @@ mod tests {
         assert!(resolve(None, env(&[("VERSO_SIM_DPI", "-3")])).is_err());
         assert!(resolve(None, env(&[("VERSO_SIM_SCALE", "zero")])).is_err());
         assert!(resolve(None, env(&[("VERSO_SIM_LIGHT", "bright")])).is_err());
+    }
+
+    #[test]
+    fn the_simulated_reader_sends_the_room_while_on_and_awake() {
+        // No sensor: never sends, whatever the toggle says.
+        let mut no_sensor = AmbientReader::new(false);
+        no_sensor.set_on(true);
+        assert_eq!(no_sensor.take(), None);
+
+        let mut reader = AmbientReader::new(true);
+        assert_eq!(reader.take(), None, "off: nothing");
+        assert!(!reader.take_fixed(), "off: no fixed reading either");
+        reader.set_on(true);
+        assert!(reader.take_fixed(), "headless: one fixed reading at once");
+        assert!(!reader.take_fixed(), "and no second one (no timer)");
+        assert_eq!(reader.take(), Some(3), "dark at once when it starts");
+        assert_eq!(reader.take(), None, "then every 5 s");
+        assert!(reader.due().is_some_and(|d| d > std::time::Instant::now()));
+        // L cycles the room and sends at once.
+        assert_eq!(reader.cycle_room(), (50, "dim"));
+        assert_eq!(reader.take(), Some(50));
+        // Asleep: nothing; waking sends again.
+        reader.set_asleep(true);
+        assert_eq!(reader.take(), None);
+        reader.set_asleep(false);
+        assert_eq!(reader.take(), Some(50));
+        // Off stops it.
+        reader.set_on(false);
+        assert_eq!(reader.take(), None);
+        assert_eq!(reader.due(), None);
     }
 
     #[test]

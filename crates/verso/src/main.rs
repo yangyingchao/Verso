@@ -1,20 +1,31 @@
 //! Verso — a fast, modern e-reader.
 //!
 //! Simulator only: `--screenshot out.png` renders without a window, saves a
-//! grayscale PNG at device size and exits. `--screen books|settings|transfer|downloads|get-dictionaries|gallery` picks the
+//! grayscale PNG at device size and exits. `--screen books|settings|transfer|downloads|get-dictionaries|catalogs|gallery` picks the
 //! start screen (`settings/<page>` opens a settings page over the list, as
 //! `settings/dark-mode`); `--tap x,y`, `--press x,y` (finger down, not lifted) and
 //! `--swipe x1,y1,x2,y2`, `--key next|prev` (a page-turn button),
 //! `--settle` (a second for background work) and `--sleep` (the power
-//! button; all repeatable, played in order) run first.
-//! `--device basic-167|basic-300|pw5|pw6|oasis3|colorsoft|scribe` picks the
-//! simulated Kindle, with or without a window (platform/sim_device.rs).
+//! button; all repeatable, played in order) run first. `--hold` keeps the
+//! headless run going after them until it is stopped (browser captures of
+//! the Wi-Fi transfer page).
+//! `--device pw6` (or another preset: `basic-167`, `oasis3`, `colorsoft`,
+//! `clara-bw`, `libra-colour`, …) picks the simulated Kindle or Kobo, with
+//! or without a window (platform/sim_device.rs).
 //! `VERSO_WHATS_NEW_FROM=<version>` shows "What's new" since that version.
 
-#[cfg(all(feature = "desktop", feature = "kindle"))]
-compile_error!("Enable exactly one backend: `desktop` (default) or `kindle`.");
-#[cfg(not(any(feature = "desktop", feature = "kindle")))]
-compile_error!("Enable a backend: `desktop` (default) or `kindle`.");
+// The Kobo backend is a stub that refuses to run until the Kobo display
+// and input exist (the kobo-support plan, Phases 3 and 4); drop this then.
+#![cfg_attr(feature = "kobo", allow(dead_code))]
+
+#[cfg(any(
+    all(feature = "desktop", feature = "kindle"),
+    all(feature = "desktop", feature = "kobo"),
+    all(feature = "kindle", feature = "kobo")
+))]
+compile_error!("Enable exactly one backend: `desktop` (default), `kindle` or `kobo`.");
+#[cfg(not(any(feature = "desktop", feature = "kindle", feature = "kobo")))]
+compile_error!("Enable a backend: `desktop` (default), `kindle` or `kobo`.");
 
 mod annotations;
 mod app;
@@ -24,6 +35,8 @@ mod document;
 mod frame_watch;
 mod geom;
 mod gfx;
+mod guide;
+mod i18n;
 // Used by the check on open and the bulk import.
 #[cfg_attr(not(test), allow(dead_code))]
 mod koreader;
@@ -33,6 +46,9 @@ mod logging;
 mod markdown;
 mod net;
 mod online;
+// Only the resolvers and search templates so far; later phases use them.
+#[cfg_attr(not(test), allow(dead_code))]
+mod opds;
 mod page_layout;
 mod perf;
 mod platform;
@@ -92,6 +108,20 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--restore-fb-rotate") {
         if let Some(val) = std::env::args().nth(2).and_then(|s| s.parse::<u32>().ok()) {
             platform::restore_fb_rotate(val);
+        }
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--wifi-chip") {
+        let on = match std::env::args().nth(2).as_deref() {
+            Some("on") => true,
+            Some("off") => false,
+            _ => std::process::exit(2),
+        };
+        std::process::exit(if platform::wifi_chip(on) { 0 } else { 1 });
+    }
+    if std::env::args().nth(1).as_deref() == Some("--restore-fb-bpp") {
+        if let Some(val) = std::env::args().nth(2).and_then(|s| s.parse::<u32>().ok()) {
+            platform::restore_fb_bpp(val);
         }
         return;
     }
@@ -195,6 +225,7 @@ fn parse_args() -> Result<Options> {
             }
             "--settle" => opts.script.push(ScriptStep::Settle),
             "--sleep" => opts.script.push(ScriptStep::Sleep),
+            "--hold" => opts.script.push(ScriptStep::Hold),
             other => bail!("unknown argument {other:?} (see the top of main.rs)"),
         }
     }
@@ -212,10 +243,11 @@ fn start_screens(
     rect: geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
     store: store::Store,
+    net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
 ) -> Result<Vec<Box<dyn Screen>>> {
     let name = name.unwrap_or("home");
     if let Some(stack) = screens::settings::simulator_stack(name) {
-        let env = screens::settings::Env { store, waker: worker.waker(), open_book: None };
+        let env = screens::settings::Env { store, waker: worker.waker(), net, open_book: None, library: None };
         return Ok(screens::settings::rebuild(&stack, theme, rect, &env));
     }
     Ok(vec![match name {
@@ -223,13 +255,23 @@ fn start_screens(
         "home" | "library" | "books" | "reader" => {
             Box::new(screens::books::Books::with_store(theme, rect, worker, store))
         }
+        "catalogs" => {
+            // The first catalogue saved, over a Home underneath (Back from
+            // the catalogue goes there). With none saved, Home alone.
+            let mut stack: Vec<Box<dyn Screen>> =
+                vec![Box::new(screens::books::Books::with_store(theme, rect, worker.clone(), store.clone()))];
+            if let Some(catalog) = store.catalogs().into_iter().next() {
+                stack.push(Box::new(screens::catalog::Catalog::new(theme, rect, store, worker.waker(), catalog)));
+            }
+            return Ok(stack);
+        }
         "transfer" => Box::new(screens::transfer::TransferScreen::new(theme, rect, store, worker.waker())),
         "downloads" => Box::new(screens::downloads::DownloadsScreen::new(theme, rect, store, worker.waker())),
         "get-dictionaries" => {
             Box::new(screens::get_dictionaries::GetDictionaries::new(theme, rect, store, worker.waker()))
         }
         other => bail!(
-            "unknown screen {other:?}; try home, library, {}, transfer, downloads, get-dictionaries or gallery",
+            "unknown screen {other:?}; try home, library, {}, transfer, downloads, get-dictionaries, catalogs or gallery",
             screens::settings::simulator_names()
         ),
     }])
@@ -237,24 +279,26 @@ fn start_screens(
 
 /// The screens after turning the display or changing the interface font,
 /// showing what they showed before.
+#[allow(clippy::too_many_arguments)]
 fn relayout_screens(
     name: Option<&str>,
     theme: &ui::theme::Theme,
     rect: geom::Rect,
     worker: std::rc::Rc<document::thread::Worker>,
     store: store::Store,
+    net: std::sync::Arc<screens::top_drawer::DrawerWorker>,
     state: &screens::RelayoutState,
     kept: Option<screens::books::KeptReader>,
 ) -> Vec<Box<dyn Screen>> {
     match name.unwrap_or("home") {
         "home" | "library" | "books" | "reader" => {
-            screens::books::relayout_stack(state, theme, rect, worker, store, kept)
+            screens::books::relayout_stack(state, theme, rect, worker, store, net, kept)
         }
         settings if !state.settings.is_empty() && screens::settings::simulator_stack(settings).is_some() => {
-            let env = screens::settings::Env { store, waker: worker.waker(), open_book: None };
+            let env = screens::settings::Env { store, waker: worker.waker(), net, open_book: None, library: None };
             screens::settings::rebuild(&state.settings, theme, rect, &env)
         }
-        _ => start_screens(name, theme, rect, worker, store).expect("checked at startup"),
+        _ => start_screens(name, theme, rect, worker, store, net).expect("checked at startup"),
     }
 }
 
@@ -332,13 +376,19 @@ fn run() -> Result<i32> {
         platform.set_orientation(orientation)?;
     }
     platform.set_auto_rotate(auto_rotate.is_on());
+    // Auto brightness: no sensor check here (the probe hasn't landed yet;
+    // the backend gates on it), and off by default.
+    platform.set_auto_brightness(settings.auto_brightness);
     let info = platform.info().clone();
     let store = store
         .with_color(info.color)
         .with_panel(orientation.screen_size(info.width, info.height))
+        .with_model_name(model.name.clone())
         .with_page_buttons(model.page_buttons)
+        .with_frame_tap(model.frame_tap)
         .with_eclipse_waveforms(model.eclipse_waveforms)
         .with_accelerometer(model.accelerometer)
+        .with_keeps_light(model.keeps_light)
         .with_page_animation(model.page_animation);
     store.set_orientation_shown(orientation);
     // Where people put sleep pictures, over USB or the Files tab.
@@ -366,12 +416,7 @@ fn run() -> Result<i32> {
 
     let theme = ui::theme::Theme::for_dpi(info.dpi);
     let bounds = geom::Rect::new(0, 0, info.width as i32, info.height as i32);
-    let worker = std::rc::Rc::new(document::thread::Worker::new(
-        document::Paths::for_device(),
-        info.dpi,
-        info.color,
-        platform.waker(),
-    ));
+    let worker = std::rc::Rc::new(document::thread::Worker::new(info.dpi, info.color, platform.waker()));
     let store = store.with_fonts(worker.shared_fonts());
     worker.set_dark(settings.dark_mode);
     let t_screen = Instant::now();
@@ -381,20 +426,24 @@ fn run() -> Result<i32> {
     if let Some(state) = &reopen {
         log::info!("reopening after the passcode: book {:?}, library {}", state.open_book, state.library_open);
     }
+    let services = app::Services::device(store.clone(), platform.waker());
+    let net = services.drawer_worker();
     #[cfg(feature = "desktop")]
     let mut screens: Vec<Box<dyn Screen>> = if let Some(path) = opts.book.clone() {
         let mut books = screens::books::Books::with_store(&theme, bounds, worker.clone(), store.clone());
         books.open_path(path, &theme)?;
         vec![Box::new(books)]
     } else if let Some(state) = &reopen {
-        screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), None)
+        screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), net.clone(), None)
     } else {
-        start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?
+        start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone(), net.clone())?
     };
     #[cfg(not(feature = "desktop"))]
     let mut screens = match &reopen {
-        Some(state) => screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), None),
-        None => start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone())?,
+        Some(state) => {
+            screens::books::relayout_stack(state, &theme, bounds, worker.clone(), store.clone(), net.clone(), None)
+        }
+        None => start_screens(opts.screen.as_deref(), &theme, bounds, worker.clone(), store.clone(), net.clone())?,
     };
     let screen_us = t_screen.elapsed().as_micros();
     let t_app = Instant::now();
@@ -406,13 +455,21 @@ fn run() -> Result<i32> {
     let t_setup = Instant::now();
     app.set_orientation(orientation);
     app.set_auto_rotate(auto_rotate);
+    app.set_auto_brightness(settings.auto_brightness);
     app.set_dark(settings.dark_mode);
-    app.set_services(app::Services::device(store.clone(), platform.waker()));
+    app.set_services(services);
+    app.set_net(net.clone());
     app.set_ui_font(settings.ui_font.as_ref());
     // After a rollback, the restored version says why with its first frame.
     if let Some(rollback) = store.updates().rollback() {
         log::info!("showing the rollback note: {:?}", rollback.reason);
-        app.show_rollback(screens::update::RollbackSheet::new(&theme, bounds, store.updates(), &rollback));
+        app.show_rollback(screens::update::RollbackSheet::new(
+            &theme,
+            bounds,
+            store.updates(),
+            &rollback,
+            store.l10n(),
+        ));
     }
     let home = matches!(opts.screen.as_deref(), None | Some("home"));
     let setup = home && screens::setup::due(&store.settings());
@@ -427,6 +484,7 @@ fn run() -> Result<i32> {
                 bounds,
                 store.updates(),
                 &news,
+                store.l10n(),
             ))));
         }
     }
@@ -434,13 +492,13 @@ fn run() -> Result<i32> {
     // First-time setup over Home; it shows the untested-model line itself.
     if setup {
         log::info!("showing first-time setup");
-        let note = screens::setup::untested_note(&store, &model);
+        let untested = screens::setup::take_untested(&store, &model);
         app.push_screen(Box::new(screens::setup::SetupScreen::new(
             &theme,
             bounds,
             store.clone(),
             platform.waker(),
-            note,
+            untested,
         )));
     } else if screens::untested::due(&store.settings(), &model) {
         log::info!("showing the untested-model notice: {}", model.name);
@@ -449,12 +507,24 @@ fn run() -> Result<i32> {
             bounds,
             store.clone(),
             &model,
+            store.l10n(),
         ))));
     }
-    if let Some(light) = platform.initial_frontlight() {
-        app.frontlight = light;
+    if let Some(reading) = platform.initial_frontlight() {
+        app.set_initial_frontlight(reading);
     }
-    app.set_battery(platform.battery());
+    // The light can't be read back: set the level Verso kept, else keep the
+    // platform's starting one (Nickel's on a Kobo).
+    if model.keeps_light {
+        let kept = settings.light.map(|k| platform::Frontlight { brightness: k.brightness, warmth: k.warmth });
+        if let Some(light) = kept.or(app.frontlight) {
+            if let Err(e) = platform.set_frontlight(light) {
+                log::error!("{e:#}");
+            }
+            app.frontlight = platform.frontlight();
+        }
+    }
+    app.set_battery(platform.battery_snapshot("launch"));
     if let Some(connected) = platform.usb_connected() {
         app.on_usb(connected);
     }
@@ -487,6 +557,9 @@ fn run() -> Result<i32> {
             if on {
                 app.seed_held(platform.held_orientation());
             }
+        }
+        if let Some(on) = app.auto_brightness_request() {
+            platform.set_auto_brightness(on);
         }
         let frame_started = Instant::now();
         let updates = app.frame();
@@ -547,6 +620,9 @@ fn run() -> Result<i32> {
                 transfer::cleanup_after_crash(&transfer::Device::current(&store));
                 // A version the launcher went back from isn't offered again.
                 store.updates().note_rollback();
+                // The update files scan has a thread of its own; "Check
+                // automatically" doesn't apply to it.
+                store.updates().scan_files(&platform.waker());
                 // The update check reads its files and Wi-Fi on its own thread.
                 if settings.check_updates {
                     store.updates().check_on_start(&platform.waker(), platform.battery());
@@ -557,16 +633,22 @@ fn run() -> Result<i32> {
             log::info!("{line}");
         }
         // The canvas is as last presented until the next `app.frame()`.
-        if let Some(what) = watch.take_guard_due(Instant::now())
-            && let Some(check) = platform.check_frame(app.canvas())
-            && check.changed > 0
-        {
-            log::info!("{what}: {check}; drawing it again");
-            app.refresh_all(RefreshMode::Ui);
-            continue;
+        // When the guard and the timed check fall due together, one look
+        // serves both.
+        let now = Instant::now();
+        let mut guard_check = None;
+        if let Some(what) = watch.take_guard_due(now) {
+            guard_check = platform.check_frame(app.canvas());
+            if let Some(check) = guard_check
+                && check.changed > 0
+            {
+                log::info!("{what}: {check}; drawing it again");
+                app.refresh_all(RefreshMode::Ui);
+                continue;
+            }
         }
-        if let Some(what) = watch.take_due(Instant::now())
-            && let Some(check) = platform.check_frame(app.canvas())
+        if let Some(what) = watch.take_due(now)
+            && let Some(check) = guard_check.or_else(|| platform.check_frame(app.canvas()))
         {
             log::info!("{what}: {check}");
         }
@@ -590,16 +672,16 @@ fn run() -> Result<i32> {
             store.set_orientation_shown(orientation);
             let name = opts.screen.as_deref();
             app.relayout(&info, orientation, |theme, rect| {
-                relayout_screens(name, theme, rect, worker.clone(), store.clone(), &state, None)
+                relayout_screens(name, theme, rect, worker.clone(), store.clone(), net.clone(), &state, None)
             });
             continue;
         }
         if let Some(state) = app.prepare_rebuild() {
-            log::info!("interface font changed: {state:?}");
+            log::info!("interface font or language changed: {state:?}");
             gestures.reset();
             let name = opts.screen.as_deref();
             app.rebuild(|theme, rect, kept| {
-                relayout_screens(name, theme, rect, worker.clone(), store.clone(), &state, kept)
+                relayout_screens(name, theme, rect, worker.clone(), store.clone(), net.clone(), &state, kept)
             });
             continue;
         }
@@ -609,7 +691,9 @@ fn run() -> Result<i32> {
             continue;
         }
 
-        platform.set_busy(app.busy());
+        if platform.tracks_busy() {
+            platform.set_busy(app.busy());
+        }
         let deadline = [gestures.next_deadline(), app.deadline(), watch.deadline()].into_iter().flatten().min();
         let mut timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
         // Handle everything that's already waiting before drawing, so a fast
@@ -624,11 +708,11 @@ fn run() -> Result<i32> {
                         platform.unhandled_text_input(&input, repeat);
                     }
                 }
-                Some(Event::Key { action, button }) => {
-                    log::debug!("{action:?}, button={button}");
+                Some(Event::Key { action, from }) => {
+                    log::debug!("{action:?} from {from:?}");
                     // A button press is timed like a lifted finger.
                     last_release = Some(Instant::now());
-                    app.on_key(action, button);
+                    app.on_key(action, from);
                 }
                 Some(Event::Touch(t)) => {
                     log::trace!("{t:?}");
@@ -668,12 +752,13 @@ fn run() -> Result<i32> {
                     platform.wait_for_complete()?;
                     log::info!("sleep screen on the panel in {} ms", sleeping.elapsed().as_millis());
                     app.after_sleep_present();
+                    platform.battery_snapshot("sleep");
                 }
                 Some(Event::Wake) => {
                     log::info!("wake");
                     platform.resume()?;
                     gestures.reset();
-                    app.set_battery(platform.battery());
+                    app.set_battery(platform.battery_snapshot("wake"));
                     app.on_wake();
                     watch.wake();
                     if let Some(connected) = platform.usb_connected() {
@@ -717,9 +802,13 @@ fn run() -> Result<i32> {
                         gestures.reset();
                     }
                 }
-                Some(Event::Frontlight(light)) => app.set_initial_frontlight(light),
+                Some(Event::Frontlight(reading)) => app.set_initial_frontlight(reading),
+                Some(Event::Ambient(lux)) => app.on_ambient(lux),
+                Some(Event::LightLevel(level)) => app.on_light_level(level),
                 Some(Event::SleepRefused(why)) => app.on_sleep_refused(why),
                 Some(Event::Turned(orientation)) => app.on_turned(orientation),
+                #[cfg(feature = "desktop")]
+                Some(Event::Screenshot) => app.screenshot(),
                 Some(Event::Quit) => {
                     if cfg!(feature = "desktop") && opts.screenshot.is_none() {
                         app.request_exit();
@@ -761,7 +850,15 @@ fn run() -> Result<i32> {
     let code = app.exit_code();
     // Screens let go of Wi-Fi as they close; a switch that starts still finishes.
     drop(app);
+    // Quitting queued the open book's page; let the sync thread save it.
+    // A request already waiting on the network isn't waited for.
+    if let Some(sync) = store.sync_started()
+        && !sync.wait_idle_for(Duration::from_secs(2))
+    {
+        log::warn!("sync: still busy at exit; a page queued by quitting may not be saved");
+    }
     store.wifi().shutdown();
+    platform.battery_snapshot("exit");
     log::info!("bye{}", if code == 0 { String::new() } else { format!(" (exit code {code} for the launcher)") });
     Ok(code)
 }

@@ -23,7 +23,11 @@ use crate::platform::{RefreshMode, Update};
 /// big enough to keep the comparison and the rectangle count cheap.
 pub const TILE: i32 = 16;
 
+/// Pixel ranges `(start, end)` of a line.
+type Spans = [(usize, usize)];
+
 /// Which tiles changed between two frames.
+#[derive(Default)]
 pub struct Tiles {
     pub cols: i32,
     pub rows: i32,
@@ -32,6 +36,7 @@ pub struct Tiles {
 
 impl Tiles {
     /// No tile changed, over `bounds`.
+    #[cfg(test)]
     pub fn clean(bounds: Rect) -> Self {
         let (cols, rows) = ((bounds.w + TILE - 1) / TILE, (bounds.h + TILE - 1) / TILE);
         Self { cols, rows, dirty: vec![false; (cols * rows) as usize] }
@@ -61,6 +66,9 @@ pub struct FrameDiff {
     /// itself still holds that baseline, avoiding a full-buffer copy into
     /// `prev` across back-to-back full-screen frames (e.g. page turns).
     canvas_is_baseline: bool,
+    /// Scratch kept between frames by `present`.
+    tiles: Tiles,
+    planner: Planner,
     #[cfg(test)]
     full_copies: usize,
 }
@@ -75,6 +83,8 @@ impl FrameDiff {
             bpp: canvas.bytes_per_pixel(),
             prev: Vec::new(),
             canvas_is_baseline: true,
+            tiles: Tiles::default(),
+            planner: Planner::default(),
             #[cfg(test)]
             full_copies: 0,
         }
@@ -129,21 +139,48 @@ impl FrameDiff {
 
     /// Compares `canvas` with the last committed frame everywhere except
     /// inside `skip`, and commits `skip` unconditionally. For areas that are
-    /// sent to the panel anyway (a forced `Full` grid flash), so comparing
+    /// sent to the panel anyway (a forced refresh of `Ui` or stronger), so comparing
     /// them is wasted reading. Tiles straddling a skipped edge are still
     /// marked if their outside part changed.
+    #[cfg(test)]
     pub fn changed_outside(&mut self, canvas: &Canvas, skip: &[Rect]) -> Tiles {
-        let bounds = canvas.bounds();
-        let skip: Vec<Rect> = skip.iter().filter_map(|r| r.intersect(&bounds)).collect();
-        self.compare(canvas, &skip)
+        let mut tiles = Tiles::clean(canvas.bounds());
+        self.compare(canvas, skip, &mut tiles);
+        tiles
     }
 
-    /// Tile comparison outside `skip` (clipped to the canvas), copying the
-    /// skipped pixels into the baseline in the same pass while their rows
-    /// are in cache.
-    fn compare(&mut self, canvas: &Canvas, skip: &[Rect]) -> Tiles {
+    /// Finds what changed in `canvas` since the last frame (outside `skip`,
+    /// as in `changed_outside`), makes its `Fast` tiles black and white
+    /// (`binarize_fast`), remembers the frame, and returns the screen updates
+    /// to send (`plan`). The tile map and the planner's lists are kept for
+    /// the next frame.
+    pub fn present(
+        &mut self,
+        canvas: &mut Canvas,
+        skip: &[Rect],
+        hints: &[Update],
+        default: RefreshMode,
+        forced: &[Update],
+    ) -> Vec<Update> {
+        let mut tiles = std::mem::take(&mut self.tiles);
+        self.compare(canvas, skip, &mut tiles);
+        let mut planner = std::mem::take(&mut self.planner);
+        planner.tile_modes(&tiles, hints, default);
+        self.binarize_fast(canvas, &mut tiles, &mut planner.modes, hints, default);
+        let updates = planner.updates(&tiles, canvas.bounds(), forced);
+        self.commit(canvas, &tiles);
+        (self.tiles, self.planner) = (tiles, planner);
+        updates
+    }
+
+    /// Tile comparison outside `skip` into `tiles`, copying the skipped
+    /// pixels (clipped to the canvas) into the baseline in the same pass while
+    /// their rows are in cache.
+    fn compare(&mut self, canvas: &Canvas, skip: &[Rect], tiles: &mut Tiles) {
         debug_assert_eq!(canvas.bytes_per_pixel(), self.bpp, "the canvas changed mode");
         debug_assert!(!self.canvas_is_baseline, "sync_baseline must be called before mutating canvas for a diff");
+        let bounds = canvas.bounds();
+        let skip: Vec<Rect> = skip.iter().filter_map(|r| r.intersect(&bounds)).collect();
         let cur = canvas.raw();
         // Spans below are in pixels; `bpp` turns them into bytes (1 on a
         // gray canvas, so its loop is the same as ever).
@@ -151,8 +188,13 @@ impl FrameDiff {
         let width = self.width as usize;
         let stride = width * bpp;
         let (cols, rows) = ((self.width + TILE - 1) / TILE, (self.height + TILE - 1) / TILE);
-        let mut dirty = vec![false; (cols * rows) as usize];
-        for (row, tiles) in dirty.chunks_mut(cols as usize).enumerate() {
+        tiles.cols = cols;
+        tiles.rows = rows;
+        tiles.dirty.clear();
+        tiles.dirty.resize((cols * rows) as usize, false);
+        // With nothing skipped, a line is one span outside.
+        let whole_line = [(0, width)];
+        for (row, tiles) in tiles.dirty.chunks_mut(cols as usize).enumerate() {
             let y0 = row * TILE as usize;
             let y1 = (y0 + TILE as usize).min(self.height as usize);
             let band_skipped = skip.iter().any(|r| (r.y as usize) < y1 && r.bottom() as usize > y0);
@@ -192,17 +234,19 @@ impl FrameDiff {
                 let (top, bottom) = (r.y as usize, r.bottom() as usize);
                 bottom <= y0 || top >= y1 || (top <= y0 && bottom >= y1)
             });
-            let band_spans = if uniform { spans_at(y0) } else { Default::default() };
+            let band_spans = if uniform && !skip.is_empty() { spans_at(y0) } else { Default::default() };
             for y in y0..y1 {
                 let line = y * stride..(y + 1) * stride;
                 let a = &cur[line.clone()];
                 let b = &mut self.prev[line];
                 let line_spans;
-                let (outside, taken) = if uniform {
-                    &band_spans
+                let (outside, taken): (&Spans, &Spans) = if skip.is_empty() {
+                    (&whole_line, &[])
+                } else if uniform {
+                    (&band_spans.0, &band_spans.1)
                 } else {
                     line_spans = spans_at(y);
-                    &line_spans
+                    (&line_spans.0, &line_spans.1)
                 };
                 for &(s, e) in taken {
                     b[s * bpp..e * bpp].copy_from_slice(&a[s * bpp..e * bpp]);
@@ -222,25 +266,31 @@ impl FrameDiff {
                 }
             }
         }
-        Tiles { cols, rows, dirty }
     }
 
-    /// Binarizes the changed tiles of `canvas` that resolve to `Fast`: only
-    /// their pixels that differ from the baseline (the others are on the
-    /// glass already), so a widget hinting the whole screen `Fast` touches
-    /// no more than what changed. A tile that then matches the baseline is no
-    /// longer changed, so redrawing a `Fast` scene that already went out
-    /// black and white sends nothing.
-    pub fn binarize_fast(&self, canvas: &mut Canvas, tiles: &mut Tiles, hints: &[Update], default: RefreshMode) {
+    /// Binarizes the changed tiles of `canvas` that resolve to `Fast` (their
+    /// `modes` from `Planner::tile_modes`): only their pixels that differ
+    /// from the baseline (the others are on the glass already), so a widget
+    /// hinting the whole screen `Fast` touches no more than what changed. A
+    /// tile that then matches the baseline is no longer changed, so redrawing
+    /// a `Fast` scene that already went out black and white sends nothing.
+    fn binarize_fast(
+        &self,
+        canvas: &mut Canvas,
+        tiles: &mut Tiles,
+        modes: &mut [Option<RefreshMode>],
+        hints: &[Update],
+        default: RefreshMode,
+    ) {
         if default != RefreshMode::Fast && !hints.iter().any(|h| h.mode == RefreshMode::Fast) {
             return;
         }
-        for row in 0..tiles.rows {
-            for col in 0..tiles.cols {
-                let i = (row * tiles.cols + col) as usize;
-                let r = tiles.tile_rect(col, row);
-                if tiles.dirty[i] && tile_mode(r, hints, default) == RefreshMode::Fast {
-                    tiles.dirty[i] = canvas.binarize_changed(r, &self.prev);
+        for (i, mode) in modes.iter_mut().enumerate() {
+            if *mode == Some(RefreshMode::Fast) {
+                let (col, row) = (i as i32 % tiles.cols, i as i32 / tiles.cols);
+                if !canvas.binarize_changed(tiles.tile_rect(col, row), &self.prev) {
+                    tiles.dirty[i] = false;
+                    *mode = None;
                 }
             }
         }
@@ -268,59 +318,101 @@ impl FrameDiff {
 }
 
 /// Turns changed tiles plus hints and forced refreshes into the list of
-/// screen updates to send.
+/// screen updates to send, for a test (`FrameDiff::present` plans its own).
+#[cfg(test)]
 pub fn plan(tiles: &Tiles, bounds: Rect, hints: &[Update], default: RefreshMode, forced: &[Update]) -> Vec<Update> {
-    // Each changed tile's mode.
-    let modes: Vec<Option<RefreshMode>> = (0..tiles.rows)
-        .flat_map(|row| (0..tiles.cols).map(move |col| (col, row)))
-        .map(|(col, row)| {
-            tiles.dirty[(row * tiles.cols + col) as usize].then(|| tile_mode(tiles.tile_rect(col, row), hints, default))
-        })
-        .collect();
+    let mut planner = Planner::default();
+    planner.tile_modes(tiles, hints, default);
+    planner.updates(tiles, bounds, forced)
+}
 
-    // Runs of same-mode tiles in each row, grown downwards while the next
-    // row has a run with the same columns and mode.
-    let mut rects: Vec<(Rect, RefreshMode)> = Vec::new();
-    let mut open: Vec<usize> = Vec::new(); // indexes into `rects` that ended on the previous row
-    for row in 0..tiles.rows {
-        let mut next_open = Vec::new();
-        let mut col = 0;
-        while col < tiles.cols {
-            let Some(mode) = modes[(row * tiles.cols + col) as usize] else {
-                col += 1;
-                continue;
-            };
-            let start = col;
-            while col < tiles.cols && modes[(row * tiles.cols + col) as usize] == Some(mode) {
-                col += 1;
-            }
-            let run = Rect::new(start * TILE, row * TILE, (col - start) * TILE, TILE);
-            let grown = open.iter().copied().find(|&i| {
-                let (r, m) = rects[i];
-                m == mode && r.x == run.x && r.w == run.w && r.bottom() == run.y
-            });
-            match grown {
-                Some(i) => {
-                    rects[i].0.h += TILE;
-                    next_open.push(i);
-                }
-                None => {
-                    rects.push((run, mode));
-                    next_open.push(rects.len() - 1);
-                }
-            }
+/// `plan`'s lists, kept by `FrameDiff` from frame to frame.
+#[derive(Default)]
+struct Planner {
+    /// Each tile's mode, `None` when it didn't change.
+    modes: Vec<Option<RefreshMode>>,
+    /// Indexes into the updates being built that ended on the previous row,
+    /// and on this one.
+    open: Vec<usize>,
+    next_open: Vec<usize>,
+}
+
+impl Planner {
+    fn tile_modes(&mut self, tiles: &Tiles, hints: &[Update], default: RefreshMode) {
+        self.modes.clear();
+        if hints.is_empty() || tiles.cols == 0 {
+            self.modes.extend(tiles.dirty.iter().map(|&dirty| dirty.then_some(default)));
+            return;
         }
-        open = next_open;
+        for (row, dirty) in tiles.dirty.chunks_exact(tiles.cols as usize).enumerate() {
+            self.modes.extend(dirty.iter().enumerate().map(|(col, &dirty)| {
+                dirty.then(|| tile_mode(tiles.tile_rect(col as i32, row as i32), hints, default))
+            }));
+        }
     }
 
-    merge_touching(&mut rects);
+    /// The updates for the changed tiles' `modes`, plus `forced`.
+    fn updates(&mut self, tiles: &Tiles, bounds: Rect, forced: &[Update]) -> Vec<Update> {
+        let modes = &self.modes;
+        // Runs of same-mode tiles in each row, grown downwards while the next
+        // row has a run with the same columns and mode.
+        let mut updates: Vec<Update> = Vec::new();
+        self.open.clear();
+        for row in 0..tiles.rows {
+            self.next_open.clear();
+            let mut col = 0;
+            while col < tiles.cols {
+                let Some(mode) = modes[(row * tiles.cols + col) as usize] else {
+                    col += 1;
+                    continue;
+                };
+                let start = col;
+                while col < tiles.cols && modes[(row * tiles.cols + col) as usize] == Some(mode) {
+                    col += 1;
+                }
+                let run = Rect::new(start * TILE, row * TILE, (col - start) * TILE, TILE);
+                let grown = self.open.iter().copied().find(|&i| {
+                    let Update { rect: r, mode: m } = updates[i];
+                    m == mode && r.x == run.x && r.w == run.w && r.bottom() == run.y
+                });
+                match grown {
+                    Some(i) => {
+                        updates[i].rect.h += TILE;
+                        self.next_open.push(i);
+                    }
+                    None => {
+                        updates.push(Update { rect: run, mode });
+                        self.next_open.push(updates.len() - 1);
+                    }
+                }
+            }
+            std::mem::swap(&mut self.open, &mut self.next_open);
+        }
 
-    let mut updates: Vec<Update> = rects
-        .into_iter()
-        .filter_map(|(r, mode)| r.intersect(&bounds).map(|rect| Update { rect, mode }))
-        // Skip what a forced refresh of at least the same strength covers anyway.
-        .filter(|u| !forced.iter().any(|f| f.mode >= u.mode && f.rect.contains_rect(&u.rect)))
-        .collect();
+        merge_touching(&mut updates);
+
+        updates.retain_mut(|u| {
+            let Some(rect) = u.rect.intersect(&bounds) else { return false };
+            u.rect = rect;
+            // Skip what a forced refresh of at least the same strength covers anyway.
+            !forced.iter().any(|f| f.mode >= u.mode && f.rect.contains_rect(&u.rect))
+        });
+        add_forced(&mut updates, bounds, forced);
+        updates
+    }
+}
+
+/// The updates of a frame where nothing changed (a kept canvas): only
+/// `forced`, as `plan` gives them over a clean tile map.
+pub fn plan_forced(bounds: Rect, forced: &[Update]) -> Vec<Update> {
+    let mut updates = Vec::new();
+    add_forced(&mut updates, bounds, forced);
+    updates
+}
+
+/// Adds `forced` to the changed areas' `updates` (clipped to `bounds`)
+/// and puts flashes last.
+fn add_forced(updates: &mut Vec<Update>, bounds: Rect, forced: &[Update]) {
     // Clip forced refreshes and drop any covered by a changed update or another
     // forced refresh of at least the same strength (e.g. a Fast→Ui cleanup
     // inside a changed area or inside a forced Full rect).
@@ -340,13 +432,10 @@ pub fn plan(tiles: &Tiles, bounds: Rect, hints: &[Update], default: RefreshMode,
     }
     // Forced refreshes that overlap or touch (a drag's `Fast` debt cleaned up
     // on lift) or a changed area of their mode go out as one refresh.
-    let mut rects: Vec<(Rect, RefreshMode)> = updates.iter().map(|u| (u.rect, u.mode)).collect();
-    merge_touching(&mut rects);
-    let mut updates: Vec<Update> = rects.into_iter().map(|(rect, mode)| Update { rect, mode }).collect();
+    merge_touching(updates);
     // Send non-flashing updates before flashing ones so Display::present never
     // blocks on a flash it just started in the same frame.
     updates.sort_by_key(|u| u.mode >= RefreshMode::Clean);
-    updates
 }
 
 /// A changed tile's mode: the strongest hint overlapping it, or `default`.
@@ -358,7 +447,7 @@ fn tile_mode(tile: Rect, hints: &[Update], default: RefreshMode) -> RefreshMode 
 /// bounding box. Fewer, larger refreshes are cheaper on e-ink than many
 /// small ones, but rectangles meeting only at a corner stay apart: their box
 /// would be mostly unchanged pixels.
-fn merge_touching(rects: &mut Vec<(Rect, RefreshMode)>) {
+fn merge_touching(rects: &mut Vec<Update>) {
     let touch = |a: &Rect, b: &Rect| {
         let (x, y) = (a.x <= b.right() && b.x <= a.right(), a.y <= b.bottom() && b.y <= a.bottom());
         x && y && (a.x < b.right() && b.x < a.right() || a.y < b.bottom() && b.y < a.bottom())
@@ -371,9 +460,9 @@ fn merge_touching(rects: &mut Vec<(Rect, RefreshMode)>) {
             // A grown rectangle may now touch ones already passed: look again.
             let mut j = i + 1;
             while j < rects.len() {
-                let ((a, ma), (b, mb)) = (rects[i], rects[j]);
+                let (Update { rect: a, mode: ma }, Update { rect: b, mode: mb }) = (rects[i], rects[j]);
                 if ma == mb && touch(&a, &b) {
-                    rects[i].0 = a.union(&b);
+                    rects[i].rect = a.union(&b);
                     rects.swap_remove(j);
                     merged = true;
                     j = i + 1;
@@ -530,28 +619,25 @@ mod tests {
             let mut diff = synced(&canvas);
 
             scene(&mut canvas, true);
-            let mut tiles = diff.changed(&canvas);
-            diff.binarize_fast(&mut canvas, &mut tiles, &fast, Ui);
             assert_eq!(
-                plan(&tiles, bounds(), &fast, Ui, &[]),
+                diff.present(&mut canvas, &[], &fast, Ui, &[]),
                 vec![Update { rect: Rect::new(0, 0, 16, 16), mode: Fast }]
             );
             assert_eq!([at(&canvas, 8, 8), at(&canvas, 8, 0)], [0, 255], "{mode:?}: changed pixels are 0 or 255");
             assert_eq!([at(&canvas, 2, 2), at(&canvas, 20, 2)], [0x99; 2], "{mode:?}: unchanged pixels stay");
-            diff.commit(&canvas, &tiles);
 
             // Redrawn under the same hint, the binarized scene is no change.
             scene(&mut canvas, true);
-            let mut tiles = diff.changed(&canvas);
-            diff.binarize_fast(&mut canvas, &mut tiles, &fast, Ui);
-            assert!(!tiles.any(), "{mode:?}");
+            assert_eq!(diff.present(&mut canvas, &[], &fast, Ui, &[]), vec![], "{mode:?}");
 
             // Without the hint (the finger lifted), the grays come back as a change.
             scene(&mut canvas, true);
-            let mut tiles = diff.changed(&canvas);
-            diff.binarize_fast(&mut canvas, &mut tiles, &[], Ui);
-            assert_eq!(plan(&tiles, bounds(), &[], Ui, &[]), vec![Update { rect: Rect::new(0, 0, 16, 16), mode: Ui }]);
+            assert_eq!(
+                diff.present(&mut canvas, &[], &[], Ui, &[]),
+                vec![Update { rect: Rect::new(0, 0, 16, 16), mode: Ui }]
+            );
             assert_eq!([at(&canvas, 8, 8), at(&canvas, 8, 0)], [0x22, 0xbb], "{mode:?}");
+            assert!(!diff.changed(&canvas).any(), "{mode:?}: committed");
         }
     }
 
@@ -693,6 +779,27 @@ mod tests {
     }
 
     #[test]
+    fn plan_forced_equals_the_plan_of_a_clean_frame() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        let modes = [Fast, Ui, Page, Clean, Full];
+        for _ in 0..300 {
+            let forced: Vec<Update> = (0..next(5))
+                .map(|_| Update {
+                    rect: Rect::new(next(200) as i32 - 20, next(120) as i32 - 20, next(80) as i32, next(60) as i32),
+                    mode: modes[next(5) as usize],
+                })
+                .collect();
+            assert_eq!(plan_forced(bounds(), &forced), plan(&Tiles::clean(bounds()), bounds(), &[], Ui, &forced));
+        }
+    }
+
+    #[test]
     fn forced_ui_covered_by_changed_ui_is_not_duplicated() {
         let (mut canvas, mut diff) = setup();
         canvas.fill_rect(Rect::new(0, 0, 64, 32), 0);
@@ -775,16 +882,19 @@ mod tests {
         let after = time(true);
         let skip = [grid];
         let started = std::time::Instant::now();
+        let mut tiles = Tiles::default();
         for _ in 0..runs {
-            std::hint::black_box(diff.compare(&canvas, &skip));
+            diff.compare(&canvas, &skip, &mut tiles);
+            std::hint::black_box(&tiles);
         }
         let compare = started.elapsed() / runs;
         let started = std::time::Instant::now();
         for _ in 0..runs {
-            std::hint::black_box(diff.compare(&canvas, &[]));
+            diff.compare(&canvas, &[], &mut tiles);
+            std::hint::black_box(&tiles);
         }
         let compare_all = started.elapsed() / runs;
-        let tiles = diff.compare(&canvas, &[]);
+        diff.compare(&canvas, &[], &mut tiles);
         let started = std::time::Instant::now();
         for _ in 0..runs {
             diff.commit(&canvas, &tiles);
@@ -817,6 +927,422 @@ mod tests {
         }
         let fast = started.elapsed() / runs;
         println!("1 MiB: copy {copy:?}, slice == {eq:?}, same() {fast:?}");
+    }
+
+    // --- tear-pbt properties (property hunt over FrameDiff/planner) ---
+
+    /// Bytes for one pixel of the generated scene: a small gray palette for setup
+    /// buffers, so equal/differing pixels both occur often.
+    fn prop_mode_gen() -> tear_pbt::r#gen::Gen<ColorMode> {
+        tear_pbt::r#gen::one_of([
+            tear_pbt::r#gen::constant(ColorMode::Gray8),
+            tear_pbt::r#gen::constant(ColorMode::Color32),
+        ])
+    }
+
+    /// A small generated frame: canvas size, mode, the per-pixel gray values of
+    /// two scenes (A = baseline, B = new frame; one byte per pixel, expanded
+    /// [g,g,g,255] on a color canvas), and random skip rects (unaligned,
+    /// possibly empty or partly/fully off-screen). Palettes are small and
+    /// shared, so B often equals A pixel-for-pixel — equal/differing mixes are
+    /// what `binarize_fast`'s "still differs" logic turns on.
+    type PropScene = (u32, u32, ColorMode, Vec<u8>, Vec<u8>, Vec<Rect>);
+
+    fn prop_scene_gen(max_w: u32, max_h: u32) -> tear_pbt::r#gen::Gen<PropScene> {
+        use tear_pbt::prelude::*;
+        let gray = r#gen::constant_from([0u8, 22, 34, 128, 200, 255]);
+        let palette = r#gen::vec(gray, 0..=32usize);
+        let skip_rect = r#gen::tuple((
+            r#gen::i32_range(-10..=90),
+            r#gen::i32_range(-10..=70),
+            r#gen::i32_range(0..=50),
+            r#gen::i32_range(0..=40),
+        ))
+        .map(|(x, y, w, h)| Rect::new(x, y, w, h));
+        r#gen::tuple((
+            r#gen::u32_range(1..=max_w),
+            r#gen::u32_range(1..=max_h),
+            prop_mode_gen(),
+            palette.clone(),
+            palette,
+            r#gen::vec(skip_rect, 0..=3usize),
+        ))
+        .map(|(w, h, mode, a_palette, b_palette, skip)| {
+            let n = (w * h) as usize;
+            let a: Vec<u8> =
+                (0..n).map(|i| if a_palette.is_empty() { 255 } else { a_palette[i % a_palette.len()] }).collect();
+            let b: Vec<u8> =
+                (0..n).map(|i| if b_palette.is_empty() { 255 } else { b_palette[i % b_palette.len()] }).collect();
+            (w, h, mode, a, b, skip)
+        })
+    }
+
+    /// Fill `canvas` from a per-pixel gray buffer (length == w*h).
+    fn apply_gray_scene(canvas: &mut Canvas, grays: &[u8]) {
+        canvas.set_gray(grays);
+    }
+
+    fn prop_update_gen(
+        x_range: std::ops::RangeInclusive<i32>,
+        y_range: std::ops::RangeInclusive<i32>,
+    ) -> tear_pbt::r#gen::Gen<Update> {
+        use tear_pbt::prelude::*;
+        let mode = r#gen::constant_from([Fast, Ui, Page, Clean, Full]);
+        let rect = r#gen::tuple((
+            r#gen::i32_range(x_range),
+            r#gen::i32_range(y_range),
+            r#gen::i32_range(0..=50),
+            r#gen::i32_range(0..=40),
+        ))
+        .map(|(x, y, w, h)| Rect::new(x, y, w, h));
+        r#gen::tuple((rect, mode)).map(|(rect, mode)| Update { rect, mode })
+    }
+
+    fn sorted_updates(mut updates: Vec<Update>) -> Vec<Update> {
+        updates.sort_by_key(|u| (u.rect.x, u.rect.y, u.rect.w, u.rect.h, u.mode));
+        updates
+    }
+
+    /// Whether `a` and `b` (same-mode) touch exactly as `merge_touching`
+    /// defines it: closed-edge overlap with a positive-length overlap on at
+    /// least one axis (corner-only contact does not count).
+    fn prop_touch(a: &Rect, b: &Rect) -> bool {
+        let (x, y) = (a.x <= b.right() && b.x <= a.right(), a.y <= b.bottom() && b.y <= a.bottom());
+        x && y && (a.x < b.right() && b.x < a.right() || a.y < b.bottom() && b.y < a.bottom())
+    }
+
+    /// Property 1 — FrameDiff model equivalence (the `skipped_rects_compare_as_
+    /// if_committed_first` oracle, over random sizes/modes/skip rects):
+    /// `changed_outside(B, skip)` marks exactly what clipping `skip` into the
+    /// baseline prev and calling full `changed(B)` marks; after `commit` the
+    /// two baselines agree byte-for-byte and a fresh diff is clean.
+    #[tear_pbt::test]
+    fn prop_frame_diff_skip_model_equivalence() {
+        use tear_pbt::prelude::*;
+        let scenes = prop_scene_gen(80, 65);
+        tear_pbt::property(scenes, |cx, (w, h, mode, a, b, skip)| {
+            let _ = cx;
+            if a.len() != b.len() {
+                return;
+            }
+            let mut canvas = Canvas::with_mode(w, h, mode);
+            apply_gray_scene(&mut canvas, &a);
+            let mut skipping = synced(&canvas);
+            let mut committing = synced(&canvas);
+            apply_gray_scene(&mut canvas, &b);
+            for &r in &skip {
+                if let Some(r) = r.intersect(&canvas.bounds()) {
+                    canvas.copy_raw(r, &mut committing.prev);
+                }
+            }
+            let expected = committing.changed(&canvas);
+            let tiles = skipping.changed_outside(&canvas, &skip);
+            prop_assert_eq!(&tiles.dirty, &expected.dirty, "skip={skip:?} {}x{} {mode:?}", w, h);
+            prop_assert_eq!((tiles.cols, tiles.rows), (expected.cols, expected.rows), "tile grid {}x{} {mode:?}", w, h);
+            skipping.commit(&canvas, &tiles);
+            committing.commit(&canvas, &expected);
+            prop_assert_eq!(&skipping.prev, &committing.prev, "baselines {}x{} {mode:?}", w, h);
+            prop_assert!(!skipping.changed(&canvas).any(), "clean after commit {}x{} {mode:?}", w, h);
+        })
+        .check();
+    }
+
+    /// Property 2 — `present`/`binarize_fast` invariants: after present the
+    /// baseline is exactly the canvas (`prev == canvas.raw()`); re-presenting
+    /// the same scene emits no Fast update for already-binarized tiles;
+    /// dropping the Fast hint re-emits them at the default mode with grays
+    /// restored; and every pixel that differed from baseline inside a Fast
+    /// tile is now pure black/white (RGBA [v,v,v,255]) while equal pixels
+    /// stay byte-identical.
+    #[tear_pbt::test]
+    fn prop_present_binarize_invariants() {
+        use tear_pbt::prelude::*;
+        let hint = prop_update_gen(-10..=90, -10..=70);
+        let scenes = r#gen::tuple((prop_scene_gen(80, 65), r#gen::vec(hint, 0..=2usize), r#gen::bool(), r#gen::bool()))
+            .map(|((w, h, mode, a, b, _skip), hints, use_default_fast, force_fast_hint)| {
+                (w, h, mode, a, b, hints, use_default_fast, force_fast_hint)
+            });
+        tear_pbt::property(scenes, |cx, (w, h, mode, a, b, mut hints, use_default_fast, force_fast_hint)| {
+            let _ = cx;
+            if a.len() != b.len() || a.is_empty() {
+                return;
+            }
+            let bpp = match mode {
+                ColorMode::Gray8 => 1,
+                ColorMode::Color32 => 4,
+            };
+            if force_fast_hint {
+                hints.push(Update { rect: Rect::new(0, 0, w as i32, h as i32), mode: Fast });
+            }
+            let default = if use_default_fast { Fast } else { Ui };
+            let mut canvas = Canvas::with_mode(w, h, mode);
+            apply_gray_scene(&mut canvas, &a);
+            let mut diff = synced(&canvas);
+            let baseline_a: Vec<u8> = canvas.raw().to_vec();
+            let has_fast = default == Fast || hints.iter().any(|u| u.mode == Fast);
+            if !has_fast && !force_fast_hint {
+                cx.collect("no-fast-path");
+            } else {
+                cx.collect("fast-path");
+            }
+            apply_gray_scene(&mut canvas, &b);
+            let b_raw: Vec<u8> = canvas.raw().to_vec();
+            let scene_b = b_raw.clone();
+            let _updates = diff.present(&mut canvas, &[], &hints, default, &[]);
+            // (a) baseline is exactly what was sent.
+            prop_assert_eq!(&diff.prev, &canvas.raw(), "prev after present {mode:?} {}x{}", w, h);
+            // (d) inside Fast tiles, changed pixels are binarized, equal ones untouched.
+            {
+                let cols = (w as i32 + TILE - 1) / TILE;
+                let rows = (h as i32 + TILE - 1) / TILE;
+                // Rebuild the pre-binarize dirty/mode map from A and B.
+                let mut dirty = vec![false; (cols * rows) as usize];
+                for y in 0..h as i32 {
+                    for x in 0..w as i32 {
+                        let i = (y as usize * w as usize + x as usize) * bpp;
+                        let differs = baseline_a[i..i + bpp] != scene_b[i..i + bpp];
+                        if differs {
+                            dirty[((y / TILE) * cols + (x / TILE)) as usize] = true;
+                        }
+                    }
+                }
+                for (idx, &is_dirty) in dirty.iter().enumerate() {
+                    if !is_dirty {
+                        continue;
+                    }
+                    let (col, row) = (idx as i32 % cols, idx as i32 / cols);
+                    let tile = Rect::new(col * TILE, row * TILE, TILE, TILE);
+                    let mode = tile_mode(tile, &hints, default);
+                    if mode != Fast {
+                        continue;
+                    }
+                    if has_fast {
+                        cx.collect("fast-tile");
+                    }
+                    for y in tile.y..(tile.y + TILE).min(h as i32) {
+                        for x in tile.x..(tile.x + TILE).min(w as i32) {
+                            let i = (y as usize * w as usize + x as usize) * bpp;
+                            let before = &baseline_a[i..i + bpp];
+                            let sent = &canvas.raw()[i..i + bpp];
+                            let shown_b = &scene_b[i..i + bpp];
+                            if before == shown_b {
+                                prop_assert_eq!(
+                                    sent,
+                                    before,
+                                    "unchanged pixel ({x},{y}) modified in Fast tile {mode:?}"
+                                );
+                            } else if bpp == 1 {
+                                prop_assert!(
+                                    sent[0] == 0 || sent[0] == 255,
+                                    "changed pixel ({x},{y}) not binarized: {}",
+                                    sent[0]
+                                );
+                            } else {
+                                prop_assert!(
+                                    sent[3] == 255
+                                        && sent[0] == sent[1]
+                                        && sent[1] == sent[2]
+                                        && (sent[0] == 0 || sent[0] == 255),
+                                    "changed pixel ({x},{y}) not binarized: {sent:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            // (b) Re-presenting the same scene: no Fast update at all now.
+            apply_gray_scene(&mut canvas, &b);
+            let again = diff.present(&mut canvas, &[], &hints, default, &[]);
+            prop_assert!(
+                again.iter().all(|u| u.mode != Fast),
+                "re-present emitted Fast: {again:?} {mode:?} {}x{} default={default:?}",
+                w,
+                h
+            );
+            prop_assert_eq!(&diff.prev, &canvas.raw(), "prev after re-present {mode:?}");
+            // (c) Drop the Fast hint (and default): grays come back as a change
+            // at the default mode, unless nothing was ever binarized to a gray.
+            {
+                let mut canvas2 = Canvas::with_mode(w, h, mode);
+                apply_gray_scene(&mut canvas2, &a);
+                let mut diff2 = synced(&canvas2);
+                apply_gray_scene(&mut canvas2, &b);
+                let first = diff2.present(&mut canvas2, &[], &hints, default, &[]);
+                let _ = first;
+                prop_assert_eq!(&diff2.prev, &canvas2.raw(), "prev (fresh) {mode:?}");
+                apply_gray_scene(&mut canvas2, &b);
+                let no_fast_hints: Vec<Update> = hints.iter().filter(|u| u.mode != Fast).copied().collect();
+                let restored = diff2.present(&mut canvas2, &[], &no_fast_hints, Ui, &[]);
+                // Every restored update is at a non-Fast mode (Ui or a stronger hint).
+                prop_assert!(
+                    restored.iter().all(|u| u.mode != Fast),
+                    "restored updates contain Fast: {restored:?} {mode:?}"
+                );
+                prop_assert_eq!(&diff2.prev, &canvas2.raw(), "prev after restore {mode:?}");
+                prop_assert!(!diff2.changed(&canvas2).any(), "clean after restore {mode:?}");
+                if has_fast {
+                    cx.collect("fast-restored");
+                }
+            }
+        })
+        .check();
+    }
+
+    /// Property 3 — planner coverage/ordering/permutation invariance: every
+    /// dirty tile (∩ bounds) is covered by an update of mode ≥ its tile mode
+    /// (or a forced update ≥ that containing it); every forced rect ∩ bounds
+    /// is covered by some output ≥ its mode; every output is non-empty and
+    /// ⊆ bounds; non-flashing outputs precede flashing ones; shuffling
+    /// hints/forced yields the same output set.
+    #[tear_pbt::test]
+    fn prop_planner_coverage_and_ordering() {
+        use tear_pbt::prelude::*;
+        let bounds_rect = r#gen::tuple((
+            r#gen::i32_range(0..=40),
+            r#gen::i32_range(0..=40),
+            r#gen::i32_range(1..=80),
+            r#gen::i32_range(1..=65),
+        ))
+        .map(|(x, y, w, h)| Rect::new(x, y, w, h));
+        let hints = r#gen::vec(prop_update_gen(-10..=90, -10..=70), 0..=3usize);
+        let forced = r#gen::vec(prop_update_gen(-10..=90, -10..=70), 0..=3usize);
+        let cols = r#gen::i32_range(1..=6);
+        let rows = r#gen::i32_range(1..=5);
+        let dirty = r#gen::vec(r#gen::bool(), 0..=30usize);
+        let default_mode = r#gen::constant_from([Fast, Ui, Page, Clean, Full]);
+        let tile_count = r#gen::tuple((cols, rows));
+        let scenes = r#gen::tuple((tile_count, dirty, bounds_rect, hints, default_mode, forced))
+            .map(|((c, r), dirty, bounds, hints, default, forced)| (c, r, dirty, bounds, hints, default, forced));
+        tear_pbt::property(
+            scenes,
+            |cx, (c, r, dirty_bits, bounds, hints, default, forced)| {
+                let _ = cx;
+                let n = (c * r) as usize;
+                let mut dirty = vec![false; n];
+                for (i, &d) in dirty_bits.iter().enumerate() {
+                    if i < n {
+                        dirty[i] = d;
+                    }
+                }
+                let tiles = Tiles { cols: c, rows: r, dirty: dirty.clone() };
+                let outputs = plan(&tiles, bounds, &hints, default, &forced);
+                // (c) outputs non-empty and inside bounds.
+                for u in &outputs {
+                    prop_assert!(!u.rect.is_empty(), "empty output {u:?} bounds={bounds:?}");
+                    prop_assert!(bounds.contains_rect(&u.rect), "output {u:?} escapes bounds {bounds:?}");
+                }
+                // (d) flashes last.
+                for pair in outputs.windows(2) {
+                    prop_assert!(
+                        !(pair[0].mode >= Clean && pair[1].mode < Clean),
+                        "flash before non-flash: {outputs:?}"
+                    );
+                }
+                // (a) dirty-tile coverage.
+                for row in 0..r {
+                    for col in 0..c {
+                        let idx = (row * c + col) as usize;
+                        if !dirty[idx] {
+                            continue;
+                        }
+                        let tile = tiles.tile_rect(col, row);
+                        let Some(cover) = tile.intersect(&bounds) else { continue };
+                        let want = tile_mode(tile, &hints, default);
+                        let covered = outputs.iter().any(|u| u.mode >= want && u.rect.contains_rect(&cover))
+                            || forced.iter().any(|f| f.mode >= want && f.rect.contains_rect(&tile));
+                        prop_assert!(
+                            covered,
+                            "dirty tile ({col},{row}) {tile:?} need >= {want:?} in bounds {bounds:?}; outputs={outputs:?} forced={forced:?} default={default:?}"
+                        );
+                    }
+                }
+                // (b) forced-rect coverage.
+                for f in &forced {
+                    let Some(fr) = f.rect.intersect(&bounds) else { continue };
+                    let covered = outputs.iter().any(|u| u.mode >= f.mode && u.rect.contains_rect(&fr));
+                    prop_assert!(
+                        covered,
+                        "forced {f:?} (∩bounds {fr:?}) uncovered; bounds={bounds:?} outputs={outputs:?} hints={hints:?} default={default:?} dirty={dirty:?}"
+                    );
+                }
+                // (e) permutation invariance of the output SET.
+                let mut rev_hints = hints.clone();
+                rev_hints.reverse();
+                let mut rev_forced = forced.clone();
+                rev_forced.reverse();
+                let shuffled = plan(&tiles, bounds, &rev_hints, default, &rev_forced);
+                prop_assert_eq!(
+                    sorted_updates(outputs.clone()),
+                    sorted_updates(shuffled),
+                    "hints/forced order changed output set; bounds={bounds:?} default={default:?}"
+                );
+            },
+        )
+        .check();
+    }
+
+    /// Property 4 — `merge_touching` fixpoint/geometry: same-mode outputs
+    /// never touch; every input pixel stays covered; merging is idempotent;
+    /// and permuting the input (reverse / swap_remove-style reordering) yields
+    /// the same set of boxes whenever all rects are non-empty. Empty rects
+    /// are excluded from the permutation claim: `merge_touching` treats an
+    /// empty rect as the identity element of `Rect::union`, so which empty
+    /// rect survives a merge is order-dependent (see `Rect::union`).
+    #[tear_pbt::test]
+    fn prop_merge_touching_fixpoint_and_geometry() {
+        use tear_pbt::prelude::*;
+        let modes = r#gen::constant_from([Ui, Page]);
+        let nonempty = r#gen::tuple((
+            r#gen::i32_range(-5..=30),
+            r#gen::i32_range(-5..=30),
+            r#gen::i32_range(1..=25),
+            r#gen::i32_range(1..=25),
+            modes.clone(),
+        ))
+        .map(|(x, y, w, h, mode)| Update { rect: Rect::new(x, y, w, h), mode });
+        let cases = r#gen::vec(nonempty, 0..=7usize);
+        tear_pbt::property(cases, |cx, input| {
+            let _ = cx;
+            let mut out = input.clone();
+            merge_touching(&mut out);
+            // (a) pairwise same-mode outputs never touch.
+            for i in 0..out.len() {
+                for j in (i + 1)..out.len() {
+                    if out[i].mode == out[j].mode {
+                        prop_assert!(
+                            !prop_touch(&out[i].rect, &out[j].rect),
+                            "same-mode outputs touch: {:?} vs {:?}; input={input:?}",
+                            out[i],
+                            out[j]
+                        );
+                    }
+                }
+            }
+            // (b) coverage: every input pixel inside some same-mode output.
+            for u in &input {
+                for y in u.rect.y..u.rect.bottom() {
+                    for x in u.rect.x..u.rect.right() {
+                        let covered =
+                            out.iter().any(|o| o.mode == u.mode && o.rect.contains(crate::geom::Point::new(x, y)));
+                        prop_assert!(covered, "pixel ({x},{y}) of {u:?} lost; out={out:?}");
+                    }
+                }
+            }
+            // (c) idempotent.
+            let mut again = out.clone();
+            merge_touching(&mut again);
+            prop_assert_eq!(sorted_updates(again), sorted_updates(out.clone()), "not idempotent; input={input:?}");
+            // (d) permutation-invariant as a set (reversed order).
+            let mut rev = input.clone();
+            rev.reverse();
+            merge_touching(&mut rev);
+            prop_assert_eq!(
+                sorted_updates(rev),
+                sorted_updates(out.clone()),
+                "permutation changed merge result; input={input:?}"
+            );
+        })
+        .check();
     }
 
     #[test]

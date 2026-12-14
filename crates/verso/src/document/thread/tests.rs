@@ -5,6 +5,19 @@ use super::pool::POOL_MAX_BUFFERS;
 use super::*;
 
 #[test]
+fn shutdown_before_start_skips_font_discovery() {
+    let mut worker = Worker::spawn(
+        || panic!("resolved device paths before startup"),
+        300,
+        ColorMode::Gray8,
+        Waker::new(|| {}),
+        None,
+    );
+    worker.send(Command::Shutdown);
+    worker.join.take().unwrap().join().unwrap();
+}
+
+#[test]
 fn prepared_highlights_preserve_cached_pixels_and_cap_patch_memory() {
     let mut source = vec![255; 400];
     source[6 * 20 + 6] = 0;
@@ -115,13 +128,15 @@ fn layouts_coalesce_without_discarding_navigation() {
         position: Position::default(),
         pdf: None,
         preview,
+        shaping: None,
+        language: None,
     };
     // The latest layout wins whether it previews or not; the next command waits.
     let mut pending = VecDeque::new();
     for (first, last) in [(true, false), (false, true)] {
         tx.send(layout(2, true)).unwrap();
         tx.send(layout(3, last)).unwrap();
-        tx.send(Command::Page { generation: 3, number: 9, part: 0, dark: false }).unwrap();
+        tx.send(Command::Page { generation: 3, number: 9, part: 0, dark: false, prefetch: false }).unwrap();
         tx.send(Command::Close).unwrap();
         assert!(matches!(
             coalesce(layout(1, first), &rx, &mut pending, false),
@@ -138,13 +153,96 @@ fn layouts_coalesce_without_discarding_navigation() {
     let dark = stub.dark.load(Ordering::Acquire);
     let (_, empty_rx) = mpsc::channel();
     assert!(
-        coalesce(Command::Page { generation: 2, number: 1, part: 0, dark: false }, &empty_rx, &mut pending, dark)
-            .is_none()
+        coalesce(
+            Command::Page { generation: 2, number: 1, part: 0, dark: false, prefetch: false },
+            &empty_rx,
+            &mut pending,
+            dark
+        )
+        .is_none()
     );
     assert!(matches!(
-        coalesce(Command::Page { generation: 2, number: 2, part: 0, dark: true }, &empty_rx, &mut pending, dark),
+        coalesce(
+            Command::Page { generation: 2, number: 2, part: 0, dark: true, prefetch: false },
+            &empty_rx,
+            &mut pending,
+            dark
+        ),
         Some(Command::Page { number: 2, dark: true, .. })
     ));
+}
+#[test]
+fn prefetches_yield_to_turns_and_to_commands_behind_them() {
+    let page = |number, prefetch| Command::Page { generation: 5, number, part: 0, dark: false, prefetch };
+    let layout = |generation| Command::Layout {
+        generation,
+        typography: Typography::default(),
+        page: PageLayout::default(),
+        position: Position::default(),
+        pdf: None,
+        preview: false,
+        shaping: None,
+        language: None,
+    };
+    let (tx, rx) = mpsc::channel();
+    let pending = RefCell::new(VecDeque::new());
+    // What runs next, and the prefetches dropped on the way.
+    let next = |first: Command, partial: Option<&Partial>| {
+        let mut pending = pending.borrow_mut();
+        let first = pending.pop_front().unwrap_or(first);
+        let mut dropped = Vec::new();
+        let run = schedule(first, &rx, &mut pending, false, 5, partial, &mut dropped);
+        (run, dropped)
+    };
+    let run = |first: Command| next(first, None).0;
+    // A turn queued behind stale prefetches runs first; a later prefetch stays.
+    for c in [page(4, true), page(9, false), page(10, true)] {
+        tx.send(c).unwrap();
+    }
+    assert!(matches!(next(page(6, true), None), (None, d) if d == [(5, 6, 0)]));
+    assert!(matches!(next(page(0, true), None), (None, d) if d == [(5, 4, 0)]));
+    assert!(matches!(run(page(0, true)), Some(Command::Page { number: 9, .. })));
+    assert!(matches!(run(page(0, true)), Some(Command::Page { number: 10, .. })));
+    // Close, a layout (the latest of those in a row), and what answers
+    // about the shown page (a selection, a link) go before queued
+    // prefetches, which then follow in order.
+    let select = Command::Select {
+        request: SelectionRequest { generation: 5, page: 3, id: 1 },
+        query: SelectionQuery::Word(Point::new(10, 10)),
+    };
+    let link = Command::Link(LinkRequest { generation: 5, page: 3, link: 0, id: 2 });
+    type GoesFirst = fn(&Command) -> bool;
+    let rows: [(Vec<Command>, GoesFirst); 4] = [
+        (vec![Command::Close], |c| matches!(c, Command::Close)),
+        (vec![layout(6), layout(7)], |c| matches!(c, Command::Layout { generation: 7, .. })),
+        (vec![select], |c| matches!(c, Command::Select { request: SelectionRequest { id: 1, .. }, .. })),
+        (vec![link], |c| matches!(c, Command::Link(LinkRequest { id: 2, .. }))),
+    ];
+    for (behind, first) in rows {
+        tx.send(page(4, true)).unwrap();
+        for c in behind {
+            tx.send(c).unwrap();
+        }
+        assert!(run(page(6, true)).as_ref().is_some_and(first), "the command behind the prefetches goes first");
+        assert!(matches!(run(page(0, true)), Some(Command::Page { number: 6, .. })));
+        assert!(matches!(run(page(0, true)), Some(Command::Page { number: 4, .. })));
+        assert!(pending.borrow().is_empty());
+    }
+    // A promoted Position drops the prefetches of its layout it overtook
+    // (its page moves the reader); in partial layout it still gets the full
+    // layout first.
+    let partial = Partial { typography: Typography::default(), page: PageLayout::default() };
+    let old = Command::Page { generation: 4, number: 2, part: 0, dark: false, prefetch: true };
+    for c in [page(4, true), old, Command::Position { generation: 5, position: Position::default(), jump: 1 }] {
+        tx.send(c).unwrap();
+    }
+    assert!(matches!(
+        next(page(6, true), Some(&partial)),
+        (Some(Command::Layout { generation: 5, preview: false, .. }), d) if d == [(5, 6, 0), (5, 4, 0)]
+    ));
+    assert!(matches!(run(page(0, true)), Some(Command::Position { jump: 1, .. })));
+    assert!(matches!(run(page(0, true)), Some(Command::Page { generation: 4, number: 2, .. })));
+    assert!(pending.borrow().is_empty());
 }
 #[test]
 fn pdf_pages_render_by_part() {
@@ -155,7 +253,8 @@ fn pdf_pages_render_by_part() {
     let mut book = Book::Pdf(Box::new(d));
     let pool = PixelPool::new(pixel_bytes(dims, ColorMode::Gray8));
     let page = |book: &mut Book, number, part| {
-        render(book, 1, Some((number, part)), dims, ColorMode::Gray8, &pool, 0, &[], false).unwrap()
+        render(book, 1, Some((number, part)), dims, ColorMode::Gray8, &pool, 0, &Painted::default(), None, false)
+            .unwrap()
     };
     let last = page(&mut book, 2, LAST_PART);
     assert!(last.parts > 1);
@@ -209,14 +308,19 @@ fn a_reused_check_repaints_only_when_a_style_or_colour_changed() {
         note: Some("a note isn't painted".into()),
         provenance: None,
     };
-    let (mut held, mut painted) = (vec![highlight.clone()], 3);
+    let (mut held, mut painted) = (Painted::new(vec![highlight.clone()]), 3);
     restyle(&[Annotation { note: None, ..highlight.clone() }], 7, &mut held, &mut painted);
-    assert_eq!((painted, held[0].note.is_some()), (3, true), "pages painted before stay");
-    let restyled = Annotation { style: crate::annotations::Style::Underline, ..highlight };
+    assert_eq!((painted, held.records()[0].note.is_some()), (3, true), "pages painted before stay");
+    let restyled = Annotation { style: crate::annotations::Style::Underline, ..highlight.clone() };
     let restyled = [restyled];
-    assert!(same_checks(&restyled, &held));
+    assert!(same_checks(&restyled, held.records()));
     restyle(&restyled, 7, &mut held, &mut painted);
-    assert_eq!((painted, held[0].style), (7, crate::annotations::Style::Underline));
+    assert_eq!((painted, held.records()[0].style), (7, crate::annotations::Style::Underline));
+    // Highlights are numbered among highlights only; bookmarks aren't painted.
+    let bookmark = Annotation { kind: Kind::Bookmark, ..highlight.clone() };
+    let mixed = Painted::new(vec![highlight.clone(), bookmark, highlight]);
+    let numbers: Vec<_> = (0..4).map(|i| mixed.highlight(i).map(|(_, n)| n)).collect();
+    assert_eq!(numbers, [Some(0), None, Some(1), None]);
 }
 #[test]
 fn pixel_pool_reuses_dropped_buffers_caps_count_and_clears_on_close() {

@@ -11,12 +11,49 @@ use crate::platform::{Orientation, RefreshMode, Update};
 use std::time::{Duration, Instant};
 
 /// Panel capabilities reported by FBInk at startup.
-#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo", test)), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanelCaps {
     pub has_color_panel: bool,
     pub has_eclipse_wfm: bool,
     pub is_mtk: bool,
+    pub column: Column,
+}
+
+/// Whose waveform rules `plan_refresh` follows.
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo", test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    Kindle,
+    /// Kobo's mxcfb (Mark 7 to 10) and hwtcon (MediaTek) drivers, through
+    /// FBInk's Kobo build, which has no `DUNM`, `GLRCK16` or `GCCK16`.
+    /// `full_reagl`: the driver wants `REAGL`, `GLRC16`, `GCC16` and
+    /// `GLKW16` sent as `UPDATE_MODE_FULL` (they don't flash). That's
+    /// MediaTek from the Libra Colour on; the i.MX models and the Elipsa 2E
+    /// take them PARTIAL (FBInk's `refresh_kobo_mtk`, KOReader's
+    /// `framebuffer_mxcfb.lua`).
+    Kobo {
+        full_reagl: bool,
+    },
+}
+
+/// How far out the MediaTek Kobo driver's refresh regions are aligned: it
+/// can cut a region one pixel short and leave stale pixels (KOReader's
+/// `alignment_constraint`).
+#[cfg_attr(not(any(feature = "kobo", test)), allow(dead_code))]
+pub const KOBO_MTK_ALIGN: i32 = 16;
+
+/// `r` grown out to multiples of `to` pixels, kept inside a
+/// `width`×`height` framebuffer. The pixels it adds already hold the
+/// frame on screen, so refreshing them changes nothing.
+#[cfg_attr(not(any(feature = "kobo", test)), allow(dead_code))]
+pub fn align_region(r: Rect, to: i32, width: u32, height: u32) -> Rect {
+    let down = |v: i32| v.div_euclid(to) * to;
+    let up = |v: i32| (v + to - 1).div_euclid(to) * to;
+    let (x0, y0) = (down(r.x).max(0), down(r.y).max(0));
+    let x1 = up(r.x + r.w).min(width as i32);
+    let y1 = up(r.y + r.h).min(height as i32);
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
 /// Waveform mode requested from FBInk for one refresh.
@@ -36,7 +73,7 @@ pub enum Waveform {
     Gcck16,
 }
 
-#[cfg(feature = "kindle")]
+#[cfg(any(feature = "kindle", feature = "kobo"))]
 impl Waveform {
     pub fn to_fbink(self) -> fbink_sys::WFM_MODE_INDEX_T {
         use fbink_sys as fb;
@@ -72,13 +109,15 @@ pub enum DarkRendering {
 impl DarkRendering {
     /// The rendering for a panel. Eclipse waveforms on an 8-bit MTK panel
     /// white the screen out unless the driver is in night mode (Basic 5 and
-    /// PW5, MT8110), so those panels use driver night mode; it can't engage
-    /// above 8 bpp (Colorsoft). Without eclipse waveforms only the light ones
-    /// are left.
+    /// PW5, MT8110), so those panels use driver night mode; on a Kindle it
+    /// can't engage above 8 bpp (Colorsoft). A MediaTek Kobo's night mode is
+    /// the global `/proc/hwtcon/cmd` switch, which works at any depth.
+    /// Without eclipse waveforms only the light ones are left.
     pub fn for_panel(caps: PanelCaps, bpp: u32) -> Self {
+        let kobo = caps.column != Column::Kindle;
         if !caps.has_eclipse_wfm {
             Self::Light
-        } else if caps.is_mtk && bpp == 8 && !caps.has_color_panel {
+        } else if caps.is_mtk && (kobo || bpp == 8 && !caps.has_color_panel) {
             Self::DriverNight
         } else {
             Self::Eclipse
@@ -241,7 +280,13 @@ pub struct RefreshPlan {
 /// canvas it keeps the GC-class waveform (pre-flipped pictures are bright and
 /// grey, so `GLKW16` would leave ghosts) and `dark.pictures` picks the update
 /// mode: `UPDATE_MODE_PARTIAL` by default, so unchanged black stays black.
-#[cfg_attr(not(any(feature = "kindle", test)), allow(dead_code))]
+///
+/// The Kobo column (`Column::Kobo`) uses `GL16` for `Ui` on every panel,
+/// `DU` and the monochrome eclipse waveforms where FBInk's Kobo build lacks
+/// `DUNM` and the color ones, and sends the waveforms its driver wants FULL
+/// as FULL (`full_reagl`), whatever the dark mode settings say. Light `REAGL`
+/// on i.MX Kindles is FULL too, without a flash fence.
+#[cfg_attr(not(any(feature = "kindle", feature = "kobo", test)), allow(dead_code))]
 pub fn plan_refresh(
     mode: RefreshMode,
     is_dark: bool,
@@ -249,6 +294,30 @@ pub fn plan_refresh(
     rendering: DarkRendering,
     dark: DarkRefresh,
 ) -> RefreshPlan {
+    let plan = plan_waveform(mode, is_dark, caps, rendering, dark);
+    let full = matches!(plan.waveform, Waveform::Reagl | Waveform::Glrc16 | Waveform::Gcc16 | Waveform::Glkw16);
+    if caps.column == (Column::Kobo { full_reagl: true }) && full {
+        return RefreshPlan { is_flashing: true, ..plan };
+    }
+    // FBInk's Kindle refresh functions say "REAGL should always be paired with
+    // FULL", and KOReader does that. A full REAGL update doesn't visibly flash.
+    // Dark stays partial: KOReader uses other night waveforms there (a partial
+    // GL16_INV, or on Zelda and Rex models a full GLKW16, which is what
+    // `DarkRefresh::full_updates` already gives).
+    if caps.column == Column::Kindle && !caps.is_mtk && !is_dark && plan.waveform == Waveform::Reagl {
+        return RefreshPlan { is_flashing: true, ..plan };
+    }
+    plan
+}
+
+fn plan_waveform(
+    mode: RefreshMode,
+    is_dark: bool,
+    caps: PanelCaps,
+    rendering: DarkRendering,
+    dark: DarkRefresh,
+) -> RefreshPlan {
+    let kindle = caps.column == Column::Kindle;
     if is_dark && mode == RefreshMode::Clean {
         match dark.pictures {
             DarkPictures::NoFlash => return plan_refresh(RefreshMode::Page, is_dark, caps, rendering, dark),
@@ -272,7 +341,7 @@ pub fn plan_refresh(
             match mode {
                 RefreshMode::Fast => Waveform::Du,
                 RefreshMode::Ui => {
-                    if caps.is_mtk {
+                    if caps.is_mtk || !kindle {
                         Waveform::Gl16
                     } else {
                         Waveform::Gc16
@@ -288,7 +357,7 @@ pub fn plan_refresh(
 
     let waveform = match mode {
         RefreshMode::Fast => {
-            if caps.is_mtk {
+            if caps.is_mtk && kindle {
                 Waveform::Dunm
             } else {
                 Waveform::Du
@@ -296,14 +365,14 @@ pub fn plan_refresh(
         }
         RefreshMode::Ui => Waveform::Glkw16,
         RefreshMode::Page => {
-            if caps.has_color_panel {
+            if caps.has_color_panel && kindle {
                 Waveform::Glrck16
             } else {
                 Waveform::Glkw16
             }
         }
         RefreshMode::Clean | RefreshMode::Full => {
-            if caps.has_color_panel {
+            if caps.has_color_panel && kindle {
                 Waveform::Gcck16
             } else {
                 Waveform::Gck16
@@ -319,6 +388,16 @@ pub fn plan_refresh(
 pub enum TurnDirection {
     Forward,
     Back,
+}
+
+impl TurnDirection {
+    /// Opposite wipe direction, for RTL books.
+    pub fn invert(self) -> Self {
+        match self {
+            TurnDirection::Forward => TurnDirection::Back,
+            TurnDirection::Back => TurnDirection::Forward,
+        }
+    }
 }
 
 /// The way a swipe sweeps across the panel (`MTK_SWIPE_DIR_*`), in panel
@@ -515,8 +594,10 @@ mod tests {
         [RefreshMode::Fast, RefreshMode::Ui, RefreshMode::Page, RefreshMode::Clean, RefreshMode::Full];
     const RENDERINGS: [DarkRendering; 3] = [Eclipse, DriverNight, Light];
     /// Mono MTK with eclipse waveforms (PW5, PW6, Basic 5, Scribe).
-    const PW6: PanelCaps = PanelCaps { has_color_panel: false, has_eclipse_wfm: true, is_mtk: true };
-    const COLORSOFT: PanelCaps = PanelCaps { has_color_panel: true, has_eclipse_wfm: true, is_mtk: true };
+    const PW6: PanelCaps =
+        PanelCaps { has_color_panel: false, has_eclipse_wfm: true, is_mtk: true, column: Column::Kindle };
+    const COLORSOFT: PanelCaps =
+        PanelCaps { has_color_panel: true, has_eclipse_wfm: true, is_mtk: true, column: Column::Kindle };
 
     /// Every combination of the dark refresh settings.
     fn all_dark() -> Vec<DarkRefresh> {
@@ -535,17 +616,24 @@ mod tests {
     }
 
     /// What a dark canvas gets without eclipse waveforms (or under `Light`):
-    /// the light plans, except that `Clean` refreshes only changed pixels.
+    /// the light plans, except that `Clean` refreshes only changed pixels and
+    /// i.MX `REAGL` (FULL when light) stays partial.
     fn light_with_partial_clean(caps: PanelCaps) -> [RefreshPlan; 5] {
         ALL_MODES.map(|m| {
             let plan = plan_refresh(m, false, caps, Light, DarkRefresh::default());
-            RefreshPlan { is_flashing: plan.is_flashing && m != RefreshMode::Clean, ..plan }
+            let partial = m == RefreshMode::Clean || plan.waveform == Waveform::Reagl;
+            RefreshPlan { is_flashing: plan.is_flashing && !partial, ..plan }
         })
     }
 
     #[test]
     fn each_panel_gets_its_dark_rendering() {
-        let imx = |has_eclipse_wfm| PanelCaps { has_color_panel: false, has_eclipse_wfm, is_mtk: false };
+        let imx = |has_eclipse_wfm| PanelCaps {
+            has_color_panel: false,
+            has_eclipse_wfm,
+            is_mtk: false,
+            column: Column::Kindle,
+        };
         for (panel, caps, bpp, rendering) in [
             ("8-bit mono MTK (PW5, Basic 5, PW6)", PW6, 8, DriverNight),
             ("32-bit color MTK (Colorsoft)", COLORSOFT, 32, Eclipse),
@@ -619,25 +707,31 @@ mod tests {
     }
 
     #[test]
-    fn light_waveforms_match_panel_color_and_only_clean_and_full_flash() {
+    fn light_waveforms_match_panel_color_and_flash_only_clean_full_and_imx_reagl() {
         for has_eclipse_wfm in [false, true] {
             for is_mtk in [false, true] {
                 for (dark, rendering) in all_dark().into_iter().flat_map(|d| RENDERINGS.map(|r| (d, r))) {
-                    let mono = PanelCaps { has_color_panel: false, has_eclipse_wfm, is_mtk };
+                    let mono = PanelCaps { has_color_panel: false, has_eclipse_wfm, is_mtk, column: Column::Kindle };
                     let got: Vec<_> = ALL_MODES.map(|m| plan_refresh(m, false, mono, rendering, dark)).into();
-                    let ui = if is_mtk { Waveform::Gl16 } else { Waveform::Gc16 };
+                    // i.MX sends light REAGL as FULL (no fence); MediaTek keeps it partial.
+                    let (ui, reagl_flashes) = if is_mtk { (Waveform::Gl16, false) } else { (Waveform::Gc16, true) };
                     assert_eq!(
                         got,
                         vec![
                             RefreshPlan { waveform: Waveform::Du, is_flashing: false, mark_flash_fence: false },
                             RefreshPlan { waveform: ui, is_flashing: false, mark_flash_fence: false },
-                            RefreshPlan { waveform: Waveform::Reagl, is_flashing: false, mark_flash_fence: false },
+                            RefreshPlan {
+                                waveform: Waveform::Reagl,
+                                is_flashing: reagl_flashes,
+                                mark_flash_fence: false
+                            },
                             RefreshPlan { waveform: Waveform::Gc16, is_flashing: true, mark_flash_fence: true },
                             RefreshPlan { waveform: Waveform::Gc16, is_flashing: true, mark_flash_fence: true },
-                        ]
+                        ],
+                        "is_mtk={is_mtk}"
                     );
 
-                    let color = PanelCaps { has_color_panel: true, has_eclipse_wfm, is_mtk };
+                    let color = PanelCaps { has_color_panel: true, has_eclipse_wfm, is_mtk, column: Column::Kindle };
                     let got: Vec<_> = ALL_MODES.map(|m| plan_refresh(m, false, color, rendering, dark)).into();
                     assert_eq!(
                         got,
@@ -676,7 +770,8 @@ mod tests {
         );
 
         // Non-MTK with eclipse waveforms: DUNM falls back to DU, eclipse modes stay on.
-        let imx_eclipse = PanelCaps { has_color_panel: false, has_eclipse_wfm: true, is_mtk: false };
+        let imx_eclipse =
+            PanelCaps { has_color_panel: false, has_eclipse_wfm: true, is_mtk: false, column: Column::Kindle };
         assert_eq!(
             dark_plans(imx_eclipse, Eclipse, default),
             [
@@ -705,13 +800,15 @@ mod tests {
             for full_updates in [false, true] {
                 for rendering in RENDERINGS {
                     let dark = DarkRefresh { full_updates, ..default };
-                    let old_mono = PanelCaps { has_color_panel: false, has_eclipse_wfm: false, is_mtk };
+                    let old_mono =
+                        PanelCaps { has_color_panel: false, has_eclipse_wfm: false, is_mtk, column: Column::Kindle };
                     assert_eq!(
                         dark_plans(old_mono, rendering, dark),
                         light_with_partial_clean(old_mono),
                         "mono fallback is_mtk={is_mtk} {rendering:?} {dark:?}"
                     );
-                    let old_color = PanelCaps { has_color_panel: true, has_eclipse_wfm: false, is_mtk };
+                    let old_color =
+                        PanelCaps { has_color_panel: true, has_eclipse_wfm: false, is_mtk, column: Column::Kindle };
                     assert_eq!(
                         dark_plans(old_color, rendering, dark),
                         light_with_partial_clean(old_color),
@@ -720,6 +817,108 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Kobo panels by family: Mark 7 (no eclipse waveforms), Mark 9 and 10,
+    /// the Elipsa 2E at 8 bpp (no eclipse waveforms there, REAGL PARTIAL),
+    /// and the later MediaTek panels, monochrome and color.
+    const fn kobo(has_color_panel: bool, has_eclipse_wfm: bool, is_mtk: bool, full_reagl: bool) -> PanelCaps {
+        PanelCaps { has_color_panel, has_eclipse_wfm, is_mtk, column: Column::Kobo { full_reagl } }
+    }
+    const MK7: PanelCaps = kobo(false, false, false, false);
+    const MK9: PanelCaps = kobo(false, true, false, false);
+    const ELIPSA_2E: PanelCaps = kobo(false, false, true, false);
+    const CLARA_BW: PanelCaps = kobo(false, true, true, true);
+    const LIBRA_COLOUR: PanelCaps = kobo(true, true, true, true);
+
+    #[test]
+    fn kobo_waveforms_and_update_modes_follow_the_family() {
+        use Waveform::*;
+        let plan = |waveform, is_flashing, mark_flash_fence| RefreshPlan { waveform, is_flashing, mark_flash_fence };
+        let default = DarkRefresh::default();
+        let light = |caps| ALL_MODES.map(|m| plan_refresh(m, false, caps, Light, default));
+        // REAGL goes FULL only where the MediaTek driver wants it.
+        for (caps, full) in [(MK7, false), (MK9, false), (ELIPSA_2E, false), (CLARA_BW, true)] {
+            assert_eq!(
+                light(caps),
+                [
+                    plan(Du, false, false),
+                    plan(Gl16, false, false),
+                    plan(Reagl, full, false),
+                    plan(Gc16, true, true),
+                    plan(Gc16, true, true)
+                ],
+                "{caps:?}"
+            );
+        }
+        assert_eq!(
+            light(LIBRA_COLOUR),
+            [
+                plan(Du, false, false),
+                plan(Gl16, false, false),
+                plan(Glrc16, true, false),
+                plan(Gcc16, true, true),
+                plan(Gcc16, true, true)
+            ]
+        );
+
+        // Dark: Mark 7 and the Elipsa 2E at 8 bpp flip pixels under light
+        // waveforms; Mark 9/10 flip them under eclipse waveforms; later
+        // MediaTek panels use driver night mode, with DU and the monochrome
+        // eclipse waveforms (FBInk's Kobo build has no DUNM or color ones).
+        for caps in [MK7, ELIPSA_2E] {
+            assert_eq!(DarkRendering::for_panel(caps, 8), Light);
+            assert_eq!(dark_plans(caps, Light, default), light_with_partial_clean(caps), "{caps:?}");
+        }
+        assert_eq!(DarkRendering::for_panel(MK9, 8), Eclipse);
+        assert_eq!(
+            dark_plans(MK9, Eclipse, default),
+            [
+                plan(Du, false, false),
+                plan(Glkw16, false, false),
+                plan(Glkw16, false, false),
+                plan(Gck16, false, true),
+                plan(Gck16, true, true)
+            ]
+        );
+        for (caps, bpp) in [(CLARA_BW, 8), (LIBRA_COLOUR, 32)] {
+            assert_eq!(DarkRendering::for_panel(caps, bpp), DriverNight, "{caps:?}");
+            for dark in all_dark().into_iter().filter(|d| d.pictures == DarkPictures::Changed) {
+                assert_eq!(
+                    dark_plans(caps, DriverNight.for_frame(true), dark),
+                    [
+                        plan(Du, false, false),
+                        plan(Glkw16, true, false),
+                        plan(Glkw16, true, false),
+                        plan(Gck16, false, true),
+                        plan(Gck16, true, true)
+                    ],
+                    "{caps:?} {dark:?}"
+                );
+            }
+        }
+        // Before night mode engages: light waveforms, with the MediaTek FULL ones FULL.
+        assert_eq!(
+            dark_plans(LIBRA_COLOUR, DriverNight.for_frame(false), default),
+            [
+                plan(Du, false, false),
+                plan(Gl16, false, false),
+                plan(Glrc16, true, false),
+                plan(Gcc16, true, true),
+                plan(Gcc16, true, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn mediatek_kobo_regions_grow_to_16_px_inside_the_framebuffer() {
+        let align = |x, y, w, h| align_region(Rect::new(x, y, w, h), KOBO_MTK_ALIGN, 1072, 1448);
+        assert_eq!(align(17, 33, 10, 1), Rect::new(16, 32, 16, 16));
+        assert_eq!(align(0, 0, 16, 32), Rect::new(0, 0, 16, 32), "already aligned");
+        assert_eq!(align(15, 15, 2, 2), Rect::new(0, 0, 32, 32), "straddling a boundary");
+        // 1448 isn't a multiple of 16: the region stops at the edge.
+        assert_eq!(align(1060, 1445, 12, 3), Rect::new(1056, 1440, 16, 8));
+        assert_eq!(align(0, 0, 1072, 1448), Rect::new(0, 0, 1072, 1448));
     }
 
     #[test]
@@ -757,7 +956,7 @@ mod tests {
     fn dark_pictures_pick_partial_flashing_or_the_page_plan_for_clean() {
         for has_color_panel in [false, true] {
             for has_eclipse_wfm in [false, true] {
-                let caps = PanelCaps { has_color_panel, has_eclipse_wfm, is_mtk: true };
+                let caps = PanelCaps { has_color_panel, has_eclipse_wfm, is_mtk: true, column: Column::Kindle };
                 for (dark, r) in all_dark().into_iter().flat_map(|d| RENDERINGS.map(|r| (d, r))) {
                     let changed = DarkRefresh { pictures: DarkPictures::Changed, ..dark };
                     let plan = plan_refresh(RefreshMode::Clean, true, caps, r, dark);

@@ -60,14 +60,15 @@ behaviour on other models is **(to verify)**.
   but never animates them **(measured)**; another model animates the GLKW16
   one **(reports)**.
 - **Upright `rotate` differs by model (reports):** 0 on Oasis 3, Colorsoft, PW6;
-  3 on PW4, PW5, Basic 3, Basic 5. Amazon's UI on the Oasis turns it when held
-  upside down (seen at launch too), so on the Oasis 3 Verso sets 0 at launch and
-  hands the found value back at exit; elsewhere the launch value is upright. A
-  wake restores the session's value.
+  3 on PW3, PW4, PW5, Voyage, Basic 3, Basic 5, Scribe 2. Amazon's UI turns it
+  with the Kindle and can leave it turned at launch (Oasis 3 held upside down;
+  PW5 left in landscape), so Verso sets the model's `Profile::upright` at launch
+  and hands the found value back at exit. A model without one takes the launch
+  value as upright. A wake restores the session's value.
 - **Waveforms:** monochrome uses `DU` (`Fast`), `GL16` (MTK) / non-flashing
-  `GC16` (i.MX; `GL16` is from-white-only) (`Ui`), `REAGL` (`Page`); colour
-  `GLRC16`/`GCC16` with `CFA_DEFAULT` **(to verify)**. Full flashes take
-  ~200–400 ms **(measured)**.
+  `GC16` (i.MX; `GL16` is from-white-only) (`Ui`), `REAGL` (`Page`; i.MX sends
+  it as a full update, no visible flash); colour `GLRC16`/`GCC16` with
+  `CFA_DEFAULT` **(to verify)**. Full flashes take ~200–400 ms **(measured)**.
 - **Dark waveforms need driver night mode on MT8110** (kernel `4.9.77`): in day
   mode `GLKW16`/`GCK16` settle on a white screen, while
   `GRAYSCALE_8BIT_INVERTED` works (Basic 5 and PW5 tester reports). 8-bit mono
@@ -105,6 +106,10 @@ behaviour on other models is **(to verify)**.
   upside down and counter-clockwise reverse portrait and landscape, all but
   portrait **(to verify)**. A device that also exposes `KEY_POWER` (116) is
   **never grabbed**, so `powerd` keeps the power button.
+- **Voyage page-press buttons (report, #42):** they send keys only while
+  `com.lab126.deviced`'s `fsrkeypadEnable`, `fsrkeypadPrevEnable` and
+  `fsrkeypadNextEnable` are 1; outside Amazon's reader the back ones are off.
+  The launcher turns them on and restores them at exit, as KOReader does.
 - **Motion sensor (Oasis 3 report):** `bma2x2` is silent (sysfs `enable` 0; wrong
   evdev range), but its sysfs `value` reads live x y z (1 g ≈ 1024).
   `bma_interrupt` sends `ABS_PRESSURE` 15–22 (15 + orientation, bit 2 face down),
@@ -124,8 +129,8 @@ behaviour on other models is **(to verify)**.
 
 ## 4. Launcher and Amazon UI coexistence
 
-[verso.sh](../dist/kindle/verso/verso.sh) runs alongside Amazon's framework
-rather than stopping it:
+[verso.sh](../dist/kindle/verso/verso.sh) pauses Amazon's framework (`awesome`, `pillow`, the status bar) and
+stops its background upstart jobs, but leaves `cvm` and `KPPMainApp` running:
 
 - **Self-copy and lock:** copies itself to `/tmp/verso-launcher-$$.sh` and
   `exec`s it so overwriting `/mnt/us/verso/verso.sh` (FUSE) during a deploy or
@@ -139,16 +144,33 @@ rather than stopping it:
   from a `/tmp` copy; the real height is noted in `/tmp/verso-title-bar-height`,
   so a bar left under 10 px by a killed launch isn't taken as it): its clock is an X window `cvm` draws every minute, paused
   `awesome` or not, and `awesome` must still run to apply the resize (KOReader
-  skips 5.12.4+: UI lockups on exit); then `SIGSTOP` `awesome`,
-  `JunoStatusBarDriver` (a separate `com.lab126.gtkstatusbar` X window on PW6
+  skips 5.12.4+: UI lockups on exit); then `SIGSTOP` `awesome`; stop the
+  `statusbar` job (`stop -n`, marker `/tmp/verso-statusbar-stopped` written first), or
+  `SIGSTOP` `JunoStatusBarDriver` where the job doesn't exist (a separate `com.lab126.gtkstatusbar` X window on PW6
   **(measured)**; `/proc/comm` truncates it to `JunoStatusBarDr`) and `volumd`
-  (keeps `/mnt/us` mounted if USB is plugged in).
+  (keeps `/mnt/us` mounted if USB is plugged in). A background stopper then waits for
+  `/tmp/verso-started` (30 s cap) and `stop -n`s each *running* job of the
+  `SERVICES` allowlist (KFX, `webreader`, store helpers, metrics, `phd`, audio,
+  `stackdumpd`; about 124 MB RSS on the PW6) that has a `/etc/upstart/<job>.conf`,
+  noting each name in `/tmp/verso-services-stopped` before stopping it (it runs
+  no `rm`/`mv`/`sync`). Never stopped, with reasons in the launcher's
+  comment: `juno-acs-helper` (its start fires `clickstream_logging`),
+  `otav3`/`otaupd` (starting them could bring an update that removes the
+  jailbreak) and `contentpackd` (fonts). `stored` is stopped unless Settings →
+  Advanced turns it off (an explicit `false` in `settings.json`): its `respawn_script` reboots on the 6th start in a row that lived
+  under 10 s, so it is stopped only if `/tmp/stored_begin_time` is 10 s old.
+  **(measured, PW2 5.12.2.2 emulator)** upstart 0.6.6 has `start -n`/`stop -n`;
+  5.12 lacks `statusbar`, `minerva*`, `playermgr*`, `progressivedownloads`,
+  `whisperstore`, `acedropboxd`, `battstressd`, `ttsorchestrator` and
+  `perfd`, so firmware differs and each job is checked.
 - **Restore order** (ignores signals): put back the framebuffer grayscale flag
   and rotation a crashed Verso left (`/tmp/verso-fb-grayscale`,
   `/tmp/verso-fb-rotate`), `SIGCONT` `JunoStatusBarDriver` and
   `awesome`, restore `/tmp/verso-fb.dump`, re-enable `pillow`, start
-  `app://com.lab126.booklet.home`, restore the title bar (a failed restore keeps the note for the next launch), clear stray
-  `preventScreenSaver` or port-80 firewall markers, finish log writes, **then
+  `app://com.lab126.booklet.home`, `start -n statusbar` (after `awesome`, so Home never waits for it), restore the title bar (a failed restore keeps the note for the next launch), clear stray
+  `preventScreenSaver` or port-80 firewall markers, restore Wi-Fi, `start -n` each
+  allowlisted name in `/tmp/verso-services-stopped` (a marker left by a killed
+  launcher is used the same way), finish log writes, **then
   `SIGCONT volumd` last** (a pending USB plug may unmount `/mnt/us` at once).
 - **Sleep screen:** Verso draws its own and `awesome` stays paused: resuming it
   for Amazon's screensaver (until 0.1.0-beta.16) flashed Amazon's UI, and Home
@@ -163,7 +185,7 @@ rather than stopping it:
   Amazon's dialog, which can't show while `awesome` is paused, `pillow` is
   off and touch is grabbed (a wake looked frozen). Verso notes the open book in
   `/tmp/verso-reopen` and exits `89`; the launcher undoes the framebuffer
-  changes, resumes `awesome`/status bar, enables `pillow` (no Home, no screen
+  changes, resumes `awesome` (a stopped `statusbar` job stays stopped until restore), enables `pillow` (no Home, no screen
   dump), waits for `outOfScreenSaver`, pauses again and restarts Verso.
   `lipc-wait-event <source> <name>` prints only the event's arguments and
   exits `0` on the event, `255` on a `-s` timeout.
@@ -189,7 +211,13 @@ rather than stopping it:
   `launch.sh` shares the `SH_Integration` handoff; the hooks refuse while Verso
   runs, install stages `.<name>.kpm-tmp` dotfiles so renames stay inside
   `documents/`'s encryption policy, uninstall keeps `verso/data/`, `ssh/`,
-  `sleep/` and `reports/`).
+  `sleep/` and `reports/`). `kpm install` takes a package ID or a `file://`
+  path, never an `https://` URL, so releases also ship `kpm.json`, a
+  repository whose relative artifact URL resolves beside it on the mirror.
+  Search-bar `;` commands pass through Amazon's `scriptExecutor`, which
+  (reported, not measured) silently refuses arguments outside
+  `[A-Za-z0-9/_ -]`, so `add-repo <url>` and `file://` installs need kTerm
+  (`;kpm install kterm`) or SSH.
 
 ---
 
@@ -199,6 +227,8 @@ rather than stopping it:
   sleep, wake, charging and battery events (suspend stages are only logged, as
   is every event from `goingToScreenSaver` until 30 s after
   `outOfScreenSaver`); a second listener takes `com.lab126.hal` USB events.
+  `lipc-send-event` can't fake powerd's events (powerd owns the name), so a
+  battery check needs a real 1% change; a sleep often gives one, re-read on wake.
 - **Software power button (measured, PW6):** `lipc-set-prop com.lab126.powerd
   powerButton 1` sleeps or wakes as the button does, with the same events; the
   Sleep tile uses it.
@@ -207,9 +237,20 @@ rather than stopping it:
   banner. A short wake is verified **(measured)**; overnight hibernation is
   **(to verify)**.
 - **Frontlight:** through `lipc` (`flIntensity`, `currentAmberLevel`, 0..=24
-  **(measured)**), not sysfs, so Verso doesn't fight `powerd`.
+  **(measured)**), not sysfs, so Verso doesn't fight `powerd`. The base PW6
+  has no auto-brightness: `flAuto` reads 0 and a set to 1 reverts
+  **(measured)**.
+- **Light sensor:** the `verso-frontlight` thread probes `alsLux` after the
+  light reading; any integer (0 included) means a sensor. The base PW6 has
+  none **(measured)**. The PW6 SE has one, reading lux: 5 at night, 37–262
+  under lamps (a tester's log). Auto brightness polls `alsLux`. Rust never
+  writes `flAuto`; the launcher sets it to 0 while Verso runs if it was 1
+  (a tester's PW6 SE had it on) and back on exit. Whether powerd moves the
+  light by `flAuto` while the framework is paused is **(to verify)**.
 - **Keep-awake gotcha (measured):** `preventScreenSaver=1` (update downloads,
-  guarded by `update/awake`) makes `powerd` ignore the power button. Wi-Fi
+  guarded by `update/awake`, and `scripts/kindle-awake.sh on`) makes `powerd`
+  ignore the power button. Wi-Fi drops while the Kindle is suspended, so SSH
+  can't wake it after a sleep test: the user presses the button. Wi-Fi
   transfer calls `touchScreenSaverTimeout 1` every 60 s instead, keeping the
   power button and magnetic cover working.
 - **Battery and USB (measured):** reads `/sys/class/power_supply/` (<1 ms vs
@@ -233,8 +274,9 @@ rather than stopping it:
   `com.lab126.wifid enable` (reversed when disabling), then polls `wifid` up to
   2 s because it applies asynchronously. From airplane mode an address takes
   5–9 s and the default route can follow it, so a request in between gets
-  "network unreachable" (one network). `wlan0`'s IP is read via `getifaddrs` so
-  gateway-less networks work. After wake Wi-Fi takes ~50–60 s to reconnect.
+  "network unreachable" (one network). After a wake on a PW6, the route
+  followed the address by more than 3 s. `wlan0`'s IP is read via
+  `getifaddrs` so gateway-less networks work. After wake Wi-Fi takes ~50–60 s to reconnect.
   `wifid enable 0` alone doesn't stay off while `wirelessEnable` is 1 (back on
   within 1 s), and `wirelessEnable 1` alone sets `wifid enable` back to 1
   **(all measured)**.
@@ -251,6 +293,9 @@ rather than stopping it:
   a crash), and `verso-mdns` manages UDP 5353 on `wlan0`. Older kernels lack
   `conntrack` (`-m state` instead) and older `iptables` lacks `-C` (exit 2);
   `verso_mdns::iptables` falls back for both.
+- **`/mnt/us` is FUSE (`fsp`) over the ext4 `/mnt/base-us`:** other apps
+  (KOReader's `home_dir`) may name a folder through either; respell with
+  `platform::storage::on_storage` before comparing paths.
 - **Dropbear keys workaround (measured):** `/mnt/us` (FUSE `0777`), `/tmp` and
   `/tmp/root` all fail Dropbear's strict ancestor permission check, so Verso
   copies `verso/ssh/authorized_keys` into a `0700` `/tmp/verso-ssh` and runs

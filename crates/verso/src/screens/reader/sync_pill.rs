@@ -38,8 +38,7 @@ impl Reader {
         let pill = &self.sync.pill;
         if pill.as_ref().is_some_and(|p| p.remote == *remote && p.generation == generation)
             || (self.sync.lookup.as_ref()).is_some_and(|(r, l)| *l == *remote && r.generation == generation)
-            || self.laying_out
-            || self.layout_at.is_some()
+            || self.layout.busy()
             || self.pages == 0
             || self.shown.is_none()
         {
@@ -107,8 +106,7 @@ impl Reader {
             && !self.selection.extending
             && self.selection.selected.is_none()
             && self.search_bar.is_none()
-            && !self.laying_out
-            && self.layout_at.is_none()
+            && !self.layout.busy()
             && pill.generation == self.cache.generation
             && !self.card_visible()
             && self.shown.as_ref().is_some_and(|p| {
@@ -118,7 +116,10 @@ impl Reader {
     }
     pub(super) fn pill_label(&self) -> String {
         let Some(pill) = &self.sync.pill else { return String::new() };
-        format!("{}: p. {} · Go there", offer::device_name(&pill.remote), pill.page + 1)
+        let l10n = self.store.l10n();
+        let dev_name = offer::device_name(&pill.remote, l10n);
+        let device = crate::gfx::isolate_bidi(&dev_name);
+        l10n.fmt("sync-pill-go-there", &[("device", device.into()), ("page", (pill.page + 1).into())])
     }
     /// Draws the pill above `bottom`, and remembers the page under it.
     pub(super) fn draw_pill(&mut self, cx: &mut DrawCx, bottom: i32) {

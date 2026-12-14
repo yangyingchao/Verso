@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/verso", "crates/verso-mdns", "crates/verso-titlebar", "crates/verso-update", "crates/verso-dict", "crates/verso-wordforms", "crates/fbink-sys", "crates/crengine-sys", "crates/mupdf-sys", "crates/hunspell-sys"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.5.1"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/ShaderCompilation/Verso"
@@ -82,3 +82,11 @@ opt-level = 2
 lto = "off"
 codegen-units = 16
 incremental = true
+
+# Kobo builds (cargo kobo-build, kobo-dev): release's and kindle-dev's
+# settings in their own output folders, so a Kobo binary never lands where
+# Kindle packaging and deploys look.
+[profile.kobo]
+inherits = "release"
+[profile.kobo-dev]
+inherits = "kindle-dev"

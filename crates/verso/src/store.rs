@@ -3,13 +3,14 @@
 //! `Store` owns paths under `<data>/` (`settings.json`, `library.json`,
 //! `home.json`, `opened.json`, `library-navigation.json`, `reading-speed.json`,
 //! `books/<id>.json`, `covers/`, `annotations/`, `dictionaries.json`,
-//! `dictionary-folders.json`), caches normalized `Settings`, and coordinates
+//! `dictionary-folders.json`, `catalogs.json`), caches normalized `Settings`, and coordinates
 //! shared lazy handles (`dictionary_service`, `library_worker`, `updates`, `sync`, `wifi`).
-//! Atomic counters (`settings_saves`, `book_saves`, `bulk_saves`) keep cached
+//! Atomic counters (`settings_saves`, `catalog_saves`, `book_saves`, `bulk_saves`) keep cached
 //! readers/writers coherent without polling FUSE. Worker clones strip service
 //! handles so threads never hold `Arc` cycles. `Store::freeze` silences all
 //! writes before `EXIT_RESTART` after developer live-data edits.
 mod atomic;
+mod catalogs;
 mod dictionary_folders;
 mod home;
 pub mod navigation;
@@ -23,23 +24,34 @@ pub use crate::online::translate::Provider as TranslateProvider;
 pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
+pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_checked, read_to_edit, set_aside};
+use atomic::{atomic_batch_with_progress, frozen, sync_removals};
 #[cfg(test)]
-pub(crate) use atomic::batch_sync_count;
-pub(crate) use atomic::{atomic, atomic_batch, atomic_bytes, read, read_to_edit};
-use atomic::{atomic_batch_with_progress, frozen};
+pub(crate) use atomic::{batch_sync_count, removal_sync_count};
+pub use catalogs::Catalog;
+#[allow(unused_imports)]
+pub use catalogs::{MAX_CATALOG_FIELD_BYTES, MAX_CATALOG_URL_BYTES, MAX_CATALOGS};
 pub use dictionary_folders::{
     MAX_DICTIONARY_FOLDERS, default_dictionary_folders, find_dictionary_folder, koreader_dictionary_folder,
     with_dictionary_folder, without_dictionary_folder,
 };
 use serde::{Deserialize, Serialize};
+#[allow(unused_imports)]
+pub use settings::MAX_DAILY_GOAL_PAGES;
 pub use settings::{
-    AutoRotate, DRAWER_TILES, FolderPreview, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES, ProgressStyle,
-    Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
+    AutoRotate, DRAWER_TILES, FolderPreview, GoalKind, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
+    PrelayoutMode, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont, fix_drawer_tiles,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};
 use settings::{normalize_settings, read_settings};
 use std::path::{Path, PathBuf};
+
+/// One catalogue's shared login, by catalogue id, with the address and
+/// credentials it was built from (an edit rebuilds it): the scheme and
+/// Digest nonce a fetch remembers carry over to a download, and back.
+type CatalogAuths =
+    std::collections::HashMap<String, (String, String, String, std::sync::Arc<crate::opds::client::Auth>)>;
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
@@ -92,7 +104,130 @@ pub struct BookState {
     /// How a PDF is shown, with its computed crop; None for books.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pdf: Option<crate::document::pdf::PdfView>,
+    /// Leave marked non-linear notes out of progress for this book; `None`
+    /// follows `Settings::hide_notes`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_notes: Option<bool>,
+    /// Raw text progress (basis points) when `progress` holds main progress
+    /// that differs from it; feeds `known_progress` on reopen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_progress: Option<u32>,
+    /// The Contents entries left out of progress, at most one per entry.
+    /// Ones that no longer resolve are ignored, and dropped at the next
+    /// position save; a malformed list or item reads as nothing.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_sections")]
+    pub hidden_sections: Vec<HiddenSection>,
+    /// Temporary mid-page reading mark (margin dot), cleared on page turn.
+    /// A malformed value reads as none rather than failing the whole file.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_mark")]
+    pub reading_mark: Option<ReadingMark>,
 }
+/// Which side margin holds a temporary reading mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarginSide {
+    Left,
+    Right,
+}
+/// Temporary mid-page reading mark (a dot in the left or right margin),
+/// persisted with the book so it survives sleep/reopen and auto-cleared on
+/// page turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingMark {
+    pub side: MarginSide,
+    /// Vertical position inside the page's text band, in basis points (`0..=10_000`).
+    pub y_bp: u16,
+    /// Start position of the page where the mark was placed (`Page::position`).
+    pub page_position: Position,
+}
+/// `BookState::reading_mark` as read: anything but a valid mark reads as none.
+fn lenient_mark<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ReadingMark>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Mark {
+        Mark(ReadingMark),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Mark::deserialize(d)? {
+        Mark::Mark(mark) => Some(mark),
+        Mark::Other(_) => None,
+    })
+}
+/// A Contents entry left out of progress: its position and level, since a
+/// part and its first chapter can share a position.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HiddenSection {
+    pub position: String,
+    pub level: usize,
+}
+/// `BookState::hidden_sections` as read: items that aren't a
+/// `HiddenSection` (an older bare position, say) are dropped, and anything
+/// but a list reads as none, so a bad value never fails the whole file.
+fn lenient_sections<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<HiddenSection>, D::Error> {
+    use serde::de::IgnoredAny;
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Item {
+        Section(HiddenSection),
+        Other(IgnoredAny),
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum List {
+        Items(Vec<Item>),
+        Other(IgnoredAny),
+    }
+    Ok(match List::deserialize(d)? {
+        List::Items(items) => items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Section(section) => Some(section),
+                Item::Other(_) => None,
+            })
+            .collect(),
+        List::Other(_) => Vec::new(),
+    })
+}
+/// Snapshot of the ids that have a `books/<id>.json` state file.
+/// When the directory listing fails (`None`), every id is treated as possibly
+/// present so callers fall back to per-book reads.
+#[derive(Clone, Debug, Default)]
+pub struct BookStateIds(Option<std::collections::HashSet<String>>);
+
+impl BookStateIds {
+    /// Whether `id` may have a saved reading state on disk.
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.as_ref().is_none_or(|ids| ids.contains(id))
+    }
+    /// Reads `id`'s state, returning the default without touching disk when
+    /// the listing proved no state file exists.
+    pub fn book(&self, store: &Store, id: &str) -> BookState {
+        if self.contains(id) { store.book(id) } else { BookState::default() }
+    }
+    /// The listed ids, or `None` when the directory listing failed.
+    pub fn into_set(self) -> Option<std::collections::HashSet<String>> {
+        self.0
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static BOOK_EDIT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static REMOVE_BOOKS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Reads on the current thread, so UI dispatch tests don't count worker I/O.
+#[cfg(test)]
+pub(crate) fn book_edit_reads() -> usize {
+    BOOK_EDIT_READS.with(std::cell::Cell::get)
+}
+
+/// Calls to [`Store::remove_books`] on the current thread.
+#[cfg(test)]
+pub(crate) fn remove_books_calls() -> usize {
+    REMOVE_BOOKS_CALLS.with(std::cell::Cell::get)
+}
+
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
@@ -107,12 +242,21 @@ pub struct Store {
     dictionary_downloads_dir: PathBuf,
     /// Dictionary downloads, made on first use.
     dictionary_downloads: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::downloads::Downloads>>>,
+    /// Catalogue downloads, made on first use. Stripped from worker clones
+    /// (`dictionary_context`, `library_worker`) and from the clone the
+    /// service itself holds (`catalog_context`), as `dictionary_downloads` is.
+    #[allow(dead_code)] // the book sheet (Phase 10)
+    catalog_downloads: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::opds::downloads::Downloads>>>,
     pub(crate) dictionary_service:
         std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::dictionary::worker::Service>>>,
     pub(crate) dictionary_folder_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Shared library worker: screens and Wi-Fi transfer share one handle while
     /// any is open, and dropping the last handle stops and joins its thread.
     library_worker: std::sync::Arc<std::sync::Mutex<std::sync::Weak<crate::library::worker::WorkerInner>>>,
+    /// The one free-space reservation uploads and catalogue downloads share
+    /// (`library::intake::Space`): neither can spend the 50 MB reserve the
+    /// other is holding. Made on first use.
+    space: std::sync::Arc<std::sync::OnceLock<crate::library::intake::Space>>,
     selected_home: std::sync::Arc<std::sync::Mutex<Option<crate::library::Book>>>,
     /// The book known to lead `opened.json`, so its saves (page turns) skip
     /// reading the file. None when unknown.
@@ -123,9 +267,22 @@ pub struct Store {
     /// Cached normalized `Settings`, populated on first read and updated on
     /// `save_settings` so repeated lookups avoid FUSE reads and JSON parses.
     settings_cache: std::sync::Arc<std::sync::Mutex<Option<Settings>>>,
+    /// The language `l10n` gives instead of the saved one (`with_l10n`).
+    l10n_override: Option<crate::i18n::L10n>,
     /// Serializes `settings.json` writes (shared `.tmp` file) and
     /// read-modify-write updates so concurrent writers never clobber each other.
     settings_write: std::sync::Arc<std::sync::Mutex<()>>,
+    /// The catalogues (`catalogs.json`), cached like the settings and counted
+    /// with `catalog_saves`, so screens notice one added without re-reading.
+    catalogs_cache: std::sync::Arc<std::sync::Mutex<Option<Vec<Catalog>>>>,
+    /// Serializes `catalogs.json` writes and read-modify-write updates.
+    catalogs_write: std::sync::Arc<std::sync::Mutex<()>>,
+    /// Counts catalogue saves through this store and its clones, like
+    /// `settings_saves`.
+    catalog_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// One login per catalogue (see [`CatalogAuths`]), shared by its
+    /// fetch threads and the download thread. Owned through `catalog_auth`.
+    catalog_auths: std::sync::Arc<std::sync::Mutex<CatalogAuths>>,
     /// Counts external book-state writes through this store and its clones, so
     /// the position writer knows when to re-read its cached `BookState`.
     book_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -153,8 +310,14 @@ pub struct Store {
     /// The panel's size held in portrait, which sleep pictures are prepared
     /// at; `(0, 0)` until the main loop sets it.
     panel: (u32, u32),
+    /// The model as a value for the About page ("Paperwhite 2 (2013)"),
+    /// plumbed from `platform.model()` at startup; empty off-device or when
+    /// the backend doesn't say.
+    model_name: String,
     /// The device has page-turn buttons, so Settings offers to swap them.
     page_buttons: bool,
+    /// The device reports frame double-taps, so Settings offers them.
+    frame_tap: bool,
     /// The panel has eclipse waveforms, so Settings offers dark mode's Updates row.
     eclipse_waveforms: bool,
     /// The device has a motion sensor, so Settings and the drawer offer
@@ -163,9 +326,14 @@ pub struct Store {
     /// The display can animate page turns, so Settings offers Page turn
     /// animation and the reader asks for it.
     page_animation: bool,
+    /// The light's levels are kept in `Settings::light` (`DeviceModel::keeps_light`).
+    keeps_light: bool,
     /// A Bluetooth reading found the radio (`App::sync_drawer`), so the
     /// Top Drawer editor lists its tile. Shared by every clone.
     bluetooth: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The startup reading found an ambient light sensor, so the Top Drawer
+    /// shows its Auto button. Shared by every clone.
+    light_sensor: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// `Orientation::ALL` index of the way the screen is turned now, set by
     /// the main loop; out of range until then.
     shown: std::sync::Arc<std::sync::atomic::AtomicU8>,
@@ -197,17 +365,24 @@ impl Store {
             wordforms,
             dictionary_downloads_dir,
             dictionary_downloads: Default::default(),
+            catalog_downloads: Default::default(),
             selected_home: Default::default(),
             opened_leader: Default::default(),
             settings_saves: Default::default(),
             settings_cache: Default::default(),
+            l10n_override: None,
             settings_write: Default::default(),
+            catalogs_cache: Default::default(),
+            catalogs_write: Default::default(),
+            catalog_auths: Default::default(),
+            catalog_saves: Default::default(),
             book_saves: Default::default(),
             removed_books: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
             dictionary_folder_revision: Default::default(),
             library_worker: Default::default(),
+            space: Default::default(),
             updates: Default::default(),
             online: Default::default(),
             sync: Default::default(),
@@ -215,11 +390,15 @@ impl Store {
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
             panel: (0, 0),
+            model_name: String::new(),
             page_buttons: false,
+            frame_tap: false,
             eclipse_waveforms: false,
             accelerometer: false,
             page_animation: false,
+            keeps_light: false,
             bluetooth: Default::default(),
+            light_sensor: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
             ui_font_failed: Default::default(),
             fonts: None,
@@ -250,6 +429,16 @@ impl Store {
     pub fn panel(&self) -> (u32, u32) {
         self.panel
     }
+    /// The model name for the About page, from `platform.model()`.
+    pub fn with_model_name(mut self, model_name: String) -> Self {
+        self.model_name = model_name;
+        self
+    }
+    /// The model as a value field, or `None` when the backend didn't say
+    /// (see `platform::sysinfo::display_model_name`).
+    pub fn model_name(&self) -> Option<String> {
+        crate::platform::sysinfo::display_model_name(&self.model_name)
+    }
     pub fn with_page_buttons(mut self, page_buttons: bool) -> Self {
         self.page_buttons = page_buttons;
         self
@@ -257,12 +446,26 @@ impl Store {
     pub fn has_page_buttons(&self) -> bool {
         self.page_buttons
     }
+    pub fn with_frame_tap(mut self, frame_tap: bool) -> Self {
+        self.frame_tap = frame_tap;
+        self
+    }
+    pub fn has_frame_tap(&self) -> bool {
+        self.frame_tap
+    }
     pub fn with_eclipse_waveforms(mut self, eclipse_waveforms: bool) -> Self {
         self.eclipse_waveforms = eclipse_waveforms;
         self
     }
     pub fn has_eclipse_waveforms(&self) -> bool {
         self.eclipse_waveforms
+    }
+    pub fn with_keeps_light(mut self, keeps_light: bool) -> Self {
+        self.keeps_light = keeps_light;
+        self
+    }
+    pub fn keeps_light(&self) -> bool {
+        self.keeps_light
     }
     pub fn with_accelerometer(mut self, accelerometer: bool) -> Self {
         self.accelerometer = accelerometer;
@@ -285,6 +488,14 @@ impl Store {
     pub fn has_bluetooth(&self) -> bool {
         self.bluetooth.load(std::sync::atomic::Ordering::Relaxed)
     }
+    pub fn set_has_light_sensor(&self) {
+        self.light_sensor.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// Whether the startup reading found an ambient light sensor
+    /// (`set_has_light_sensor`).
+    pub fn has_light_sensor(&self) -> bool {
+        self.light_sensor.load(std::sync::atomic::Ordering::Relaxed)
+    }
     /// The way the screen is turned now: where auto-rotate turned it, which
     /// isn't saved, or else the saved orientation.
     pub fn orientation(&self) -> Orientation {
@@ -305,15 +516,120 @@ impl Store {
     pub fn color_mode(&self) -> crate::gfx::ColorMode {
         self.color
     }
-    /// A worker keeps the data paths and counters, without owning its service registry.
-    pub(crate) fn dictionary_context(&self) -> Self {
+    /// Worker clone: keeps data paths, caches, counters and device facts, and
+    /// strips the lazy service handles so workers never hold `Arc` cycles back
+    /// to themselves or spin up sibling services. Every field of `Store` is
+    /// named here so adding a new one forces deciding whether workers share it.
+    ///
+    /// Pass `keep_library_worker = true` only when the worker needs
+    /// `running_library_worker()` (catalogue downloads); the library worker
+    /// itself must strip it.
+    fn without_services(&self, keep_library_worker: bool) -> Self {
+        let Self {
+            root,
+            sleep_pictures,
+            sleep_cache,
+            wordforms,
+            dictionary_downloads_dir,
+            dictionary_downloads: _,
+            catalog_downloads: _,
+            dictionary_service: _,
+            dictionary_folder_revision,
+            library_worker,
+            space,
+            selected_home,
+            opened_leader,
+            settings_saves,
+            settings_cache,
+            l10n_override: _,
+            settings_write,
+            catalogs_cache,
+            catalogs_write,
+            catalog_saves,
+            catalog_auths,
+            book_saves,
+            removed_books,
+            bulk_saves,
+            updates: _,
+            online: _,
+            sync: _,
+            wifi: _,
+            live_data_edited,
+            color,
+            panel,
+            model_name,
+            page_buttons,
+            frame_tap,
+            eclipse_waveforms,
+            accelerometer,
+            page_animation,
+            keeps_light,
+            bluetooth,
+            light_sensor,
+            shown,
+            ui_font_failed,
+            fonts,
+        } = self;
         Self {
-            dictionary_service: Default::default(),
+            root: root.clone(),
+            sleep_pictures: sleep_pictures.clone(),
+            sleep_cache: sleep_cache.clone(),
+            wordforms: wordforms.clone(),
+            dictionary_downloads_dir: dictionary_downloads_dir.clone(),
             dictionary_downloads: Default::default(),
+            catalog_downloads: Default::default(),
+            dictionary_service: Default::default(),
+            dictionary_folder_revision: dictionary_folder_revision.clone(),
+            library_worker: if keep_library_worker { library_worker.clone() } else { Default::default() },
+            space: space.clone(),
+            selected_home: selected_home.clone(),
+            opened_leader: opened_leader.clone(),
+            settings_saves: settings_saves.clone(),
+            settings_cache: settings_cache.clone(),
+            l10n_override: None,
+            settings_write: settings_write.clone(),
+            catalogs_cache: catalogs_cache.clone(),
+            catalogs_write: catalogs_write.clone(),
+            catalog_saves: catalog_saves.clone(),
+            catalog_auths: catalog_auths.clone(),
+            book_saves: book_saves.clone(),
+            removed_books: removed_books.clone(),
+            bulk_saves: bulk_saves.clone(),
+            updates: Default::default(),
+            online: Default::default(),
             sync: Default::default(),
             wifi: Default::default(),
-            ..self.clone()
+            live_data_edited: live_data_edited.clone(),
+            color: *color,
+            panel: *panel,
+            model_name: model_name.clone(),
+            page_buttons: *page_buttons,
+            frame_tap: *frame_tap,
+            eclipse_waveforms: *eclipse_waveforms,
+            accelerometer: *accelerometer,
+            page_animation: *page_animation,
+            keeps_light: *keeps_light,
+            bluetooth: bluetooth.clone(),
+            light_sensor: light_sensor.clone(),
+            shown: shown.clone(),
+            ui_font_failed: ui_font_failed.clone(),
+            fonts: fonts.clone(),
         }
+    }
+    /// The clone the catalogue download service holds: the data paths and
+    /// shared counters, plus the running library worker handle (for intake),
+    /// without the other lazy service registries.
+    pub(crate) fn catalog_context(&self) -> Self {
+        self.without_services(true)
+    }
+    /// A worker keeps the data paths and counters, without owning its service registry.
+    pub(crate) fn dictionary_context(&self) -> Self {
+        self.without_services(false)
+    }
+    /// The clone the library worker holds: strips every lazy service handle,
+    /// including `library_worker` and `dictionary_downloads`.
+    fn library_worker_context(&self) -> Self {
+        self.without_services(false)
     }
     /// Returns the shared library worker, starting one if none is running.
     pub fn library_worker(&self, waker: crate::platform::Waker) -> crate::library::worker::Worker {
@@ -321,13 +637,7 @@ impl Store {
         if let Some(inner) = slot.upgrade() {
             return crate::library::worker::Worker::from_inner(inner);
         }
-        let context = Self {
-            dictionary_service: Default::default(),
-            library_worker: Default::default(),
-            sync: Default::default(),
-            wifi: Default::default(),
-            ..self.clone()
-        };
+        let context = self.library_worker_context();
         let worker = crate::library::worker::Worker::new(context, self.library_folders(), waker);
         *slot = worker.weak();
         worker
@@ -341,6 +651,25 @@ impl Store {
     pub fn running_library_worker(&self) -> Option<crate::library::worker::Worker> {
         let inner = self.library_worker.lock_unpoisoned().upgrade()?;
         Some(crate::library::worker::Worker::from_inner(inner))
+    }
+    /// Test-only: make this worker the shared one, as a running
+    /// [`Self::library_worker`] would leave it, so screens that look the
+    /// worker up find this one.
+    #[cfg(test)]
+    pub fn install_library_worker(&self, worker: &crate::library::worker::Worker) {
+        *self.library_worker.lock_unpoisoned() = worker.weak();
+    }
+    /// The free-space reservation shared by book receives (uploads and
+    /// catalogue downloads), made on first use. Worker clones keep it: it
+    /// holds no `Store`, so it can't cycle.
+    pub fn space(&self) -> &crate::library::intake::Space {
+        self.space.get_or_init(crate::library::intake::Space::new)
+    }
+    /// Test-only: report free space through `free` instead of the device,
+    /// for this store's shared reservation.
+    #[cfg(test)]
+    pub(crate) fn with_space_free(&self, free: crate::library::intake::FreeSpace) {
+        let _ = self.space.set(crate::library::intake::Space::with_free(free));
     }
     /// The defaults while `settings.json` can't be read (see `read_settings`);
     /// they aren't cached, so the next call reads it again.
@@ -389,16 +718,40 @@ impl Store {
         edit(&mut settings);
         self.write_settings_locked(&settings)
     }
+    /// Writes the normalized settings, the same ones it caches.
     fn write_settings_locked(&self, s: &Settings) -> Result<(u64, u64)> {
-        atomic(&self.root.join("settings.json"), s)?;
-        *self.settings_cache.lock_unpoisoned() = Some(normalize_settings(s.clone()));
+        let s = normalize_settings(s.clone());
+        atomic(&self.root.join("settings.json"), &s)?;
+        *self.settings_cache.lock_unpoisoned() = Some(s);
         let before = self.settings_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok((before, before + 1))
+    }
+    /// A clone whose `l10n` is `l10n` whatever the saved language, for
+    /// building screens' text in another language (settings search indexes
+    /// the English names too). Everything else is shared with `self`; the
+    /// worker contexts made from it drop the override, so a long-lived
+    /// thread started through it still follows the saved language.
+    pub fn with_l10n(&self, l10n: crate::i18n::L10n) -> Self {
+        Self { l10n_override: Some(l10n), ..self.clone() }
+    }
+    /// Active UI localization bundle resolved from `Settings::language`.
+    /// Called per row and per request, so it reads the cached language
+    /// instead of cloning all the settings.
+    pub fn l10n(&self) -> crate::i18n::L10n {
+        if let Some(l10n) = self.l10n_override {
+            return l10n;
+        }
+        if let Some(cached) = self.settings_cache.lock_unpoisoned().as_ref() {
+            return crate::i18n::locale(&cached.language);
+        }
+        crate::i18n::locale(&self.settings().language)
     }
     /// Changes whenever settings were saved; compare to notice edits.
     pub fn settings_saves(&self) -> u64 {
         self.settings_saves.load(std::sync::atomic::Ordering::Acquire)
     }
+    /// Lenient on purpose: a failed read opens Library at the top, and the
+    /// next browse saves over it, as any move would.
     pub fn navigation(&self) -> Navigation {
         read(&self.root.join("library-navigation.json")).unwrap_or_default()
     }
@@ -408,7 +761,9 @@ impl Store {
         log::debug!("navigation write: {:?}, ok={}", started.elapsed(), result.is_ok());
         result
     }
-    /// The reading speed carried over from previous books.
+    /// The reading speed carried over from previous books. Lenient on
+    /// purpose: it's an estimate, and a failed read only restarts it from
+    /// this session's samples.
     pub fn reading_speed(&self) -> Option<crate::reader::speed::ReadingSpeed> {
         read(&self.root.join("reading-speed.json"))
     }
@@ -418,8 +773,16 @@ impl Store {
     pub fn book(&self, id: &str) -> BookState {
         read(&self.book_path(id)).unwrap_or_default()
     }
+    /// A book's state for a caller that decides a write from it outside the
+    /// position writer (`read_checked`): a record that can't be read or parsed
+    /// is an error rather than a fresh book, and is left in place.
+    pub(crate) fn book_checked(&self, id: &str) -> Result<BookState> {
+        Ok(read_checked(&self.book_path(id))?.unwrap_or_default())
+    }
     /// A book's state to change and save again (see `read_to_edit`).
     pub(crate) fn book_to_edit(&self, id: &str) -> Result<BookState> {
+        #[cfg(test)]
+        BOOK_EDIT_READS.with(|n| n.set(n.get() + 1));
         Ok(self.book_state_to_edit(id)?.unwrap_or_default())
     }
     /// Like `book_to_edit`, but None when the book has no record.
@@ -479,7 +842,11 @@ impl Store {
         let mut error = None;
         let now = crate::update::unix_now();
         let lock = self.lock_books();
+        let saved = (!finished).then(|| self.saved_book_ids());
         for id in ids {
+            if saved.as_ref().is_some_and(|saved| !saved.contains(id)) {
+                continue;
+            }
             let mut state = match self.book_to_edit(id) {
                 Ok(state) => state,
                 Err(e) => {
@@ -521,14 +888,24 @@ impl Store {
         }
         (changed, error)
     }
-    /// Writes many books' states in one pass (the KOReader import), stopping
-    /// at the first failure. Home and the opened order aren't updated per
-    /// book: the caller rebuilds them once. Returns how many were written,
-    /// and the error that stopped the rest.
-    /// `progress(written, total)` hears of each committed book, starting
-    /// with `(0, total)` when `states` isn't empty.
+    /// `write_books` under its own lock.
+    #[cfg(test)]
     pub fn save_books(
         &self,
+        states: &[(String, BookState)],
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> (usize, Option<anyhow::Error>) {
+        self.write_books(&self.lock_books(), states, progress)
+    }
+    /// Writes many books' states in one pass (the KOReader import, which
+    /// decided them under `lock`), stopping at the first failure. Home and
+    /// the opened order aren't updated per book: the caller rebuilds them
+    /// once. Returns how many were written, and the error that stopped the
+    /// rest. `progress(written, total)` hears of each committed book,
+    /// starting with `(0, total)` when `states` isn't empty.
+    pub(crate) fn write_books(
+        &self,
+        _lock: &BookWrite,
         states: &[(String, BookState)],
         progress: &mut dyn FnMut(usize, usize),
     ) -> (usize, Option<anyhow::Error>) {
@@ -546,7 +923,6 @@ impl Store {
                 }
             }
         }
-        let lock = self.lock_books();
         let (written, error) = atomic_batch_with_progress(&self.root.join("books"), &files, progress);
         let error = error.map(|(index, e)| match index.and_then(|i| states.get(i)) {
             Some((id, _)) => e.context(format!("saving the reading state of {id}")),
@@ -556,8 +932,33 @@ impl Store {
             self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
             self.bulk_saves.fetch_add(1, std::sync::atomic::Ordering::Release);
         }
-        drop(lock);
         (written, error)
+    }
+    /// Resets reading statistics, of `book` or of every book: their sessions
+    /// (`stats::store::reset_sessions`), then the totals cached in their
+    /// states, in one pass under `lock_books`, so an open book's position
+    /// writer reads its state again before its next save. Finished dates
+    /// stay. A state that can't be read is left as it is and its error
+    /// returned once the rest are written.
+    pub fn reset_stats(&self, book: Option<&str>) -> Result<()> {
+        crate::stats::store::reset_sessions(&self.root, book, crate::stats::Day::today())?;
+        let lock = self.lock_books();
+        let ids: Vec<String> = match book {
+            Some(id) => vec![id.to_owned()],
+            None => self.book_state_ids().context("listing reading states")?.into_iter().collect(),
+        };
+        let (mut states, mut error) = (Vec::new(), None);
+        for id in ids {
+            match self.book_state_to_edit(&id) {
+                Ok(Some(state)) if state.stats.is_some() => states.push((id, BookState { stats: None, ..state })),
+                Ok(_) => {}
+                Err(e) => {
+                    error.get_or_insert(e.context(format!("resetting the statistics of {id}")));
+                }
+            }
+        }
+        let (_, failed) = self.write_books(&lock, &states, &mut |_, _| {});
+        failed.or(error).map_or(Ok(()), Err)
     }
     /// Records finished changes in the statistics. Best effort: the
     /// books' states already hold them.
@@ -593,57 +994,96 @@ impl Store {
         }
         Some(ids)
     }
+    /// One directory listing of `books/*.json`, falling back to per-book reads
+    /// when listing fails.
+    pub fn saved_book_ids(&self) -> BookStateIds {
+        BookStateIds(self.book_state_ids())
+    }
     /// Removes a deleted book's reading state. A missing record is fine. Its
     /// statistics stay, named, under `stats/`.
     pub fn remove_book(&self, id: &str) -> Result<()> {
-        if frozen(&self.book_path(id)) {
+        self.remove_books([id])
+    }
+    /// `remove_book` for several books, with one folder sync for them all.
+    /// Every record that can go goes; the first failure is returned.
+    pub fn remove_books<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Result<()> {
+        #[cfg(test)]
+        REMOVE_BOOKS_CALLS.with(|n| n.set(n.get() + 1));
+        let books = self.root.join("books");
+        if frozen(&books) {
             return Ok(());
         }
         let _lock = self.lock_books();
-        match std::fs::remove_file(self.book_path(id)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => {
-                let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
-                self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
-                Ok(())
+        let (mut removed, mut error) = (false, None);
+        for id in ids {
+            match std::fs::remove_file(self.book_path(id)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    error.get_or_insert(anyhow::Error::from(e).context(format!("removing the state of {id}")));
+                    continue;
+                }
+                result => removed |= result.is_ok(),
             }
+            let saves = self.book_saves.fetch_add(1, std::sync::atomic::Ordering::Release) + 1;
+            self.removed_books.lock_unpoisoned().insert(id.to_owned(), saves);
         }
+        // Only an actual removal: the worker repeats them for deleted books.
+        if removed {
+            sync_removals(&books)?;
+        }
+        error.map_or(Ok(()), Err)
     }
     /// Whether `id`'s record was removed after `book_saves` read `since`.
     pub(crate) fn book_removed_since(&self, id: &str, since: u64) -> bool {
         self.removed_books.lock_unpoisoned().get(id).is_some_and(|&at| at > since)
     }
-    /// Whether the book has a reading state; deleting a book in Verso
-    /// removes it (`remove_book`).
-    pub fn has_book_state(&self, id: &str) -> bool {
-        self.book_path(id).exists()
-    }
+    /// The library index to show; anything but a readable current index is
+    /// empty. The library worker, which saves over it, uses `library_to_edit`.
     pub fn library(&self) -> LibraryIndex {
         let started = std::time::Instant::now();
         let index = read::<LibraryIndex>(&self.root.join("library.json"))
             .filter(|index| index.version == LibraryIndex::VERSION)
-            .map(|mut index| {
-                // Older desktop defaults included `crates/verso/../..`.
-                // Normalize cached paths too, so a spelling change in the
-                // scan roots cannot be mistaken for a move/replacement.
-                for folder in &mut index.empty_folders {
-                    *folder = normalize(folder);
-                }
-                for book in &mut index.books {
-                    book.path = normalize(&book.path);
-                    if book.annotation_id.is_empty() {
-                        book.annotation_id = book.id.clone();
-                    }
-                }
-                index
-            })
+            .map(normalized)
             .unwrap_or_default();
-        log::info!(
-            "startup stage: cached index books={} elapsed_us={}",
-            index.books.len(),
-            started.elapsed().as_micros()
-        );
+        log_cached_index(&index, started);
         index
+    }
+    /// The index the library worker scans from and saves over. A missing or
+    /// older file is empty, and an invalid one is set aside as
+    /// `library.json.bad` and empty. One that can't be read, or that a newer
+    /// Verso wrote, is an error: the book ids a scan assigns without it would
+    /// orphan renamed and edited books' reading state, so it must never be
+    /// replaced by that scan.
+    pub(crate) fn library_to_edit(&self) -> Result<LibraryIndex> {
+        #[derive(Deserialize)]
+        struct Version {
+            version: u32,
+        }
+        let started = std::time::Instant::now();
+        let path = self.root.join("library.json");
+        let newer =
+            |version: u32| anyhow::anyhow!("{} is from a newer Verso (index version {version})", path.display());
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(LibraryIndex::default()),
+            Err(e) => return Err(anyhow::Error::from(e).context(format!("reading {}", path.display()))),
+        };
+        let index = match serde_json::from_slice::<LibraryIndex>(&bytes) {
+            Ok(index) if index.version > LibraryIndex::VERSION => return Err(newer(index.version)),
+            Ok(index) if index.version == LibraryIndex::VERSION => normalized(index),
+            Ok(_) => LibraryIndex::default(),
+            Err(e) => {
+                // A newer index may not parse as this one.
+                if let Ok(Version { version }) = serde_json::from_slice(&bytes)
+                    && version > LibraryIndex::VERSION
+                {
+                    return Err(newer(version));
+                }
+                set_aside(&path, &e)?;
+                LibraryIndex::default()
+            }
+        };
+        log_cached_index(&index, started);
+        Ok(index)
     }
     pub fn save_library(&self, index: &LibraryIndex) -> Result<()> {
         let started = std::time::Instant::now();
@@ -702,6 +1142,10 @@ impl Store {
     pub fn export_dir(&self) -> PathBuf {
         self.root.join("exports")
     }
+    /// Screenshots taken in the app, reachable over USB.
+    pub fn screenshot_dir(&self) -> PathBuf {
+        self.root.join("screenshots")
+    }
     pub fn dictionary_dir(&self) -> PathBuf {
         self.root.join("dictionaries")
     }
@@ -732,6 +1176,38 @@ impl Store {
     /// The dictionary catalog and the `verso-dict-download` thread.
     pub fn dictionary_downloads(&self) -> std::sync::Arc<crate::dictionary::downloads::Downloads> {
         self.dictionary_downloads.get_or_init(|| crate::dictionary::downloads::Downloads::new(self)).clone()
+    }
+    /// Catalogue book downloads and the `verso-opds-download` thread.
+    pub fn catalog_downloads(&self) -> std::sync::Arc<crate::opds::downloads::Downloads> {
+        self.catalog_downloads.get_or_init(|| crate::opds::downloads::Downloads::new(self)).clone()
+    }
+    /// Test-only: register `service` as this store's catalogue download
+    /// service, as `catalog_downloads` would have made it, so a removal
+    /// through `update_catalogs` reaches a directly constructed service.
+    /// `OnceLock` takes the first install only: a bench installs its
+    /// service once per store.
+    #[cfg(test)]
+    pub(crate) fn install_catalog_downloads(&self, service: std::sync::Arc<crate::opds::downloads::Downloads>) {
+        let _ = self.catalog_downloads.set(service);
+    }
+    /// The shared login for `catalog` (by its id, address and credentials):
+    /// its fetch threads and the download thread answer challenges on this
+    /// one [`Auth`](crate::opds::client::Auth), so a scheme learned by one
+    /// is remembered by the others. An edit to the address or credentials
+    /// rebuilds it; until a login is remembered it is anonymous in effect.
+    pub fn catalog_auth(&self, catalog: &Catalog) -> std::sync::Arc<crate::opds::client::Auth> {
+        let mut auths = self.catalog_auths.lock_unpoisoned();
+        let built = (catalog.url.clone(), catalog.username.clone(), catalog.password.clone());
+        match auths.get(&catalog.id) {
+            Some((url, username, password, auth)) if (url, username, password) == (&built.0, &built.1, &built.2) => {
+                auth.clone()
+            }
+            _ => {
+                let auth = std::sync::Arc::new(crate::opds::client::Auth::for_catalog(catalog));
+                auths.insert(catalog.id.clone(), (built.0, built.1, built.2, auth.clone()));
+                auth
+            }
+        }
     }
     pub fn updates(&self) -> std::sync::Arc<crate::update::Updates> {
         self.updates
@@ -804,6 +1280,12 @@ impl Store {
         log::info!("not saving anything more in {}: restarting to apply edits", self.root.display());
         atomic::freeze(self.root.clone());
     }
+    /// Whether `freeze` stopped saving: writes under the data folder are
+    /// skipped (`atomic_bytes` returns `Ok`), so a writer that tells the
+    /// reader "saved" checks this first.
+    pub fn frozen(&self) -> bool {
+        atomic::frozen(&self.root)
+    }
     /// Verso's data folder (`/mnt/us/verso/data` on the Kindle).
     pub fn root(&self) -> PathBuf {
         self.root.clone()
@@ -812,7 +1294,7 @@ impl Store {
         self.wordforms.clone()
     }
     pub fn library_folders(&self) -> Vec<PathBuf> {
-        folder_paths(self.settings(), std::env::var_os("VERSO_BOOKS"))
+        folder_paths_with(self.settings(), std::env::var_os("VERSO_BOOKS"))
     }
     /// `VERSO_BOOKS` replaces the saved folder list (for development).
     pub fn library_folders_overridden() -> bool {
@@ -828,26 +1310,35 @@ impl Store {
     }
     #[cfg(test)]
     pub fn at(root: PathBuf) -> Self {
-        let (sleep_pictures, sleep_cache) = beside(&root);
         Self {
-            sleep_pictures,
-            sleep_cache,
+            // Inside the test's own folder, not beside it: most tests root
+            // the store directly in the temp folder, where `beside` would
+            // share one `/tmp/cache/sleep` between tests running side by side.
+            sleep_pictures: root.join("sleep"),
+            sleep_cache: root.join("cache").join("sleep"),
             wordforms: root.join("wordforms"),
             // Inside the test's own folder: tests run side by side.
             dictionary_downloads_dir: root.join("dictionary-downloads"),
             dictionary_downloads: Default::default(),
+            catalog_downloads: Default::default(),
             root,
             selected_home: Default::default(),
             opened_leader: Default::default(),
             settings_saves: Default::default(),
             settings_cache: Default::default(),
+            l10n_override: None,
             settings_write: Default::default(),
+            catalogs_cache: Default::default(),
+            catalogs_write: Default::default(),
+            catalog_auths: Default::default(),
+            catalog_saves: Default::default(),
             book_saves: Default::default(),
             removed_books: Default::default(),
             bulk_saves: Default::default(),
             dictionary_service: Default::default(),
             dictionary_folder_revision: Default::default(),
             library_worker: Default::default(),
+            space: Default::default(),
             updates: Default::default(),
             online: Default::default(),
             sync: Default::default(),
@@ -855,11 +1346,15 @@ impl Store {
             live_data_edited: Default::default(),
             color: crate::gfx::ColorMode::Gray8,
             panel: (0, 0),
+            model_name: String::new(),
             page_buttons: false,
+            frame_tap: false,
             eclipse_waveforms: false,
             accelerometer: false,
             page_animation: false,
+            keeps_light: false,
             bluetooth: Default::default(),
+            light_sensor: Default::default(),
             shown: std::sync::Arc::new(u8::MAX.into()),
             ui_font_failed: Default::default(),
             fonts: None,
@@ -879,10 +1374,32 @@ fn beside(root: &Path) -> (PathBuf, PathBuf) {
     let up = root.parent().unwrap_or(root);
     (up.join("sleep"), up.join("cache").join("sleep"))
 }
+/// A read index with its paths normalized. Older desktop defaults included
+/// `crates/verso/../..`; normalizing cached paths too means a spelling change
+/// in the scan roots can't be mistaken for a move or replacement.
+fn normalized(mut index: LibraryIndex) -> LibraryIndex {
+    for folder in &mut index.empty_folders {
+        *folder = normalize(folder);
+    }
+    for book in &mut index.books {
+        book.path = normalize(&book.path);
+        if book.annotation_id.is_empty() {
+            book.annotation_id = book.id.clone();
+        }
+    }
+    index
+}
+fn log_cached_index(index: &LibraryIndex, started: std::time::Instant) {
+    log::info!("startup stage: cached index books={} elapsed_us={}", index.books.len(), started.elapsed().as_micros());
+}
+#[cfg(any(test, feature = "desktop"))]
 pub fn book_id(path: &Path) -> Result<String> {
+    book_id_with_size(path, std::fs::metadata(path)?.len())
+}
+pub fn book_id_with_size(path: &Path, size: u64) -> Result<String> {
     let mut hash = 0xcbf29ce484222325u64;
     let name = path.file_name().context("book has no filename")?.as_encoded_bytes();
-    for &b in name.iter().chain([0].iter()).chain(std::fs::metadata(path)?.len().to_le_bytes().iter()) {
+    for &b in name.iter().chain([0].iter()).chain(size.to_le_bytes().iter()) {
         hash = (hash ^ b as u64).wrapping_mul(0x100000001b3);
     }
     Ok(format!("{hash:016x}"))
@@ -902,6 +1419,10 @@ impl BookState {
         self.position = p.position.clone();
         self.page = p.page;
         self.progress = p.progress;
+        self.raw_progress = p.raw_progress.filter(|&raw| raw != p.progress);
+        if let Some(sections) = &p.hidden_sections {
+            self.hidden_sections = sections.clone();
+        }
         self.last_opened = p.at;
         if p.speed.is_some() {
             self.reading_speed = p.speed;
@@ -911,6 +1432,11 @@ impl BookState {
         if fresh_open {
             self.hidden_from_continue = false;
         }
+    }
+    /// Raw text progress for `known_progress`, falling back to `progress` when
+    /// nothing was hidden (including files written before `raw_progress`).
+    pub fn raw_progress(&self) -> u32 {
+        self.raw_progress.unwrap_or(self.progress)
     }
     /// Marks the book finished or unfinished at `now`, ending any re-read and
     /// clearing *did not finish*. False when nothing changed.
@@ -985,7 +1511,13 @@ pub fn narrowed_to(folders: &[PathBuf], folder: &Path) -> Option<Vec<PathBuf>> {
     Some(result)
 }
 
-fn folder_paths(settings: Settings, override_folders: Option<std::ffi::OsString>) -> Vec<PathBuf> {
+/// The library roots a settings snapshot names, `VERSO_BOOKS` included,
+/// for a caller already holding the settings (so it is read once).
+pub fn folder_paths(settings: &Settings) -> Vec<PathBuf> {
+    folder_paths_with(settings.clone(), std::env::var_os("VERSO_BOOKS"))
+}
+
+fn folder_paths_with(settings: Settings, override_folders: Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let folders = override_folders
         .map(|value| std::env::split_paths(&value).collect())
         .or(settings.library_folders)
@@ -995,6 +1527,9 @@ fn folder_paths(settings: Settings, override_folders: Option<std::ffi::OsString>
     for folder in folders {
         let folder =
             if folder.is_relative() { std::env::current_dir().unwrap_or_default().join(folder) } else { folder };
+        // Saved through KOReader's home folder as `/mnt/base-us/…` before
+        // that was respelled: the same folder as `/mnt/us/…`.
+        let folder = crate::platform::storage::on_storage(&folder);
         if !resolved.contains(&folder) {
             resolved.push(folder);
         }
@@ -1009,18 +1544,132 @@ mod tests {
     #[test]
     fn koreader_seen_and_pdf_view_round_trip_and_are_left_out_when_unset() -> Result<()> {
         let plain = serde_json::to_string(&BookState::default())?;
-        assert!(!plain.contains("koreader") && !plain.contains("pdf"), "{plain}");
+        assert!(!plain.contains("koreader") && !plain.contains("pdf") && !plain.contains("reading_mark"), "{plain}");
         // Files written before PDFs load without a view.
         let old: BookState = serde_json::from_str(r#"{"position":"/body/p[1]","page":3}"#)?;
-        assert_eq!((old.page, old.pdf), (3, None));
+        assert_eq!((old.page, old.pdf, old.reading_mark), (3, None, None));
         let view = crate::document::pdf::PdfView { contrast: 2, ..Default::default() };
         let state = BookState { pdf: Some(view.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!(restored.pdf, Some(view));
+        // Panels round-trips, and only when on: a build without the field
+        // ignores it and keeps the book's place (and an old file without it
+        // reads as off).
+        let panels = crate::document::pdf::PdfView { panels: true, ..Default::default() };
+        let json = serde_json::to_string(&BookState { pdf: Some(panels.clone()), ..Default::default() })?;
+        assert!(json.contains("\"panels\":true"), "{json}");
+        let restored: BookState = serde_json::from_str(&json)?;
+        assert_eq!(restored.pdf, Some(panels));
+        let old_json = json.replace(",\"panels\":true", "");
+        let old: BookState = serde_json::from_str(&old_json)?;
+        assert_eq!(old.pdf.as_ref().map(|v| v.panels), Some(false));
+        // Direction round-trips when set, and is absent (reads as from
+        // ComicInfo) when unset; a build without the field ignores it.
+        let rtl = crate::document::pdf::PdfView {
+            direction: Some(crate::library::PageProgression::Rtl),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&BookState { pdf: Some(rtl.clone()), ..Default::default() })?;
+        assert!(json.contains("\"direction\":\"rtl\""), "{json}");
+        let restored: BookState = serde_json::from_str(&json)?;
+        assert_eq!(restored.pdf, Some(rtl));
+        let plain = serde_json::to_string(&BookState {
+            pdf: Some(crate::document::pdf::PdfView::default()),
+            ..Default::default()
+        })?;
+        assert!(!plain.contains("direction"), "{plain}");
+        let old: BookState = serde_json::from_str(&plain)?;
+        assert_eq!(old.pdf.as_ref().unwrap().direction, None);
+        // An unknown direction (a newer build's value, say) reads as
+        // None (follow ComicInfo) without failing the whole file.
+        let future: BookState = serde_json::from_str(
+            r#"{"page":3,"finished":true,"pdf":{"view":"page","crop":true,"direction":"sideways","contrast":0,"boxes":null}}"#,
+        )?;
+        assert_eq!(future.page, 3);
+        assert!(future.finished);
+        assert_eq!(future.pdf.as_ref().unwrap().direction, None);
+        // A build without the field reads the same file the same way.
+        #[derive(serde::Deserialize, PartialEq, Debug)]
+        struct OldPdfView {
+            #[serde(default)]
+            view: crate::document::pdf::View,
+            #[serde(default)]
+            crop: bool,
+            #[serde(default)]
+            contrast: i32,
+        }
+        let value: serde_json::Value = serde_json::from_str(&json)?;
+        let old_view: OldPdfView = serde_json::from_value(value["pdf"].clone())?;
+        assert_eq!(old_view, OldPdfView { view: crate::document::pdf::View::Page, crop: true, contrast: 0 });
         let seen = crate::koreader::Seen { modified: 1763800000, position: Position("/body/p[3]".into()) };
         let state = BookState { koreader_seen: Some(seen.clone()), ..Default::default() };
         let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
         assert_eq!(restored.koreader_seen, Some(seen));
+        let mark = ReadingMark { side: MarginSide::Left, y_bp: 4250, page_position: Position("/body/p[5]".into()) };
+        let state = BookState { reading_mark: Some(mark.clone()), ..Default::default() };
+        let restored: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
+        assert_eq!(restored.reading_mark, Some(mark));
+        // A malformed mark is dropped without losing the place.
+        let bad: BookState = serde_json::from_str(r#"{"page":3,"reading_mark":{"side":"top","y_bp":-1}}"#)?;
+        assert_eq!((bad.page, bad.reading_mark), (3, None));
+        Ok(())
+    }
+    #[test]
+    fn old_book_state_reads_as_raw_progress_and_writes_nothing_new() -> Result<()> {
+        let old: BookState = serde_json::from_str(r#"{"position":"/body/p[1]","page":3,"progress":4200}"#)?;
+        assert_eq!((old.hide_notes, old.raw_progress, old.raw_progress()), (None, None, 4200));
+        assert!(old.hidden_sections.is_empty());
+        let json = serde_json::to_string(&old)?;
+        assert!(
+            !json.contains("hide_notes") && !json.contains("raw_progress") && !json.contains("hidden_sections"),
+            "{json}"
+        );
+
+        // Equal raw_progress is omitted; differing raw_progress is saved and read back.
+        let mut state = old;
+        state.presented(
+            &position::Presented {
+                position: Position("/body/p[2]".into()),
+                page: 4,
+                progress: 4200,
+                raw_progress: Some(4200),
+                hidden_sections: None,
+                speed: None,
+                at: 10,
+            },
+            false,
+        );
+        assert_eq!(state.raw_progress, None);
+        assert!(!serde_json::to_string(&state)?.contains("raw_progress"));
+
+        state.presented(
+            &position::Presented {
+                position: Position("/body/p[2]".into()),
+                page: 4,
+                progress: 5000,
+                raw_progress: Some(4000),
+                hidden_sections: None,
+                speed: None,
+                at: 11,
+            },
+            false,
+        );
+        state.hide_notes = Some(true);
+        state.hidden_sections = vec![HiddenSection { position: "/body/DocFragment[9]".into(), level: 2 }];
+        let round_trip: BookState = serde_json::from_str(&serde_json::to_string(&state)?)?;
+        assert_eq!((round_trip.progress, round_trip.raw_progress, round_trip.raw_progress()), (5000, Some(4000), 4000));
+        assert_eq!((round_trip.hide_notes, round_trip.hidden_sections), (Some(true), state.hidden_sections));
+
+        // A bad list or item reads as nothing rather than failing the file.
+        let mixed: BookState = serde_json::from_str(
+            r#"{"page":3,"hidden_sections":["/body/p[1]",{"position":"/body/p[2]","level":1},{"level":"x"}]}"#,
+        )?;
+        assert_eq!(
+            (mixed.page, mixed.hidden_sections),
+            (3, vec![HiddenSection { position: "/body/p[2]".into(), level: 1 }])
+        );
+        let bad: BookState = serde_json::from_str(r#"{"page":3,"hidden_sections":"/body/p[1]"}"#)?;
+        assert_eq!((bad.page, bad.hidden_sections), (3, vec![]));
         Ok(())
     }
     #[test]
@@ -1080,6 +1729,22 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn book_removals_are_synced_once_per_batch() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        for id in ["a", "b", "c"] {
+            store.save_book(id, &BookState::default())?;
+        }
+        let before = removal_sync_count();
+        store.remove_books(["a", "b", "missing"])?;
+        assert_eq!(removal_sync_count() - before, 1);
+        let exists = |id: &str| dir.path().join(format!("books/{id}.json")).exists();
+        assert_eq!((exists("a"), exists("b"), exists("c")), (false, false, true));
+        store.remove_book("a")?;
+        assert_eq!(removal_sync_count() - before, 1, "nothing removed, nothing to sync");
+        Ok(())
+    }
+    #[test]
     fn edits_set_aside_invalid_records_and_stop_at_unreadable_ones() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let store = Store::at(dir.path().to_path_buf());
@@ -1122,6 +1787,10 @@ mod tests {
         let read_back = clone.settings();
         assert_eq!(read_back.page_flash, 4);
         assert_eq!(read_back.hostname, verso_mdns::DEFAULT_LABEL);
+        // The file holds the normalized settings the cache does.
+        store.update_settings(|s| s.text_files_min_kb = 100_001)?;
+        let on_disk: Settings = serde_json::from_slice(&std::fs::read(dir.path().join("settings.json"))?)?;
+        assert_eq!((on_disk.hostname.as_str(), on_disk.text_files_min_kb), (verso_mdns::DEFAULT_LABEL, 50));
         // A failed save leaves the cached settings untouched.
         std::fs::remove_file(dir.path().join("settings.json"))?;
         std::fs::create_dir_all(dir.path().join("settings.json"))?;
@@ -1212,15 +1881,15 @@ mod tests {
     #[test]
     fn folder_lists_preserve_spaces_and_override_legacy_settings() {
         let mut settings = Settings { library_folder: Some("/old".into()), ..Default::default() };
-        assert_eq!(folder_paths(settings.clone(), None), vec![PathBuf::from("/old")]);
+        assert_eq!(folder_paths_with(settings.clone(), None), vec![PathBuf::from("/old")]);
         settings.library_folders =
             Some(vec!["/mnt/us/documents".into(), "/mnt/us/My Library".into(), "/mnt/us/My Library".into()]);
         assert_eq!(
-            folder_paths(settings.clone(), None),
+            folder_paths_with(settings.clone(), None),
             vec![PathBuf::from("/mnt/us/documents"), PathBuf::from("/mnt/us/My Library")]
         );
         assert_eq!(
-            folder_paths(settings, Some("/override one:/override two".into())),
+            folder_paths_with(settings, Some("/override one:/override two".into())),
             vec![PathBuf::from("/override one"), PathBuf::from("/override two")]
         );
     }
@@ -1330,5 +1999,43 @@ mod tests {
         assert_eq!((store.book("m1").position.0.as_str(), store.book("m2").position.0.as_str()), ("/m1", "/m2"));
         assert!(tmp_files().is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn unfinishing_skips_books_with_no_state() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().to_path_buf());
+        store.save_book("saved", &BookState { finished: true, ..Default::default() })?;
+        let ids: Vec<String> = ["missing-1", "saved", "missing-2", "missing-3"].map(str::to_owned).into();
+        let before = BOOK_EDIT_READS.with(std::cell::Cell::get);
+        let (changed, err) = store.set_finished(&ids, false, &|_| None);
+        assert!(err.is_none());
+        assert_eq!(BOOK_EDIT_READS.with(std::cell::Cell::get) - before, 1, "only saved book read");
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].0, "saved");
+        assert!(!changed[0].1.finished);
+        Ok(())
+    }
+
+    #[test]
+    fn library_worker_context_strips_service_handles() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_path_buf());
+        let ctx = store.library_worker_context();
+        assert!(!std::sync::Arc::ptr_eq(&ctx.dictionary_service, &store.dictionary_service));
+        assert!(!std::sync::Arc::ptr_eq(&ctx.dictionary_downloads, &store.dictionary_downloads));
+        assert!(!std::sync::Arc::ptr_eq(&ctx.catalog_downloads, &store.catalog_downloads));
+        assert!(!std::sync::Arc::ptr_eq(&ctx.library_worker, &store.library_worker));
+        assert!(!std::sync::Arc::ptr_eq(&ctx.sync, &store.sync));
+        assert!(!std::sync::Arc::ptr_eq(&ctx.wifi, &store.wifi));
+        assert!(!std::sync::Arc::ptr_eq(&ctx.updates, &store.updates));
+        assert!(!std::sync::Arc::ptr_eq(&ctx.online, &store.online));
+        assert!(ctx.l10n_override.is_none());
+        assert!(std::sync::Arc::ptr_eq(&ctx.space, &store.space));
+        assert!(std::sync::Arc::ptr_eq(&ctx.book_saves, &store.book_saves));
+        let catalog = store.catalog_context();
+        assert!(std::sync::Arc::ptr_eq(&catalog.library_worker, &store.library_worker));
+        assert!(!std::sync::Arc::ptr_eq(&catalog.catalog_downloads, &store.catalog_downloads));
+        assert!(!std::sync::Arc::ptr_eq(&catalog.dictionary_downloads, &store.dictionary_downloads));
     }
 }

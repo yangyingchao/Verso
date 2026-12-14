@@ -23,8 +23,30 @@ mod tests;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Key(pub String);
 
+/// Optional metadata sent when [`Config::send_details`] is on. Servers can
+/// use it to name a book and link copies of it. Empty fields are left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Details {
+    pub filename: String,
+    pub title: String,
+    pub authors: String,
+    /// The book's language tag (`dc:language`).
+    pub language: String,
+}
+impl Details {
+    pub fn of(path: &Path, metadata: &crate::library::Metadata) -> Self {
+        Self {
+            filename: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            title: metadata.title.clone(),
+            authors: metadata.authors.clone(),
+            language: metadata.language.clone(),
+        }
+    }
+}
+
 /// A server's record of a book.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Remote {
     /// An XPointer, or `pdf:<page>` for paged formats.
     pub position: Option<Position>,
@@ -35,11 +57,26 @@ pub struct Remote {
     pub device_id: String,
     /// The server's clock, Unix seconds.
     pub timestamp: u64,
+    /// The matching, key and login ([`Login::fingerprint`]) the record was
+    /// read under (`service` sets them).
+    #[serde(default, skip_serializing_if = "is_contents")]
+    pub matching: Matching,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<Key>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
 }
 impl Remote {
     /// Holds nothing to go to.
     pub fn is_empty(&self) -> bool {
         self.position.is_none() && self.percent.is_none()
+    }
+    /// Notes the matching, key and login fingerprint it was read under.
+    pub fn read_under(mut self, matching: Matching, key: &Key, login: &str) -> Self {
+        self.matching = matching;
+        self.key = Some(key.clone());
+        self.login = Some(login.to_owned());
+        self
     }
 }
 
@@ -62,11 +99,43 @@ pub struct Seen {
     pub device_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<Position>,
+    /// The record's matching and key. One saved before they were noted
+    /// reads as a file contents one with any key: that was the only
+    /// matching then.
+    #[serde(default, skip_serializing_if = "is_contents")]
+    pub matching: Matching,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<Key>,
+    /// The login it was seen under ([`Login::fingerprint`]). One saved
+    /// before it was noted matches any login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
 }
 impl Seen {
     pub fn of(remote: &Remote) -> Self {
-        Self { timestamp: remote.timestamp, device_id: remote.device_id.clone(), position: remote.position.clone() }
+        Self {
+            timestamp: remote.timestamp,
+            device_id: remote.device_id.clone(),
+            position: remote.position.clone(),
+            matching: remote.matching,
+            key: remote.key.clone(),
+            login: remote.login.clone(),
+        }
     }
+    /// Whether it was seen under the record's matching, key and login: one
+    /// seen under another (after the matching changed, a renamed file got
+    /// a new name key, or the server or account changed) says nothing
+    /// about this record. An unknown key or login matches any.
+    fn covers(&self, remote: &Remote) -> bool {
+        let same = |a: Option<&str>, b: Option<&str>| a.is_none() || b.is_none() || a == b;
+        self.matching == remote.matching
+            && same(self.key.as_ref().map(|k| k.0.as_str()), remote.key.as_ref().map(|k| k.0.as_str()))
+            && same(self.login.as_deref(), remote.login.as_deref())
+    }
+}
+
+fn is_contents(matching: &Matching) -> bool {
+    *matching == Matching::Contents
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,14 +149,22 @@ pub enum SyncError {
     TooManyRequests { retry_after: Option<u64> },
     /// Any other status the server answered with.
     Status(u16),
-    /// No answer: no network, a timeout, a refused connection.
+    /// No answer: no network, a timeout, a refused connection. The text
+    /// never names the server (`FetchError::reason`): it is logged.
     Network(String),
     /// An answer that isn't what the protocol says.
     Unreadable,
+    /// The server accepted a book's first position, but reading it back
+    /// found no record: it didn't keep it.
+    NotKept,
+    /// A newer remote position stopped the send. The connection worked.
+    Conflict,
     /// *Sync now* or *Test connection* with sync Off.
     Off,
     /// *Sync now* or *Test connection* without a complete server login.
     NoLogin,
+    /// `sync-state.json` couldn't be read.
+    Storage,
 }
 impl std::fmt::Display for SyncError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -98,8 +175,11 @@ impl std::fmt::Display for SyncError {
             Self::Status(code) => write!(f, "The server answered {code}"),
             Self::Network(e) => write!(f, "Couldn't reach the server: {e}"),
             Self::Unreadable => f.write_str("The server's answer couldn't be read"),
+            Self::NotKept => f.write_str("The server didn't keep the position"),
+            Self::Conflict => f.write_str("Another device has a newer position"),
             Self::Off => f.write_str("Progress sync is off"),
             Self::NoLogin => f.write_str("Server login isn't set"),
+            Self::Storage => f.write_str("Couldn't read the saved sync state"),
         }
     }
 }
@@ -111,8 +191,9 @@ pub trait Server: Send + Sync {
     /// How this server names a book; cached per file stamp (`state`).
     fn book_key(&self, path: &Path) -> io::Result<Key>;
     fn pull(&self, key: &Key) -> Result<Option<Remote>, SyncError>;
-    /// Sends a position; returns the server's timestamp for it.
-    fn push(&self, key: &Key, local: &Local) -> Result<u64, SyncError>;
+    /// Sends a position, with the book's details when given; returns the
+    /// server's timestamp for it.
+    fn push(&self, key: &Key, local: &Local, details: Option<&Details>) -> Result<u64, SyncError>;
     /// *Test connection*.
     fn check(&self) -> Result<(), SyncError>;
 }
@@ -151,31 +232,28 @@ pub fn fresh(remote: &Remote, ours: &str, seen: Option<&Seen>, pushed: u64) -> b
         return false;
     }
     // 2. Newer than what was offered and what we sent.
+    let seen = seen.filter(|s| s.covers(remote));
     let seen_at = seen.map_or(0, |s| s.timestamp);
     if remote.timestamp <= seen_at.max(pushed) {
         return false;
     }
-    // 3. Moved since it was offered. A percentage alone can't say.
-    !(remote.position.is_some() && seen.and_then(|s| s.position.as_ref()) == remote.position.as_ref())
+    // 3. Ignore a resend of the position we acknowledged. If we pushed
+    // since then, the other reader may have deliberately returned to it.
+    // A percentage alone can't establish that the position is unchanged.
+    pushed > seen_at || remote.position.is_none() || seen.and_then(|s| s.position.as_ref()) != remote.position.as_ref()
 }
 
 /// Formats a position syncs for: EPUB's XPointers, and the page of a PDF
-/// or comic (CBZ, CBT).
+/// or comic (CBZ, CBT). Leaving out Markdown also keeps the user guide
+/// (`crate::guide`) from syncing.
 pub fn syncable(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
     ["epub", "pdf", "cbz", "cbt"].iter().any(|known| ext.eq_ignore_ascii_case(known))
 }
 
-/// Whether our position may overwrite the server's record: it is empty,
-/// ours, or no newer than what this device has seen or sent. Otherwise
-/// another device read further since, and the next open offers its
-/// position instead.
+/// Only a record the reader can be offered may block a send.
 pub fn may_push(remote: Option<&Remote>, ours: &str, seen: Option<&Seen>, pushed: u64) -> bool {
-    match remote {
-        None => true,
-        Some(r) if r.is_empty() || r.device_id == ours => true,
-        Some(r) => r.timestamp <= seen.map_or(0, |s| s.timestamp).max(pushed),
-    }
+    remote.is_none_or(|r| !fresh(r, ours, seen, pushed))
 }
 
 /// How one direction of progress sync runs: checking the server, or
@@ -220,8 +298,30 @@ pub enum Preset {
     BookOrbit,
     /// KOReader's public server.
     Koreader,
+    /// CrossPoint Sync's hosted server.
+    #[serde(rename = "crosspoint")]
+    CrossPoint,
     /// Another kosync server, at the address as given.
     Other,
+}
+impl Preset {
+    /// The server's address is built in: the typed one isn't used.
+    pub fn fixed_address(self) -> bool {
+        matches!(self, Self::Koreader | Self::CrossPoint)
+    }
+}
+
+/// How books are named on the server, as KOReader's *Document matching
+/// method*. Every device reading a book must use the same one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Matching {
+    /// KOReader's partial MD5 of the file: only byte-identical copies match.
+    #[default]
+    Contents,
+    /// The MD5 of the file's name: copies with the same name match, whatever
+    /// their bytes (Calibre sends each device its own conversion).
+    Filename,
 }
 
 /// The kosync key for a password: its MD5 in lowercase hex. The password
@@ -231,12 +331,21 @@ pub fn password_key(password: &str) -> String {
     Md5::digest(password.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Why [`parse_address`] refused an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressError {
+    /// Spaces or control characters.
+    Spaces,
+    /// No `https://` or `http://` (or nothing after it).
+    Scheme,
+}
+
 /// A typed or pasted server address, trimmed; an empty one clears it. It
 /// needs its scheme, and holds no spaces or control characters.
-pub fn parse_address(typed: &str) -> Result<String, &'static str> {
+pub fn parse_address(typed: &str) -> Result<String, AddressError> {
     let address = typed.trim();
     if address.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err("An address can’t contain spaces");
+        return Err(AddressError::Spaces);
     }
     let scheme = ["https://", "http://"]
         .into_iter()
@@ -244,7 +353,21 @@ pub fn parse_address(typed: &str) -> Result<String, &'static str> {
     match scheme {
         _ if address.is_empty() => Ok(String::new()),
         Some(s) if address.len() > s.len() => Ok(address.to_owned()),
-        _ => Err("Start the address with https:// or http://"),
+        _ => Err(AddressError::Scheme),
+    }
+}
+
+/// Separate preferences keep switching servers from carrying permission to
+/// share titles across presets. CrossPoint hides unnamed books by default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BookDetails {
+    pub crosspoint: bool,
+    pub other: bool,
+}
+
+impl Default for BookDetails {
+    fn default() -> Self {
+        Self { crosspoint: true, other: false }
     }
 }
 
@@ -268,6 +391,9 @@ pub struct Config {
     pub username: String,
     /// The MD5 of the password, in hex.
     pub key: String,
+    pub matching: Matching,
+    /// Sends each book's [`Details`] with its position.
+    pub send_details: BookDetails,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -283,10 +409,28 @@ impl Default for Config {
             address: String::new(),
             username: String::new(),
             key: String::new(),
+            matching: Matching::default(),
+            send_details: BookDetails::default(),
         }
     }
 }
 impl Config {
+    pub fn send_details(&self) -> bool {
+        match self.preset {
+            Preset::BookOrbit | Preset::Koreader => false,
+            Preset::CrossPoint => self.send_details.crosspoint,
+            Preset::Other => self.send_details.other,
+        }
+    }
+
+    pub fn set_send_details(&mut self, on: bool) {
+        match self.preset {
+            Preset::BookOrbit | Preset::Koreader => {}
+            Preset::CrossPoint => self.send_details.crosspoint = on,
+            Preset::Other => self.send_details.other = on,
+        }
+    }
+
     /// Sync is On and checks the server on its own.
     pub fn checks_automatically(&self) -> bool {
         self.on && self.check == Direction::Automatic
@@ -295,32 +439,34 @@ impl Config {
     pub fn sends_automatically(&self) -> bool {
         self.on && self.send == Direction::Automatic
     }
-    /// The server and account, without the directions and options.
+    /// The server, account and book naming, without the directions and
+    /// options.
     pub fn login(&self) -> Login {
         Login {
             preset: self.preset,
             address: self.address.clone(),
             username: self.username.clone(),
             key: self.key.clone(),
+            matching: self.matching,
         }
     }
-    /// The address (KOReader's server has its own), username and password
+    /// The address (a built-in server has its own), username and password
     /// are all set, so a request can be tried.
     pub fn has_login(&self) -> bool {
-        (self.preset == Preset::Koreader || !self.address.is_empty())
-            && !self.username.is_empty()
-            && !self.key.is_empty()
+        (self.preset.fixed_address() || !self.address.is_empty()) && !self.username.is_empty() && !self.key.is_empty()
     }
 }
-/// The server and account of a [`Config`]: what a 401 stop, the last
-/// result and the remembered refusals belong to. Changing a direction or
-/// an option keeps them.
+/// The server, account and book naming of a [`Config`]: what a 401 stop,
+/// the last result and the remembered refusals belong to. Changing a
+/// direction or an option keeps them; changing the naming points every
+/// book at another server record, so it doesn't.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Login {
     pub preset: Preset,
     pub address: String,
     pub username: String,
     pub key: String,
+    pub matching: Matching,
 }
 impl Login {
     /// A hash of the login, for `sync-state.json`, which keeps no address,
@@ -332,8 +478,104 @@ impl Login {
             hash.update(part.as_bytes());
             hash.update([0]);
         }
+        // Only the non-default naming: fingerprints saved before it existed
+        // stay valid.
+        if self.matching != Matching::Contents {
+            hash.update(format!("{:?}", self.matching).as_bytes());
+        }
         hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
     }
+
+    /// The login for the log, which never holds the address or username:
+    /// the preset, short hashes of the address (trimmed, lowercase, without a
+    /// trailing slash) and the username, and the start of the fingerprint,
+    /// which also changes with the password. The hashes are salted with
+    /// this device's id (`salt`, itself never logged), so a shared log
+    /// can't be searched offline for a guessed password or username. Two
+    /// log lines with the same label talked to the same account. A typed
+    /// address adds its shape ([`address_shape`]).
+    pub fn log_label(&self, salt: &str) -> String {
+        use md5::{Digest, Md5};
+        let short = |s: &str| {
+            Md5::digest(format!("{salt}{s}").as_bytes())[..3].iter().map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        let address = if self.preset.fixed_address() {
+            String::new()
+        } else {
+            self.address.trim().trim_end_matches('/').to_lowercase()
+        };
+        let fingerprint = self.fingerprint();
+        let login = Md5::digest(format!("{salt}{fingerprint}").as_bytes());
+        let label = format!(
+            "{:?} server {} user {} login {}",
+            self.preset,
+            short(&address),
+            short(self.username.trim()),
+            login[..4].iter().map(|b| format!("{b:02x}")).collect::<String>()
+        );
+        if self.preset.fixed_address() { label } else { format!("{label} address {}", address_shape(&self.address)) }
+    }
+}
+
+/// Path parts the log may show: what kosync servers document. Any other part
+/// shows as `*`, since some servers put an API key in the path.
+const KNOWN_PATH_PARTS: &[&str] =
+    &["api", "v1", "v2", "koreader", "kosync", "sync", "syncs", "progress", "users", "auth", "opds"];
+
+/// An address's shape for the log, without its host or unknown path parts:
+/// the scheme, the kind of host, any port and the path, as in
+/// `https domain:8443/api/koreader/*`. Enough to see a missing scheme, a
+/// LAN address over HTTPS or an endpoint pasted in place of the root.
+pub fn address_shape(address: &str) -> String {
+    let address = address.trim();
+    let (scheme, rest) = match address.split_once("://") {
+        Some((scheme, rest)) => (scheme.to_lowercase(), rest),
+        None => ("no-scheme".to_owned(), address),
+    };
+    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let (path, query) = path.split_once(['?', '#']).map_or((path, false), |(p, _)| (p, true));
+    let (userinfo, host_port) = authority.rsplit_once('@').map_or((false, authority), |(_, h)| (true, h));
+    let (host, port) = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split_once(']').map_or((v6, ""), |(h, rest)| (h, rest.trim_start_matches(':'))),
+        None => host_port.rsplit_once(':').map_or((host_port, ""), |(h, p)| (h, p)),
+    };
+    let host = host.to_lowercase();
+    let kind = match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) if ip.is_private() || ip.is_loopback() || ip.is_link_local() => "lan-ip",
+        Ok(std::net::IpAddr::V6(ip)) if ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00 => "lan-ip",
+        Ok(_) => "public-ip",
+        Err(_) if host.is_empty() => "no-host",
+        Err(_) if host.ends_with(".local") => "mdns-name",
+        Err(_) if !host.contains('.') => "bare-name",
+        Err(_) => "domain",
+    };
+    let mut shape = format!("{scheme} {kind}");
+    if !port.is_empty() {
+        let port = if port.bytes().all(|b| b.is_ascii_digit()) { port } else { "bad-port" };
+        shape += &format!(":{port}");
+    }
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        let known = KNOWN_PATH_PARTS.iter().find(|k| k.eq_ignore_ascii_case(part));
+        shape += &format!("/{}", known.unwrap_or(&"*"));
+    }
+    if path.ends_with('/') {
+        shape += "/";
+    }
+    if userinfo {
+        shape += " with-userinfo";
+    }
+    if query {
+        shape += " with-query";
+    }
+    shape
+}
+
+/// The hosted CrossPoint server's address, with any letter case, scheme or
+/// trailing slash.
+fn is_crosspoint_server(address: &str) -> bool {
+    let host = kosync::CROSSPOINT_SERVER.trim_start_matches("https://");
+    let address = address.trim().trim_end_matches('/');
+    ["https://", "http://"].iter().any(|scheme| address.eq_ignore_ascii_case(&format!("{scheme}{host}")))
 }
 
 /// Field by field: one invalid value (a newer build's direction, after a
@@ -346,7 +588,8 @@ impl<'de> Deserialize<'de> for Config {
         }
         let v = serde_json::Value::deserialize(d)?;
         let d = Self::default();
-        Ok(Self {
+        let details = &v["send_details"];
+        let mut config = Self {
             on: field(&v, "on").unwrap_or(d.on),
             check: field(&v, "check").unwrap_or(d.check),
             send: field(&v, "send").unwrap_or(d.send),
@@ -358,6 +601,22 @@ impl<'de> Deserialize<'de> for Config {
             address: field(&v, "address").unwrap_or(d.address),
             username: field(&v, "username").unwrap_or(d.username),
             key: field(&v, "key").unwrap_or(d.key),
-        })
+            matching: field(&v, "matching").unwrap_or(d.matching),
+            send_details: BookDetails {
+                crosspoint: field(details, "crosspoint").unwrap_or(d.send_details.crosspoint),
+                other: field(details, "other").unwrap_or(d.send_details.other),
+            },
+        };
+        // The old single switch only tells us the choice for the saved preset.
+        if let Some(on) = details.as_bool() {
+            config.set_send_details(on);
+        }
+        // Before the CrossPoint preset, its server was set up as Other. Only a
+        // config without `send_details` (saved before it) moves, so choosing
+        // Other with that address later stays Other.
+        if config.preset == Preset::Other && details.is_null() && is_crosspoint_server(&config.address) {
+            config.preset = Preset::CrossPoint;
+        }
+        Ok(config)
     }
 }

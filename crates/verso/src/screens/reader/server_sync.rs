@@ -61,7 +61,12 @@ impl Reader {
         if !config.on || !crate::sync::syncable(path) {
             return;
         }
-        let book = Book { id: self.id.clone(), path: path.to_path_buf(), seen: saved.sync_seen.clone() };
+        let book = Book {
+            id: self.id.clone(),
+            path: path.to_path_buf(),
+            seen: saved.sync_seen.clone(),
+            details: self.sync_details.clone(),
+        };
         let sync = self.store.sync();
         sync.set_open(book.clone(), self.bars.opened);
         self.sync = State { book: Some(book), pull_due: Some(Trigger::Open), ..State::default() };
@@ -99,6 +104,11 @@ impl Reader {
             let job = Job::Pull { book: book.clone(), generation: self.bars.opened, trigger, battery };
             self.store.sync().send(job);
         }
+        // A preview sits at or just before the real page: nothing of it is
+        // handed over or sent, as `lifecycle::save` saves nothing of it.
+        if self.bars.pages_stale {
+            return;
+        }
         // The page the book opened at isn't sent back.
         self.sync.sent.get_or_insert_with(|| page.position.clone());
         if self.sync.handed.as_ref() != Some(&page.position) {
@@ -127,6 +137,18 @@ impl Reader {
         if self.sync.book.is_some() {
             self.store.sync().closed(self.bars.opened);
         }
+    }
+
+    /// Quitting: queues the page shown when it moved, without sending it
+    /// (exit doesn't wait for the network). The next launch's first send
+    /// takes it; the book reopens on it as already sent.
+    pub(super) fn sync_quit(&mut self) {
+        let (Some(book), Some(page)) = (&self.sync.book, &self.shown) else { return };
+        if self.sync.sent.as_ref() == Some(&page.position) {
+            return;
+        }
+        self.sync.sent = Some(page.position.clone());
+        self.store.sync().send(Job::Queue { book: book.clone(), local: local(page) });
     }
 
     /// Close, sleep and reading: queues the page shown when it moved; returns

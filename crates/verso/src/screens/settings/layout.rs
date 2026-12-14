@@ -1,6 +1,8 @@
 //! How settings pages are laid out: a page's sections, measured and placed
 //! in one column, or two in landscape (`page`); and the switch row and the
 //! tap-zone picture, also drawn by setup and the Developer screen.
+use std::borrow::Cow;
+
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::reader::Zone;
@@ -51,10 +53,19 @@ pub(super) struct Placed {
     pub(super) note: Rect,
 }
 
+#[derive(Debug, PartialEq)]
 pub(super) struct PageLayout {
-    pub(super) labels: Vec<(&'static str, Rect)>,
+    pub(super) labels: Vec<(Cow<'static, str>, Rect)>,
     /// Every row of every section, in order.
     pub(super) rows: Vec<Placed>,
+}
+
+impl Placed {
+    /// Moved by `(dx, dy)`; the parts the row doesn't have stay empty.
+    fn moved(self, dx: i32, dy: i32) -> Self {
+        let m = |r: Rect| if r == Rect::default() { r } else { Rect { x: r.x + dx, y: r.y + dy, ..r } };
+        Self { rect: m(self.rect), label: m(self.label), control: m(self.control), note: m(self.note) }
+    }
 }
 
 /// Places a page's `sections` in `area`: top to bottom, or in two columns
@@ -71,23 +82,71 @@ pub(super) fn page(
     let mut out = PageLayout { labels: Vec::new(), rows: Vec::new() };
     if !two_columns {
         place_sections(t, text, sections, area, custom, &mut out);
+        if out.labels.is_empty() {
+            fit_gaps(t, &mut out.rows, area.bottom());
+        }
         return out;
     }
     let w = (area.w - t.mm(COLUMN_GAP_MM)) / 2;
     let (left, right) = (Rect { w, ..area }, Rect { x: area.right() - w, w, ..area });
-    let heights: Vec<i32> = sections
+    // Each section is measured once, from the top of the left column, then
+    // moved into place: both columns are `w` wide, so only where it goes
+    // depends on the split.
+    let laid: Vec<(PageLayout, i32)> = sections
         .iter()
-        .map(|s| place_section(t, text, s, (left.x, 0, w), custom, &mut PageLayout { labels: vec![], rows: vec![] }))
+        .map(|s| {
+            let mut one = PageLayout { labels: vec![], rows: vec![] };
+            let h = place_section(t, text, s, (left.x, 0, w), custom, &mut one);
+            (one, h)
+        })
         .collect();
+    let heights: Vec<i32> = laid.iter().map(|&(_, h)| h).collect();
     let gap = t.mm(SECTION_GAP_MM);
     let run = |hs: &[i32]| hs.iter().sum::<i32>() + gap * (hs.len() as i32 - 1).max(0);
     // The fewest on the left that keeps the taller column lowest; a single
     // section stays on the left.
     let split =
         (1..sections.len()).min_by_key(|&k| run(&heights[..k]).max(run(&heights[k..]))).unwrap_or(sections.len());
-    place_sections(t, text, &sections[..split], left, custom, &mut out);
-    place_sections(t, text, &sections[split..], right, custom, &mut out);
+    let (mut column, mut y) = (left, left.y);
+    for (i, (section, h)) in laid.into_iter().enumerate() {
+        if i == split {
+            (column, y) = (right, right.y);
+        } else if i > 0 {
+            y += gap;
+        }
+        let dx = column.x - left.x;
+        out.labels.extend(section.labels.into_iter().map(|(label, r)| (label, Rect { x: r.x + dx, y: r.y + y, ..r })));
+        out.rows.extend(section.rows.into_iter().map(|p| p.moved(dx, y)));
+        y += h;
+    }
+    if out.labels.is_empty() {
+        let cut = out.rows.partition_point(|p| p.rect.x == left.x);
+        fit_gaps(t, &mut out.rows[..cut], area.bottom());
+        fit_gaps(t, &mut out.rows[cut..], area.bottom());
+    }
     out
+}
+
+/// On a crowded page (Advanced on a 6" Kindle), shrink the gaps in
+/// proportion, keeping the controls and their touch targets intact.
+fn fit_gaps(t: &Theme, rows: &mut [Placed], bottom: i32) {
+    let Some(last) = rows.last() else { return };
+    let overflow = last.rect.bottom() - bottom;
+    if overflow <= 0 {
+        return;
+    }
+    let spare = |gap: i32| (gap - t.mm(1.0)).max(0);
+    let available: i32 = rows.windows(2).map(|r| spare(r[1].rect.y - r[0].rect.bottom())).sum();
+    if available < overflow {
+        return;
+    }
+    let mut previous = rows[0].rect.bottom();
+    let mut total = 0;
+    for row in &mut rows[1..] {
+        total += spare(row.rect.y - previous);
+        previous = row.rect.bottom();
+        *row = row.moved(0, -(total * overflow / available));
+    }
 }
 
 fn place_sections(
@@ -116,8 +175,8 @@ fn place_section(
     custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
     out: &mut PageLayout,
 ) -> i32 {
-    if let Some(label) = section.label {
-        out.labels.push((label, Rect::new(x, y, w, t.mm(LABEL_MM))));
+    if let Some(label) = &section.label {
+        out.labels.push((label.clone(), Rect::new(x, y, w, t.mm(LABEL_MM))));
         y += t.mm(LABEL_MM);
     }
     for (i, row) in section.rows.iter().enumerate() {
@@ -253,7 +312,7 @@ pub(in crate::screens) fn draw_zones(
     let t = cx.theme;
     // Zones inside the outline, so the shading keeps its rounded corners.
     let inner = page.inset(t.border);
-    let back = zones.back(inner);
+    let back = zones.back(inner, false);
     let menu = TapZones::menu(page);
     let ink = |zone: Zone| if tried == Some(zone) { PAPER } else { INK };
     let page_fill = if tried == Some(Zone::Forward) { INK_FILL } else { PAPER };
@@ -277,10 +336,20 @@ pub(in crate::screens) fn draw_zones(
     // Labels sit below the menu box so they never overlap it.
     let band = Rect::new(page.x, menu.bottom(), page.w, page.bottom() - menu.bottom());
     let forward = if back.x == inner.x { inner.split_left(back.w).1 } else { inner.split_right(back.w).1 };
-    cx.line("Back", t.caption.gray(ink(Zone::Back)), Rect { x: back.x, w: back.w, ..band }, HAlign::Center);
-    cx.line("Next", t.caption.gray(ink(Zone::Forward)), Rect { x: forward.x, w: forward.w, ..band }, HAlign::Center);
+    cx.line(
+        &cx.l10n.t("tap-zone-back"),
+        t.caption.gray(ink(Zone::Back)),
+        Rect { x: back.x, w: back.w, ..band },
+        HAlign::Center,
+    );
+    cx.line(
+        &cx.l10n.t("tap-zone-next"),
+        t.caption.gray(ink(Zone::Forward)),
+        Rect { x: forward.x, w: forward.w, ..band },
+        HAlign::Center,
+    );
     let menu_ink = if tried == Some(Zone::Menu) { PAPER } else { INK2 };
-    cx.line("Menu", t.caption.gray(menu_ink), menu, HAlign::Center);
+    cx.line(&cx.l10n.t("tap-zone-menu"), t.caption.gray(menu_ink), menu, HAlign::Center);
 }
 /// The shaded back zone in the tap-zone preview (an exact panel gray).
 const FILL_ZONE: u8 = 0xdd;
@@ -317,7 +386,7 @@ mod tests {
         ];
         let area = Rect::new(33, 118, 534, 649);
         let layout = lay(&t, &mut text, &sections, area, false);
-        assert_eq!(layout.labels, [("Section", Rect::new(33, 118, 534, t.mm(LABEL_MM)))]);
+        assert_eq!(layout.labels, [("Section".into(), Rect::new(33, 118, 534, t.mm(LABEL_MM)))]);
         assert!(layout.rows[0].rect.y >= layout.labels[0].1.bottom());
         for pair in layout.rows.windows(2) {
             assert!(pair[0].rect.bottom() + t.mm(ROW_GAP_MM) <= pair[1].rect.y, "{pair:?}");
@@ -335,6 +404,44 @@ mod tests {
         assert!(beside.note.right() < beside.control.x && beside.control.right() == area.right());
         assert_eq!(across.control.w, area.w);
         assert_eq!(custom.control.h, t.mm(10.0));
+    }
+
+    /// Measuring each section once and moving it gives what placing each
+    /// column's sections in it does.
+    #[test]
+    fn landscape_moves_sections_measured_once() {
+        let (t, mut text) = (Theme::for_dpi(167), TextRenderer::new());
+        let long = "A note long enough to wrap over several lines in a column of a landscape page.";
+        let sections = [
+            Section::labelled(
+                "First",
+                vec![
+                    Row::choice("choice", "Choice", vec!["One", "Two"], Some(0)).note("Short.").variants([long]),
+                    Row::switch("switch", "A switch label long enough to wrap beside its toggle", true).note(long),
+                ],
+            ),
+            Section::new(vec![Row::button("beside", "Button", ButtonKind::Secondary).note(long)]),
+            Section::labelled("Third", vec![Row::link("a", "Link"), Row::link("b", "Link"), Row::text("n", long)]),
+            Section::new(vec![Row::button("across", "Button", ButtonKind::Secondary), Row::custom("c", "")]),
+        ];
+        let area = Rect::new(33, 118, 734, 449);
+        let layout = lay(&t, &mut text, &sections, area, true);
+        let w = (area.w - t.mm(COLUMN_GAP_MM)) / 2;
+        let (left, right) = (Rect { w, ..area }, Rect { x: area.right() - w, w, ..area });
+        let firsts: Vec<usize> = sections
+            .iter()
+            .scan(0, |n, s| {
+                *n += s.rows.len();
+                Some(*n - s.rows.len())
+            })
+            .collect();
+        let k = firsts.iter().filter(|&&first| layout.rows[first].rect.x == left.x).count();
+        assert!(k > 0 && k < sections.len(), "both columns used");
+        let mut placed = PageLayout { labels: vec![], rows: vec![] };
+        let mut custom = |_, _, _: &mut TextRenderer| t.mm(10.0);
+        place_sections(&t, &mut text, &sections[..k], left, &mut custom, &mut placed);
+        place_sections(&t, &mut text, &sections[k..], right, &mut custom, &mut placed);
+        assert_eq!(layout, placed);
     }
 
     #[test]
