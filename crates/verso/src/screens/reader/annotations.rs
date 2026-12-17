@@ -475,11 +475,9 @@ impl State {
             }
             worker::Reply::Saved(result) => {
                 self.pending = false;
-                let quiet = std::mem::take(&mut self.quiet);
                 match result {
                     Ok(()) => {
-                        let retried = self.save_error.take().is_some();
-                        (retried || !quiet).then(|| if retried { "Saved after retry" } else { "Saved" }.into())
+                        None
                     }
                     Err(e) => {
                         self.save_error = Some(e.clone());
