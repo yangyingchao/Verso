@@ -66,7 +66,7 @@ impl State {
             worker::Reply::Saved(result) => {
                 self.pending = false;
                 self.save_deferred = false;
-                let quiet = std::mem::take(&mut self.quiet);
+                let _ = std::mem::take(&mut self.quiet);
                 match result {
                     Ok(()) => {
                         self.before_edit = None;
@@ -79,9 +79,8 @@ impl State {
                                 c.duplicates + c.unresolved_bookmarks + c.unsupported
                             ));
                         }
-                        let retried = self.save_error.take().is_some();
-                        (self.transition.is_none() && (retried || !quiet))
-                            .then(|| if retried { "Saved after retry" } else { "Saved" }.into())
+                        self.save_error = None;
+                        None
                     }
                     Err(e) => {
                         self.save_failure_id += 1;
