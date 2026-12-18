@@ -112,6 +112,8 @@ LEGACY_ARM=4c61e7a34117081048072ac6f914a6d2e1a35fc08df78648f43f6e1c412621e8
 CURRENT_ARM=2fc7edd7dfa786334cf132835ed0f8e468d5f9f554f56f47ed3febceb5651722
 # Accepted D7 source 03269cef; retain both R05 recovery identities above.
 D7_ARM=de614a084b799c4859d8bd3107896fc9e4725ada3a960549f9b371235ba72822
+# Owner-requested read-only shared books and pure-black UI, source 84755a78.
+SHARED_BOOKS_ARM=7c8f951210a74723251b97b05e01fd8e06019f845c05625f98d63d33f43b707f
 APP_IMAGE="$APP_DIR/verso-redesign"
 BACKUP_IMAGE="$PREVIOUS/files/verso-redesign/verso-redesign"
 STAGE_IMAGE="$STAGED/app/verso-redesign"
@@ -151,7 +153,7 @@ pin_image() {
     cp "$1" "$PRIVATE_DIR/new" && chmod 500 "$PRIVATE_DIR/new" || return 1
     digest="$(image_hash "$PRIVATE_DIR/new")" || return 1
     case "$DEVICE:$digest" in
-        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM") ;;
+        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM") ;;
         *) return 1 ;;
     esac
     [ "$(image_hash "$1")" = "$digest" ] && mv -f "$PRIVATE_DIR/new" "$VERIFIED" || return 1
