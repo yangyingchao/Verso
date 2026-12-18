@@ -83,8 +83,8 @@ pub fn paths() -> &'static DevicePaths {
 }
 
 /// Validate effective writable destinations before engines, services or UI start.
-/// Copied preferences remain intact; unsafe absolute folders require an explicit
-/// copied-library override instead of silently enrolling the stock library.
+/// The explicitly configured shared Kindle book folder is read-only; every
+/// application record and writable destination remains in the fork namespace.
 pub fn validate_session() -> Result<()> {
     let p = paths();
     for path in [&p.data, &p.cache, &p.temp, &p.sleep, &p.sleep_cache, &p.dictionary_downloads] {
@@ -98,6 +98,10 @@ pub fn validate_session() -> Result<()> {
     let store = crate::store::Store::new();
     anyhow::ensure!(verso_update::identity::writable(&store.root()), "unsafe effective data root");
     for path in store.admission_folders() {
+        #[cfg(feature = "kindle")]
+        if verso_update::identity::shared_book_source(&path) {
+            continue;
+        }
         anyhow::ensure!(verso_update::identity::writable(&path), "unsafe library folder: {}", path.display());
         #[cfg(any(feature = "kindle", feature = "kobo"))]
         anyhow::ensure!(path.starts_with(p.app()), "library must contain copied books inside the fork install");

@@ -622,6 +622,9 @@ fn receive_book(
     format: BookFormat,
 ) -> Result<(PathBuf, library::Metadata, String, bool, Option<files::Identity>), Response> {
     let (dir, name) = destination;
+    // Shared books are read-only even for cleanup of a previous upload.
+    crate::platform::storage::protect_namespace_destination(dir, &store.root())
+        .map_err(|e| err(409, &e.to_string()))?;
     // A hidden `.verso-upload*.part` name, so a part file left by a crash
     // or power loss is recognized and swept like the Files tab's.
     super::files::sweep_stale_parts(dir);

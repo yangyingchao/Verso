@@ -48,6 +48,7 @@ impl Identity {
 /// Reused by native management callers immediately before touching disk.
 /// Selection protects roots and ancestors; destinations may be a watched root.
 pub fn watched_path(path: &Path, roots: &[PathBuf], source: bool) -> Result<()> {
+    ensure!(verso_update::identity::writable(path), "This Library folder is read-only");
     let identity = Identity::read(path)?;
     ensure!(roots.iter().any(|root| path.starts_with(root)), "Choose a folder inside Library roots");
     if source {
@@ -58,6 +59,16 @@ pub fn watched_path(path: &Path, roots: &[PathBuf], source: bool) -> Result<()> 
     }
     ensure!(source || identity.directory, "Choose a destination folder");
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn shared_book_folder_refuses_management_as_source_and_destination() {
+    let root = PathBuf::from("/mnt/us/documents/epub");
+    for source in [true, false] {
+        let error = watched_path(&root.join("book.epub"), std::slice::from_ref(&root), source).unwrap_err();
+        assert!(error.to_string().contains("read-only"));
+    }
 }
 
 /// Collapse overlapping selections without changing caller order.

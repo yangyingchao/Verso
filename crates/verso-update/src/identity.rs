@@ -45,7 +45,22 @@ fn no_symlinks_with_tmp(path: &Path, alias: &Path, target: &Path) -> bool {
     })
 }
 
-/// Development overrides must never resolve into stock state or libraries.
+/// The owner's shared Kindle book folder is a read-only source. It never
+/// grants access to stock application data, sidecars or writable destinations.
+pub fn shared_book_source(path: &Path) -> bool {
+    path.starts_with("/mnt/us/documents/epub")
+        && path.components().all(|c| match c {
+            Component::Normal(s) => {
+                let part = s.to_string_lossy();
+                unambiguous(&part) && !part.to_ascii_lowercase().ends_with(".sdr")
+            }
+            Component::RootDir => true,
+            _ => false,
+        })
+        && no_symlinks(path)
+}
+
+/// Development writable destinations must never resolve into stock state or libraries.
 pub fn writable(path: &Path) -> bool {
     let folded = path.to_string_lossy().to_ascii_lowercase();
     let folded = Path::new(&folded);
@@ -63,6 +78,24 @@ pub fn writable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_books_are_readable_without_authorizing_mutation_or_stock_state() {
+        for p in ["/mnt/us/documents/epub", "/mnt/us/documents/epub/Series/Book.epub"] {
+            assert!(shared_book_source(Path::new(p)), "{p}");
+            assert!(!writable(Path::new(p)), "{p}");
+        }
+        for p in [
+            "/mnt/us/documents",
+            "/mnt/us/documents/epub-other/book.epub",
+            "/mnt/us/documents/epub/../book.epub",
+            "/mnt/us/documents/epub/Book.sdr/metadata.lua",
+            "/mnt/us/documents/epub/FOLDER~1/book.epub",
+            "/mnt/us/verso/data",
+        ] {
+            assert!(!shared_book_source(Path::new(p)), "{p}");
+        }
+    }
 
     #[test]
     fn firmware_tmp_alias_stays_inside_the_fork_runtime() {

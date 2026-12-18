@@ -124,6 +124,12 @@ behaviour on other models is **(to verify)**.
 
 ## 4. Launcher and Amazon UI coexistence
 
+Verso Redesign can read an explicitly configured shared book folder at
+`/mnt/us/documents/epub`. It refuses library management and transfer mutations
+there; positions, annotations and caches remain in `verso-redesign/data` and
+the fork cache. Close every reader before offline progress copies or changing
+shared books, and never run stock Verso/KOReader concurrently with the fork.
+
 [verso.sh](../dist/kindle/verso/verso.sh) runs alongside Amazon's framework
 rather than stopping it:
 

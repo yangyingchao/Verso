@@ -140,6 +140,7 @@ fn protect_components(path: &Path, app: &Path) -> Result<()> {
 }
 
 fn protect_namespace(path: &Path, root: &Path, destination: bool) -> Result<()> {
+    ensure!(verso_update::identity::writable(path), "This source is read-only; manage shared books outside Redesign");
     let path = resolved_destination(path)?;
     if super::paths().install_root.is_some() {
         protect_components(&path, &resolved_destination(super::paths().app())?)?;

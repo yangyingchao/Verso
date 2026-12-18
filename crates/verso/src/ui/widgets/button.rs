@@ -468,7 +468,7 @@ mod control_tests {
         assert!(b.place_with_hit(r, r.at_least(t.control_target(), t.control_target())));
         let pixel = |c: &Canvas| c.gray_data()[(r.y + 20) as usize * 800 + (r.x + 40) as usize];
         b.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
-        assert_eq!(pixel(&canvas), INK_FILL, "selection never uses pure black fill");
+        assert_eq!(pixel(&canvas), 0x00, "selected control uses pure black fill");
         b.selected = false;
         b.on_gesture(&Gesture::Down(b.hit_rect().center()));
         b.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));

@@ -9,11 +9,9 @@ use crate::gfx::{Family, TextStyle, Weight};
 // so they show without dithering.
 /// Text, icons, borders, pressed fills.
 pub const INK: u8 = 0x00;
-/// Solid dark area fills (selected, pressed, "on"). Never 0: i.MX partial
-/// refreshes skip pixels whose value is unchanged, so book text under a pure
-/// black fill ghosts through it and erodes when it closes. Text, icons and
-/// borders stay `INK`.
-pub const INK_FILL: u8 = 0x22;
+/// Solid dark area fills (selected, pressed, "on"). The owner selected pure
+/// black; panel-specific partial-refresh ghosting remains a physical check.
+pub const INK_FILL: u8 = 0x00;
 /// Secondary text: authors, values, labels.
 pub const INK2: u8 = 0x55;
 /// Disabled text, page counts.
@@ -29,7 +27,7 @@ pub const SHADOW: u8 = 0x88;
 
 /// Frozen UI palette mapped to the nearest exact 16-level panel gray.
 /// Dark polarity is still applied by Writer, not by these tokens.
-pub const LABEL: u8 = 0x22; // #1f1f1f
+pub const LABEL: u8 = 0x00; // #000000
 pub const SECONDARY: u8 = 0x66;
 pub const DISABLED_TEXT: u8 = 0x88; // #8c8c8c
 pub const DISABLED_BORDER: u8 = 0xcc;
