@@ -399,6 +399,27 @@ pub(crate) fn delete_book_checked(
     store: &Store,
     check: impl Fn() -> Result<()>,
 ) -> Result<BookDeletion> {
+    delete_book_with_policy(id, path, store, check, false)
+}
+
+/// The Books API rechecks configured roots and actual directory permissions
+/// through `check` under the source lock, including immediately before unlink.
+pub(crate) fn delete_web_book_checked(
+    id: &str,
+    path: &Path,
+    store: &Store,
+    check: impl Fn() -> Result<()>,
+) -> Result<BookDeletion> {
+    delete_book_with_policy(id, path, store, check, true)
+}
+
+fn delete_book_with_policy(
+    id: &str,
+    path: &Path,
+    store: &Store,
+    check: impl Fn() -> Result<()>,
+    web: bool,
+) -> Result<BookDeletion> {
     let selected = match std::fs::symlink_metadata(path) {
         Ok(_) => Some(Identity::read(path)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -419,13 +440,23 @@ pub(crate) fn delete_book_checked(
     let index = store.library_to_edit()?;
     let book = checked_source(&index, id, path)?;
     store.admit_book_mutation(&mut lock, book)?;
-    protect_book_source(path, store)?;
+    let shared = web && verso_update::identity::shared_book_source(path);
+    if shared {
+        ensure!(!crate::store::frozen(&store.root()), "Application data is frozen");
+        ensure!(!store.live_data_edited(), "Application data requires Restart");
+        crate::transfer::protect_upload_source(path)?;
+        crate::platform::storage::protect_library_namespace(path, &store.root(), false)?;
+    } else {
+        protect_book_source(path, store)?;
+    }
     check()?;
     store.unlink_admitted(&lock, id, path)?;
     log::info!("deleted {}", path.display());
     // The confirmation promises the reading progress goes too, and a
     // leftover sidecar would hide a folder this delete just emptied.
-    let sidecar_error = delete_sidecar(path).err();
+    // Shared sources may have another reader's data beside them. Delete only
+    // the explicitly selected book and this fork's own reading state.
+    let sidecar_error = if shared { None } else { delete_sidecar(path).err() };
     if let Some(e) = &sidecar_error {
         log::warn!("deleting sidecar of {}: {e:#}", path.display());
     }

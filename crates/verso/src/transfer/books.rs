@@ -142,6 +142,8 @@ impl Books {
             Ok(dir) => dir,
             Err((status, msg)) => return Err(err(status, &msg)),
         };
+        crate::platform::storage::protect_library_namespace(&dest_dir, &self.store.root(), true)
+            .map_err(|e| err(409, &e.to_string()))?;
         let name = match sanitize_book_name(&name_param) {
             Ok(name) => name,
             Err(msg) => return Err(err(400, msg)),
@@ -261,8 +263,9 @@ impl Books {
         let owner = self.store.lock_books();
         if identity.validate().is_err()
             || self.store.library_folders() != roots
-            || crate::platform::storage::protect_namespace_source(&parent.join(name), &self.store.root()).is_err()
-            || crate::platform::storage::protect_namespace_destination(&parent, &self.store.root()).is_err()
+            || crate::platform::storage::protect_library_namespace(&parent.join(name), &self.store.root(), false)
+                .is_err()
+            || crate::platform::storage::protect_library_namespace(&parent, &self.store.root(), true).is_err()
         {
             return err(409, "Library destination changed. Choose it again.");
         }
@@ -319,14 +322,27 @@ impl Books {
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id).cloned() else {
             return err(404, "Book not found.");
         };
-        let deletion =
-            match files::delete_book_checked(&book.id, &book.path, &self.store, || stop.check().map_err(Into::into)) {
-                Ok(deletion) => deletion,
-                Err(e) => {
-                    log::warn!("web app: deleting {}: {e:#}", book.path.display());
-                    return err(500, &format!("Couldn't delete the book: {e:#}"));
-                }
-            };
+        let roots = self.store.library_folders();
+        let validate = || -> anyhow::Result<()> {
+            stop.check()?;
+            anyhow::ensure!(self.store.library_folders() == roots, "Library folders changed. Select the book again.");
+            anyhow::ensure!(BookFormat::is_book(&book.path), "Only book files can be deleted here");
+            let parent = book.path.parent().ok_or_else(|| anyhow::anyhow!("Invalid book path"))?;
+            let checked = validate_destination(&parent.to_string_lossy(), &roots, super::files::list_names)
+                .map_err(|(_, message)| anyhow::anyhow!(message))?;
+            anyhow::ensure!(checked == parent, "Book path changed. Select it again.");
+            Ok(())
+        };
+        if let Err(e) = validate() {
+            return err(403, &e.to_string());
+        }
+        let deletion = match files::delete_web_book_checked(&book.id, &book.path, &self.store, validate) {
+            Ok(deletion) => deletion,
+            Err(e) => {
+                log::warn!("web app: deleting {}: {e:#}", book.path.display());
+                return err(500, &format!("Couldn't delete the book: {e:#}"));
+            }
+        };
         self.library.apply_sync(deletion.changes);
         self.activity.push(Activity::Deleted { name: book.metadata.title.clone() });
         let mut errors = Vec::new();
@@ -622,17 +638,21 @@ fn receive_book(
     format: BookFormat,
 ) -> Result<(PathBuf, library::Metadata, String, bool, Option<files::Identity>), Response> {
     let (dir, name) = destination;
-    // Shared books are read-only even for cleanup of a previous upload.
-    crate::platform::storage::protect_namespace_destination(dir, &store.root())
+    // Revalidate before even cleaning up an interrupted upload.
+    validate_destination(&dir.to_string_lossy(), &store.library_folders(), super::files::list_names)
+        .map_err(|(status, message)| err(status, &message))?;
+    crate::platform::storage::protect_library_namespace(dir, &store.root(), true)
         .map_err(|e| err(409, &e.to_string()))?;
     // A hidden `.verso-upload*.part` name, so a part file left by a crash
     // or power loss is recognized and swept like the Files tab's.
-    super::files::sweep_stale_parts(dir);
+    if !verso_update::identity::shared_book_source(dir) {
+        super::files::sweep_stale_parts(dir);
+    }
     let (identity, mut part) = {
         let _ownership = store.lock_books();
         let identity =
             files::Identity::read(dir).map_err(|e| write_error("Destination changed", io::Error::other(e)))?;
-        crate::platform::storage::protect_namespace_destination(dir, &store.root())
+        crate::platform::storage::protect_library_namespace(dir, &store.root(), true)
             .map_err(|e| err(409, &e.to_string()))?;
         let part = create_part(dir, super::files::UPLOAD_PART)
             .map_err(|e| write_error("Couldn't start saving the book", e))?;
@@ -666,7 +686,7 @@ fn receive_book(
     body.stop().check().map_err(read_error)?;
     let _ownership = store.lock_books();
     identity.validate().map_err(|e| write_error("Destination changed", io::Error::other(e)))?;
-    crate::platform::storage::protect_namespace_destination(dir, &store.root())
+    crate::platform::storage::protect_library_namespace(dir, &store.root(), true)
         .map_err(|e| err(409, &e.to_string()))?;
     if !store.library_folders().iter().any(|root| dir.starts_with(root)) {
         return Err(err(409, "Library destination changed. Choose it again."));
@@ -674,8 +694,10 @@ fn receive_book(
     body.stop().check().map_err(read_error)?;
     // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
     let (target, uncertain) = match finish_book_part_checked(&mut part, dir, name, |target| {
-        for path in [target, &files::sidecar(target)] {
-            crate::platform::storage::protect_namespace_source(path, &store.root()).map_err(io::Error::other)?;
+        crate::platform::storage::protect_library_namespace(target, &store.root(), false).map_err(io::Error::other)?;
+        if !verso_update::identity::shared_book_source(target) {
+            crate::platform::storage::protect_namespace_source(&files::sidecar(target), &store.root())
+                .map_err(io::Error::other)?;
         }
         body.stop().check()
     }) {
@@ -808,6 +830,9 @@ pub(crate) fn validate_destination(
     if !raw.is_absolute() || raw.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err((403, "Choose a folder inside your library.".into()));
     }
+    if !verso_update::identity::no_symlinks(raw) {
+        return Err((403, "Symbolic links are not eligible Library destinations.".into()));
+    }
     let canon = match std::fs::canonicalize(raw) {
         Ok(c) => c,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err((404, "That folder doesn't exist.".into())),
@@ -851,6 +876,21 @@ pub(crate) fn validate_destination(
                 return Err((400, "Use the folder's name as the library lists it.".into()));
             }
             Err(_) => return Err((400, "Couldn't open that folder.".into())),
+        }
+        let metadata = std::fs::metadata(&canon).map_err(|_| (403, "Couldn't inspect folder permissions.".into()))?;
+        if metadata.permissions().readonly() {
+            return Err((403, "This Library folder is not writable.".into()));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let name = std::ffi::CString::new(canon.as_os_str().as_bytes())
+                .map_err(|_| (400, "Invalid Library folder.".into()))?;
+            // The filesystem remains authoritative at create/rename/unlink;
+            // this preflight also catches search/write permission and RO mounts.
+            if unsafe { libc::access(name.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
+                return Err((403, format!("This Library folder is not writable: {}", io::Error::last_os_error())));
+            }
         }
         return Ok(collections::normalize(&root.join(rel)));
     }

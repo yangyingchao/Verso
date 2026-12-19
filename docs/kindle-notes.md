@@ -125,8 +125,10 @@ behaviour on other models is **(to verify)**.
 ## 4. Launcher and Amazon UI coexistence
 
 Verso Redesign can read an explicitly configured shared book folder at
-`/mnt/us/documents/epub`. It refuses library management and transfer mutations
-there; positions, annotations and caches remain in `verso-redesign/data` and
+`/mnt/us/documents/epub`. Web Transfer Books can upload and explicitly delete
+books in configured writable folders; shared-source sidecars and unrelated files
+are preserved. Native Library management remains read-only there. Positions,
+annotations and caches remain in `verso-redesign/data` and
 the fork cache. Close every reader before offline progress copies or changing
 shared books, and never run stock Verso/KOReader concurrently with the fork.
 

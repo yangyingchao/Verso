@@ -140,7 +140,21 @@ fn protect_components(path: &Path, app: &Path) -> Result<()> {
 }
 
 fn protect_namespace(path: &Path, root: &Path, destination: bool) -> Result<()> {
-    ensure!(verso_update::identity::writable(path), "This source is read-only; manage shared books outside Redesign");
+    protect_namespace_with_library(path, root, destination, false)
+}
+
+/// Books API callers must also validate current Library enrollment, physical
+/// identity and directory permissions. This exception never admits state writes.
+pub(crate) fn protect_library_namespace(path: &Path, root: &Path, destination: bool) -> Result<()> {
+    protect_namespace_with_library(path, root, destination, true)
+}
+
+fn library_path_allowed(path: &Path, library: bool) -> bool {
+    verso_update::identity::writable(path) || (library && verso_update::identity::shared_book_source(path))
+}
+
+fn protect_namespace_with_library(path: &Path, root: &Path, destination: bool, library: bool) -> Result<()> {
+    ensure!(library_path_allowed(path, library), "This path is protected from modification");
     let path = resolved_destination(path)?;
     if super::paths().install_root.is_some() {
         protect_components(&path, &resolved_destination(super::paths().app())?)?;
@@ -170,6 +184,20 @@ fn protect_namespace(path: &Path, root: &Path, destination: bool) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_library_exception_does_not_authorize_state_or_system_paths() {
+        let book = Path::new("/mnt/us/documents/epub/Book.epub");
+        assert!(library_path_allowed(book, true));
+        assert!(!library_path_allowed(book, false));
+        for path in [
+            "/mnt/us/verso/data/settings.json",
+            "/mnt/us/documents/other/book.epub",
+            "/mnt/us/documents/epub/../book.epub",
+            "/mnt/us/documents/epub/Book.sdr/state.lua",
+        ] {
+            assert!(!library_path_allowed(Path::new(path), true));
+        }
+    }
     #[test]
     fn exclusive_ownership_survives_stale_files_and_releases_on_failed_startup() -> Result<()> {
         let dir = tempfile::tempdir()?;

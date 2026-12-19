@@ -5,7 +5,8 @@
 mod admission;
 pub use admission::WriterAdmission;
 pub(crate) use admission::{
-    protect_namespace_destination, protect_namespace_source, relative_namespace, resolved_destination,
+    protect_library_namespace, protect_namespace_destination, protect_namespace_source, relative_namespace,
+    resolved_destination,
 };
 
 use std::path::{Path, PathBuf};

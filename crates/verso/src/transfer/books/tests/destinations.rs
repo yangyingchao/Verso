@@ -90,7 +90,7 @@ fn destinations_must_be_spelled_as_their_folder_lists_them() {
     // A link spelled as listed still leads to the unlisted spelling.
     std::os::unix::fs::symlink(env.library_dir.join("HIDDEN~1"), env.library_dir.join("Shelf")).unwrap();
     let shelf = env.library_dir.join("Shelf");
-    assert_eq!(validate_destination(shelf.to_str().unwrap(), &roots, fat_listing).map_err(|e| e.0), Err(400));
+    assert_eq!(validate_destination(shelf.to_str().unwrap(), &roots, fat_listing).map_err(|e| e.0), Err(403));
     let novels = env.library_dir.join("Novels");
     assert_eq!(validate_destination(novels.to_str().unwrap(), &roots, fat_listing), Ok(novels.clone()));
 }
@@ -127,4 +127,42 @@ fn adjacent_book_records_cannot_be_created_as_folders() {
     let (status, _) =
         env.json("POST", "/api/books/mkdir", &serde_json::to_vec(&json!({"parent":root,"name":"Essays"})).unwrap());
     assert_eq!(status, 201);
+}
+
+#[test]
+fn real_directory_permissions_control_upload_check_and_selected_deletion() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new();
+    let (status, book) = env.upload(&env.library_dir, "Selected.epub", &epub_bytes("Selected", "Author", &[]));
+    assert_eq!(status, 201);
+    let neighbor = env.library_dir.join("untouched.txt");
+    std::fs::write(&neighbor, b"neighbor must survive").unwrap();
+    std::fs::set_permissions(&env.library_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let upload = env.upload(&env.library_dir, "New.epub", &epub_bytes("New", "Author", &[])).0;
+    let deleted = env.json("DELETE", &format!("/api/books/{}", book["id"].as_str().unwrap()), b"").0;
+    std::fs::set_permissions(&env.library_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(upload, 403);
+    assert_eq!(deleted, 403);
+    assert!(env.library_dir.join("Selected.epub").is_file());
+    assert!(!env.library_dir.join("New.epub").exists());
+    assert_eq!(std::fs::read(&neighbor).unwrap(), b"neighbor must survive");
+    assert_eq!(env.json("DELETE", &format!("/api/books/{}", book["id"].as_str().unwrap()), b"").0, 200);
+    assert_eq!(std::fs::read(neighbor).unwrap(), b"neighbor must survive");
+}
+
+#[test]
+fn deletion_rechecks_configured_roots_and_refuses_an_in_library_symlink() {
+    let env = Env::new();
+    let (_, book) = env.upload(&env.library_dir, "Selected.epub", &epub_bytes("Selected", "Author", &[]));
+    let id = book["id"].as_str().unwrap();
+    env.store.save_library_folders(vec![env.outside_dir.clone()]).unwrap();
+    assert_eq!(env.json("DELETE", &format!("/api/books/{id}"), b"").0, 403);
+    assert!(env.library_dir.join("Selected.epub").exists());
+    env.store.save_library_folders(vec![env.library_dir.clone()]).unwrap();
+    let real = env.library_dir.join("Real");
+    std::fs::create_dir(&real).unwrap();
+    let link = env.library_dir.join("Alias");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert_eq!(env.upload(&link, "Nope.epub", &epub_bytes("Nope", "Author", &[])).0, 403);
+    assert!(!real.join("Nope.epub").exists());
 }
