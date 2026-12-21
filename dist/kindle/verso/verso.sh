@@ -480,7 +480,7 @@ writer_message() {
     show_message "Verso cannot start safely." "Keep both versions and data." "Close other instances or" "restore a reviewed compatible" "installation offline."
 }
 startup_mark prepare-enter
-if ! prepare; then
+if ! prepare for-launch; then
     if [ -n "$REFUSED" ]; then writer_message; exit 1; fi
     log "the files of an update are in an unfinished state; not starting Verso"
     save_report

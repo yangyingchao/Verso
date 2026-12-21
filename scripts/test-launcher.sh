@@ -76,6 +76,12 @@ make_app() {
 T="${VERSO_TEST_DIR}"
 if [ "${1:-}" = "--check-writer" ]; then
     : >&9 || exit 1
+    # Mutate disposable slots only during the simulated native preflight.
+    case "${VERSO_TEST_RACE:-}" in
+        replace) printf '\n# changed\n' >>"$VERSO_STORAGE_ROOT/verso-redesign/verso-redesign" ;;
+        journal) mkdir -p "$VERSO_STORAGE_ROOT/verso-redesign/update"
+                 : >"$VERSO_STORAGE_ROOT/verso-redesign/update/journal-install" ;;
+    esac
     echo writer-locked
     exit 0
 fi
@@ -607,10 +613,56 @@ if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
     timing_log="${R}/verso-redesign/verso-redesign.log"
     sed -n 's/^launcher-startup: .* stage=\([^ ]*\) uptime_s=.*/\1/p' "$timing_log" >"${W}/startup-stages"
     awk '
-      BEGIN { split("launcher-storage-entry launcher-private-entry handoff-complete framebuffer-save-enter framebuffer-save-ready pillow-disable-enter pillow-disable-ready stop-drawing-enter stop-drawing-ready prepare-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready prepare-ready environment-enter environment-ready run-admission-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready run-admission-ready app-spawn", expected, " "); n=32 }
+      BEGIN { n=split("launcher-storage-entry launcher-private-entry handoff-complete framebuffer-save-enter framebuffer-save-ready pillow-disable-enter pillow-disable-ready stop-drawing-enter stop-drawing-ready prepare-enter admission-deferred prepare-ready environment-enter environment-ready run-admission-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready run-admission-ready app-spawn", expected, " ") }
       { if ($0 != expected[NR]) bad=1 }
       END { exit bad || NR != n }' "${W}/startup-stages" || fail "unexpected phase order: $(cat "${W}/startup-stages")"
     cp "$timing_log" "${W}/startup-normal.log"
+
+    begin "seen-version is idle and restart takes fresh admission"
+    fresh
+    mkdir -p "$U"
+    echo 0.1.0 >"$U/seen-version"
+    echo restart >"$W/queue-0.1.0"
+    launch
+    runs_are "0.1.0 0.1.0"
+    ui_restored_once
+    [ "$(grep -c 'stage=admission-deferred ' "$timing_log")" = 1 ] || fail "expected one deferral"
+    [ "$(grep -c 'stage=admission-ready ' "$timing_log")" = 2 ] || fail "expected one admission per run"
+    [ "$(cat "$U/seen-version")" = 0.1.0 ] || fail "changed bookkeeping"
+
+    for race in replace journal; do
+        begin "refuse late $race before spawn"
+        fresh
+        (export VERSO_TEST_RACE="$race"; launch)
+        runs_are ""
+        ui_restored_once
+        grep -q 'stage=admission-deferred ' "$timing_log" || fail "missed ordinary launch path"
+        grep -q 'Writer admission refused' "$timing_log" || fail "missing refusal"
+        ! grep -q 'stage=app-spawn ' "$timing_log" || fail "race reached spawn"
+        absent "$W/tmp/verso-launcher.lock" "$W/tmp/verso-launcher.pid"
+        [ "$race" != journal ] || present "$U/journal-install"
+    done
+
+    begin "hand install admits before cleanup and again at execution"
+    fresh
+    mkdir -p "$U"
+    : >"$U/hand-install"
+    launch
+    runs_are "0.1.0"
+    ui_restored_once
+    absent "$U/hand-install"
+    [ "$(grep -c 'stage=admission-ready ' "$timing_log")" = 2 ] || fail "lost hand-install admission"
+
+    begin "staged install retains pre-mutation admission and trial"
+    fresh
+    stage_v2
+    launch
+    runs_are "0.2.0"
+    ui_restored_once
+    installed_is 2
+    previous_is_v1
+    no_update_state
+    ! grep -q 'stage=admission-deferred ' "$timing_log" || fail "deferred pending install"
 
     begin "unbound executable fails before app start and restores UI"
     fresh

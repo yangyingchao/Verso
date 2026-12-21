@@ -31,14 +31,22 @@ assert len(restart) == 2 and len(restart[0]['events']) == 3
 assert restart[1]['post_handoff_s'] is None
 print('PASS: measured/missing/reversed clock, historical input, exit probe and restart parsing')
 
-for name in ['dist/launcher/shared.sh', 'dist/kindle/verso/verso.sh']:
-    original = subprocess.check_output(['git', '-C', str(ROOT), 'show', '4d1eb352:' + name], text=True)
-    current = (ROOT / name).read_text()
-    if name.endswith('shared.sh'):
-        current = re.sub(r'# Diagnostic boundaries only\..*?(?=# Installed version string)', '', current, flags=re.S)
-    current = ''.join(line for line in current.splitlines(keepends=True) if 'startup_mark' not in line)
-    assert current == original, name
-print('PASS: original launcher statements byte-identical after removing telemetry only')
+# Compare the active trust checks with the installed B1–B4 baseline. The old
+# whole-script comparison predates even the installed PPW5 application digest.
+def installed_source(name):
+    return subprocess.check_output(['git', '-C', str(ROOT), 'show', '2c9ccf25:' + name], text=True)
+
+
+name = 'dist/kindle/verso/verso.sh'
+assert (ROOT / name).read_text() == installed_source(name).replace('if ! prepare; then', 'if ! prepare for-launch; then')
+name = 'dist/launcher/shared.sh'
+installed = installed_source(name)
+current = (ROOT / name).read_text()
+for fn in ['image_hash', 'pin_image', 'admit_image', 'release_lock']:
+    pattern = rf'^{fn}\(\) \{{.*?^\}}'
+    assert re.search(pattern, current, re.M | re.S)[0] == re.search(pattern, installed, re.M | re.S)[0], fn
+assert re.findall(r'^\w+_ARM=.*$', current, re.M) == re.findall(r'^\w+_ARM=.*$', installed, re.M)
+print('PASS: installed digests, full pin, writer preflight, live recheck and lock release unchanged')
 
 with tempfile.TemporaryDirectory(prefix='vrd-startup-log-', dir='/private/tmp') as work:
     result = subprocess.run(['/bin/sh', '-c', 'ROOT=$1; TMP=$1; DEVICE=Kindle; . "$2"; LOG=$1; startup_mark probe; printf ok', 'test', work, str(ROOT / 'dist/launcher/shared.sh')], capture_output=True, text=True)

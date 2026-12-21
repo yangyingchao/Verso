@@ -125,6 +125,7 @@ PRIVATE_DIR=
 VERIFIED=
 PINNED_DIGEST=
 WRITER_OPEN=
+DEFERRED_ADMISSION=
 REFUSED=
 
 refuse_writer() {
@@ -783,6 +784,19 @@ recover() {
     [ -z "$(journal_job)" ]
 }
 
+# Only an idle installation can defer writer admission to run_verso. Ordinary
+# update bookkeeping (e.g. seen-version) is harmless. Check again under fd 9:
+# a competing writer could have staged work while we were collecting diagnostics.
+idle_installation() {
+    no_links "$UPDATE_DIR" || return 1
+    [ -e "$UPDATE_DIR" ] || return 0
+    [ -d "$UPDATE_DIR" ] && [ -r "$UPDATE_DIR" ] && [ -x "$UPDATE_DIR" ] || return 1
+    for pending in "$HAND_INSTALL" "$TRIAL" "$TRIAL.tmp" "$STAGED" "$PREVIOUS" \
+        "$ROLLBACK" "$ROLLBACK.new" "$UPDATE_DIR"/journal-*; do
+        [ ! -e "$pending" ] && [ ! -L "$pending" ] || return 1
+    done
+}
+
 # Before the first start: clear stale update state after a zip install, finish
 # an interrupted job, go back from a version that didn't start twice in a row,
 # install a staged update.
@@ -800,6 +814,15 @@ prepare() {
             validate_plan "${candidate}" || { refuse_writer "unsafe update state"; return 1; }
         fi
     done
+    # No mutations, recovery or slot selection on this path. Only the Kindle
+    # entry proceeding directly to run_loop opts in. Standalone prepare still
+    # returns with the writer lock held, including on an empty installation.
+    if [ "${1:-}" = for-launch ] && [ "$DEVICE" = Kindle ] && idle_installation; then
+        activation_layout || { refuse_writer "unsupported launcher data root"; return 1; }
+        DEFERRED_ADMISSION=yes
+        startup_mark admission-deferred
+        return 0
+    fi
     # An explicit recovery decision owns the target. An installed legacy
     # reader may already be unable to open the namespace at this point.
     if [ -f "$HAND_INSTALL" ] || { [ -z "$(journal_job)" ] && [ "$(cat "$TRIAL" 2>/dev/null)" != 2 ]; }; then
@@ -887,6 +910,10 @@ signal_name() {
 run_verso() {
     startup_mark run-admission-enter
     admit_image "$APP_IMAGE" || { RC=1; return 1; }
+    if [ -n "$DEFERRED_ADMISSION" ]; then
+        DEFERRED_ADMISSION=
+        idle_installation || { RC=1; refuse_writer "update state changed during startup"; return 1; }
+    fi
     startup_mark run-admission-ready
     ON_TRIAL=no
     rm -f "${STARTED}" "${HUNG}"
