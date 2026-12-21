@@ -1,0 +1,13 @@
+{
+  "application_source": "a6d088381eb83cfaea21a1ea948a9e4b7b40cf59",
+  "arm_sha256": "b7ebc214d936de8f3092bb82bf681bad302435ca749ee9dc263810b5ef13b48f",
+  "arm_bytes": 26114484,
+  "build": "static armv7-unknown-linux-musleabihf release, Cortex-A9",
+  "inherited_arm_warnings": 9,
+  "new_hash_added_only_to_trusted_bootstrap": true,
+  "legacy_admitted_hashes_retained": true,
+  "assembled_launcher_sha256": "dda9175e69e27043f4cfb357442b5e73a4ef559d08f3463ec9301fdaee10f8ae",
+  "assembled_launcher_bytes": 64391,
+  "scriptlet_sha256": "44f1f21cb38d703fe2928d36ef84d510b08e4ca533fed5e14bd5288594a9377e",
+  "bootstrap_source_commit": "2c9ccf25294f5178b118db4a0e6396c4184c3959"
+}

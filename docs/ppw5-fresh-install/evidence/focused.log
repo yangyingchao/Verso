@@ -1,0 +1,30 @@
+   Compiling verso-update v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso-update)
+   Compiling verso v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 42.56s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 22 tests
+test library::files::active_namespace_and_lock_inode_survive_library_folder_delete ... ok
+test library::files::shared_book_folder_refuses_management_as_source_and_destination ... ok
+test library::files::sidecar_namespace_blocks_single_and_batch_delete_before_source_removal ... ok
+test platform::storage::admission::format_tests::opaque_authority_blocks_legacy_admission_and_preserves_retry ... ok
+test platform::storage::admission::tests::exclusive_ownership_survives_stale_files_and_releases_on_failed_startup ... ok
+test platform::storage::admission::tests::shared_library_exception_does_not_authorize_state_or_system_paths ... ok
+test screens::books::tests::lifecycle::weak_library_open_close_and_readd_keep_authority_with_pending_results ... ok
+test store::authority::physical_tests::reader_refuses_same_stamp_replacement_before_first_presented_write ... ok
+test transfer::books::tests::destinations::adjacent_book_records_cannot_be_created_as_folders ... ok
+test transfer::books::tests::destinations::deletion_rechecks_configured_roots_and_refuses_an_in_library_symlink ... ok
+test transfer::books::tests::destinations::destinations_must_be_spelled_as_their_folder_lists_them ... ok
+test transfer::books::tests::destinations::enforces_destinations_inside_library_folders_and_supports_new_folder ... ok
+test transfer::books::tests::destinations::final_host_configured_documents_and_added_folder_roundtrip_preserves_neighbors ... ok
+test transfer::books::tests::destinations::real_directory_permissions_control_upload_check_and_selected_deletion ... ok
+test transfer::books::tests::destinations::uploads_go_to_the_library_folder_with_the_most_books_by_default ... ok
+test transfer::books::tests::listing::books_tab_is_read_only_after_live_data_edits ... ok
+test transfer::books::tests::listing::list_search_download_and_delete_parity_with_book_menu ... ok
+test transfer::books::tests::uploads::clashes_never_overwrite_and_respect_orphan_sidecars ... ok
+test transfer::books::tests::uploads::published_book_sync_failure_is_indexed_but_not_success_and_retry_cannot_suffix ... ok
+test transfer::books::tests::uploads::updates_index_without_a_scan_pauses_covers_until_resumed_and_matches_scan_fingerprint ... ok
+test transfer::files::tests::managed_sources_sidecars_aliases_and_ancestors_are_refused_before_publication ... ok
+test transfer::files::tests::streamed_overwrite_cannot_inherit_replaced_target_or_lose_active_parent ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 2028 filtered out; finished in 3.12s

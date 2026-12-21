@@ -1,0 +1,23 @@
+{
+  "archived_before_cleanup": true,
+  "scope": [
+    "target/debug/incremental",
+    "target/debug/build/verso/*/out/*.rcgu.o",
+    "target/package/ppw5-fresh-{stage,payload,components.json,installed.json}",
+    "/private/tmp/ppw5-install-*.log",
+    "/private/tmp/ppw5-install-{pin,backup}.json",
+    "/private/tmp/install-ppw5-reviewed.py"
+  ],
+  "free_bytes_before": 36327895040,
+  "free_bytes_after": 38681706496,
+  "observed_free_byte_gain": 2353811456,
+  "retained_binary_sha256": {
+    "target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e": "9de3a926117abe29cd9fa616a96c326179669633eefb2240fe7e857f9ab552de",
+    "target/debug/verso": "64d49ad1d300b160b04714b77618cb8bb5ad27ada260a4d5b865d45a15971205",
+    "target/debug/verso-release": "b0d51378bcac23e149a23c7d586c9191bb8c771d50b24c047b5796b07f8ad199",
+    "target/armv7-unknown-linux-musleabihf/release/verso": "b7ebc214d936de8f3092bb82bf681bad302435ca749ee9dc263810b5ef13b48f"
+  },
+  "offline_archive_retained": "/Users/thienel/Documents/Kindle Builds/ppw5-a6d08838/Verso-Redesign-PPW5-fresh-a6d08838.zip",
+  "old_install_backup_retained": "/Users/thienel/Documents/Kindle Backups/ppw5-redesign-20261221-231101",
+  "owner_files_touched": false
+}

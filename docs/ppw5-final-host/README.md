@@ -1,5 +1,7 @@
 # PPW5 — bounded final host integration
 
+> Subsequent owner-authorized build/install: the scoped Web Books blocker was corrected at `a6d08838`; [fresh install report](../ppw5-fresh-install/README.md) records the new ARM identity, bootstrap admission and fresh USB installation. This report below retains its historical checkpoint result.
+
 **Kết luận: HOLD / chưa READY FOR KINDLE BUILD.** Integration B1–B4 trên host
 PASS; còn một blocker chức năng Web Books trên Kindle với thư mục được cấu hình
 ngoài ngoại lệ `documents/epub`. Không sửa production, không mở lại visual.

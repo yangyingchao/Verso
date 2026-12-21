@@ -1,0 +1,161 @@
+{
+  "format": 1,
+  "version": "0.4.0",
+  "dev": true,
+  "components": [
+    {
+      "id": "app",
+      "hash": "0c0133af510345c2b95d5cb93863ded0be3368dcfcc4c1edcc27f05df48dc0a8",
+      "install": "verso-redesign",
+      "files": [
+        "LICENSE",
+        "NOTICE.md",
+        "verso-redesign"
+      ]
+    },
+    {
+      "id": "launcher",
+      "hash": "a6707b4be57389a1121e737aa8ee0bf815a7e3c22992a4671a86dfedc92da90b",
+      "install": "verso-redesign",
+      "files": [
+        "tools/collect-diagnostics.sh",
+        "tools/report.sh",
+        "verso-redesign.sh"
+      ]
+    },
+    {
+      "id": "kual",
+      "hash": "53bd18e483a71ddf56530ff2ec642e7651d9760853a1108bf313e91b82bc0739",
+      "install": "extensions/verso-redesign",
+      "files": [
+        "config.xml",
+        "menu.json"
+      ]
+    },
+    {
+      "id": "scriptlet",
+      "hash": "bc655433f7a76ff4663bf581a4c7afc0d332d033c75d44d6089d04f59337cad6",
+      "install": "documents",
+      "files": [
+        "Verso Redesign.sh"
+      ]
+    },
+    {
+      "id": "tools",
+      "hash": "32e3e41b3c5386dea5f349bef4faf66be5f231e19b4919366d3dbe21cefff699",
+      "install": "verso-redesign/bin",
+      "files": [
+        "LICENCE-openssh",
+        "LICENSE-dropbear",
+        "vrd-dropbear",
+        "vrd-mdns",
+        "vrd-sftp",
+        "vrd-titlebar"
+      ]
+    },
+    {
+      "id": "crengine-data",
+      "hash": "96b682ba318101c6f6c2babb2fd8036d33da961c798d94de3a01b80a62a39407",
+      "install": "verso-redesign/data/cre",
+      "files": [
+        "epub.css",
+        "html5.css",
+        "hyph/Armenian.pattern",
+        "hyph/Basque.pattern",
+        "hyph/Bulgarian.pattern",
+        "hyph/Catalan.pattern",
+        "hyph/Croatian.pattern",
+        "hyph/Czech.pattern",
+        "hyph/Danish.pattern",
+        "hyph/Dutch.pattern",
+        "hyph/English_GB.pattern",
+        "hyph/English_US.pattern",
+        "hyph/Esperanto.pattern",
+        "hyph/Estonian.pattern",
+        "hyph/Finnish.pattern",
+        "hyph/French.pattern",
+        "hyph/Friulian.pattern",
+        "hyph/Galician.pattern",
+        "hyph/Georgian.pattern",
+        "hyph/German.pattern",
+        "hyph/Greek.pattern",
+        "hyph/Hungarian.pattern",
+        "hyph/Icelandic.pattern",
+        "hyph/Irish.pattern",
+        "hyph/Italian.pattern",
+        "hyph/Latin.pattern",
+        "hyph/Latin_liturgical.pattern",
+        "hyph/Latvian.pattern",
+        "hyph/Lithuanian.pattern",
+        "hyph/Macedonian.pattern",
+        "hyph/Malayalam.pattern",
+        "hyph/Norwegian.pattern",
+        "hyph/Occitan.pattern",
+        "hyph/Piedmontese.pattern",
+        "hyph/Polish.pattern",
+        "hyph/Portuguese.pattern",
+        "hyph/Portuguese_BR.pattern",
+        "hyph/Romanian.pattern",
+        "hyph/Romansh.pattern",
+        "hyph/Russian.pattern",
+        "hyph/Russian_EnGB.pattern",
+        "hyph/Russian_EnUS.pattern",
+        "hyph/Serbian.pattern",
+        "hyph/Slovak.pattern",
+        "hyph/Slovenian.pattern",
+        "hyph/Spanish.pattern",
+        "hyph/Swedish.pattern",
+        "hyph/Turkish.pattern",
+        "hyph/Ukrainian.pattern",
+        "hyph/Welsh.pattern",
+        "hyph/Zulu.pattern",
+        "hyph/languages.json"
+      ]
+    },
+    {
+      "id": "fonts",
+      "hash": "4e11eafbf63df6bdf73559cebb7e7b6e00301ffd82ced3dd1b3632ecc204dd69",
+      "install": "verso-redesign/fonts",
+      "files": [
+        "Literata-Italic.ttf",
+        "Literata-LICENSE.txt",
+        "Literata-Regular.ttf",
+        "Literata-SemiBold.ttf",
+        "Literata-SemiBoldItalic.ttf"
+      ]
+    },
+    {
+      "id": "licenses",
+      "hash": "951871d1ea2c39cc1db0917a90e05383c7f672e743bd98290d9ce64aef54ccdf",
+      "install": "verso-redesign/licenses",
+      "files": [
+        "FreeType-FTL.txt",
+        "FreeType-LICENSE.txt",
+        "FriBidi-LGPL-2.1.txt",
+        "GPL-2.0.txt",
+        "GPL-3.0.txt",
+        "HarfBuzz-COPYING.txt",
+        "Hunspell-MPL-1.1.txt",
+        "Hunspell-license.txt",
+        "Inter-LICENSE.txt",
+        "Lucide-LICENSE.txt",
+        "LunaSVG-LICENSE.txt",
+        "MuPDF-URW-OFL.txt",
+        "MySpell-license.txt",
+        "NotoSans-LICENSE.txt",
+        "OpenJPEG-LICENSE.txt",
+        "WordNet-LICENSE.txt",
+        "libjpeg-turbo-LICENSE.md",
+        "libjpeg-turbo-README.ijg.txt",
+        "libpng-LICENSE.txt",
+        "libunibreak-LICENCE.txt",
+        "libwebp-COPYING.txt",
+        "libwebp-PATENTS.txt",
+        "plutovg-FTL.txt",
+        "utf8proc-LICENSE.md",
+        "xxHash-LICENSE.txt",
+        "zlib-LICENSE.txt"
+      ]
+    }
+  ]
+}
