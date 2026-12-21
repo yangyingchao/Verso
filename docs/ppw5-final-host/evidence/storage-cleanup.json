@@ -1,0 +1,19 @@
+{
+  "archived_before_cleanup": true,
+  "scope": [
+    "target/debug/incremental",
+    "target/debug/build/verso/*/out/*.rcgu.o",
+    "/private/tmp/ppw5-final-host",
+    "/private/tmp/ppw5-final-host-*.log",
+    "/private/tmp/ppw5-final-extra.py"
+  ],
+  "free_bytes_before": 37101903872,
+  "free_bytes_after": 39247200256,
+  "observed_free_byte_gain": 2145296384,
+  "retained_binary_sha256": {
+    "target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e": "348c48c857fccc71737ee9fc7ba4c3eee96df5b7fbc864dd07b677b280adf2dc",
+    "target/debug/verso": "f3a7b4e752b01527f7c1c54b27c00c9ec745ab277bf2a800f340a441cea430bb"
+  },
+  "retained_binaries_unchanged": true,
+  "owner_files_touched": false
+}

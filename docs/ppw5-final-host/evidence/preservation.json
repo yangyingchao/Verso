@@ -1,0 +1,42 @@
+{
+  "canonical_ids": 166,
+  "immutable_feedback_records": 292,
+  "network_updates": false,
+  "unchanged_catalog_and_ledger": {
+    "src/catalog.ts": "973179315eb353b9d12614720f6f6b06b1526dd99df1b5d291e7efef7b3a8385",
+    "artifacts/i4f/ledger-index.json": "420ac237d6e0e1ae21031773296e32ea5df3cb8663c2ff49a02b836ca6574e88"
+  },
+  "protected_paths_sha256": {
+    "crates/verso/src/store.rs": "be5439714946728f445395e5b5cb9ce1b125613c477059c64d2a8f62ca5360ee",
+    "crates/verso/src/store/authority.rs": "a11083ca54a26aaacf6a5d6d12b9bdbb5416893eb2a514ec32646af2e65bc1bc",
+    "crates/verso/src/store/position.rs": "8d3158911485866853e7057082ac5bdf556e52b35314b7acc561e9ffd5ddb7b0",
+    "crates/verso/src/screens/reader/lifecycle.rs": "86a35970304e82faeb733abb4d031aef0ef7a3c0519960018a348b35519eafb5",
+    "crates/verso/src/library/files.rs": "910f344d183da16c6cca56ae906ccfd702843a9c19d8dbf3061f3b0d973e768b",
+    "crates/verso/src/transfer/books.rs": "45825ec60acb36851e95857990aa34e2128f68765e8a1814782720f9b282e503",
+    "crates/verso/src/transfer/files.rs": "1f6545f19cd19059f93929f3b3eb9e1253e862aace06d158d097cc658587685e",
+    "crates/verso/src/platform/storage/admission.rs": "f6749bab336416df1c2e00a29d99bd30c22d1456c5109231ab47aec1475eca8c",
+    "dist/launcher/shared.sh": "1fce401dd8a02aa54c4c4f7a5c5ca6eb0f204af0801c06824c340947cc634ff5",
+    "dist/kindle/verso/verso.sh": "4447c5a9aee61497ebfbbbbfdf26762a857cdd31c35ba78aa79fa60522e31cc2"
+  },
+  "unchanged_since_pre_b1": {
+    "crates/verso/src/store.rs": true,
+    "crates/verso/src/store/authority.rs": true,
+    "crates/verso/src/store/position.rs": true,
+    "crates/verso/src/screens/reader/lifecycle.rs": false,
+    "crates/verso/src/library/files.rs": true,
+    "crates/verso/src/transfer/books.rs": true,
+    "crates/verso/src/transfer/files.rs": true,
+    "crates/verso/src/platform/storage/admission.rs": true,
+    "dist/launcher/shared.sh": false,
+    "dist/kindle/verso/verso.sh": false
+  },
+  "owner_design_status": [
+    " M specs/native-implementation-plan.md",
+    "?? research/",
+    "?? specs/ppw5-b11/",
+    "?? specs/ppw5-batch1/"
+  ],
+  "owner_native_untracked": [
+    ".gitnexusignore"
+  ]
+}

@@ -1,0 +1,206 @@
+{
+  "connection_recovery": null,
+  "crash_notice": null,
+  "drawer": null,
+  "library": {
+    "available": 1,
+    "body": [
+      52,
+      316,
+      1400,
+      899
+    ],
+    "browse": "Folders",
+    "capacity": 10,
+    "empty": {
+      "accessible_name": "Empty folders",
+      "body": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "count": 0,
+      "page": 1,
+      "pager": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "pages": 0,
+      "visible": []
+    },
+    "expanded": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "fit_error": null,
+    "folder": "/private/tmp/ppw5-final-host/storage/Added",
+    "group": null,
+    "header": [
+      203,
+      161,
+      947,
+      151
+    ],
+    "next": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "overflow": [
+      1301,
+      161,
+      151,
+      151
+    ],
+    "page": 1,
+    "pager": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "pages": 1,
+    "previous": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "return": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "scanning": false,
+    "search": null,
+    "series": null,
+    "sort": "Title",
+    "sort_target": [
+      1150,
+      161,
+      151,
+      151
+    ],
+    "temporary_reveal": false,
+    "view": "Tiles",
+    "visible": [
+      {
+        "cell": [
+          52,
+          316,
+          259,
+          436
+        ],
+        "count": null,
+        "cover": [
+          52,
+          316,
+          220,
+          330
+        ],
+        "id": "a3d75e8b54e2cfcb",
+        "name": "Added discovery",
+        "target": "Some(Book(\"a3d75e8b54e2cfcb\"))"
+      }
+    ]
+  },
+  "library_page": 1,
+  "navigation": {
+    "clock": [
+      52,
+      3,
+      233,
+      152
+    ],
+    "home": [
+      1469,
+      467,
+      158,
+      151
+    ],
+    "library": [
+      1469,
+      618,
+      158,
+      151
+    ],
+    "open_library": [
+      241,
+      682,
+      961,
+      151
+    ],
+    "quit": [
+      1476,
+      3,
+      151,
+      152
+    ],
+    "refresh": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "search": [
+      1023,
+      3,
+      151,
+      152
+    ],
+    "stats": [
+      1174,
+      3,
+      151,
+      152
+    ],
+    "transfer": [
+      1325,
+      3,
+      151,
+      152
+    ]
+  },
+  "notice_suspended": false,
+  "screen": "Library",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transfer_prompt": {
+    "cancel": [
+      55,
+      1030,
+      755,
+      151
+    ],
+    "message": [
+      55,
+      865,
+      1538,
+      124
+    ],
+    "panel": [
+      0,
+      684,
+      1648,
+      552
+    ],
+    "start": [
+      838,
+      1030,
+      755,
+      151
+    ]
+  },
+  "transient_notice": null,
+  "viewport": [
+    1648,
+    1236
+  ]
+}

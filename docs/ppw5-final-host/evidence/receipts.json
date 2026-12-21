@@ -1,0 +1,1411 @@
+{
+  "binary_sha256": "f3a7b4e752b01527f7c1c54b27c00c9ec745ab277bf2a800f340a441cea430bb",
+  "normal_quit_and_restart_book_state_equal": true,
+  "cases": [
+    {
+      "name": "onboarding-home",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 4,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": null,
+          "first_use_body": [
+            0,
+            155,
+            1236,
+            1339
+          ],
+          "first_use_text": [
+            138,
+            687,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": 2,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "prompt": "Open Library to find a book.",
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            913,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "setup_done": true
+      }
+    },
+    {
+      "name": "discovery-library",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1133,
+            1169
+          ],
+          "browse": "Folders",
+          "capacity": 12,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": null,
+          "group": null,
+          "header": [
+            52,
+            161,
+            830,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1033,
+            161,
+            152,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            882,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                263,
+                385
+              ],
+              "count": 1,
+              "cover": [
+                52,
+                350,
+                186,
+                279
+              ],
+              "id": null,
+              "name": "Added",
+              "target": "Some(Folder(\"/private/tmp/ppw5-final-host/storage/Added\"))"
+            },
+            {
+              "cell": [
+                342,
+                316,
+                263,
+                385
+              ],
+              "count": 1,
+              "cover": [
+                342,
+                350,
+                186,
+                279
+              ],
+              "id": null,
+              "name": "documents",
+              "target": "Some(Folder(\"/private/tmp/ppw5-final-host/storage/documents\"))"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            913,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "setup_done": true
+      }
+    },
+    {
+      "name": "added-folder",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1133,
+            1169
+          ],
+          "browse": "Folders",
+          "capacity": 12,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/ppw5-final-host/storage/Added",
+          "group": null,
+          "header": [
+            203,
+            161,
+            679,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1033,
+            161,
+            152,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            882,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                263,
+                385
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                186,
+                279
+              ],
+              "id": "a3d75e8b54e2cfcb",
+              "name": "Added discovery",
+              "target": "Some(Book(\"a3d75e8b54e2cfcb\"))"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            913,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "setup_done": true
+      }
+    },
+    {
+      "name": "reader-rotated",
+      "state": {
+        "actions": null,
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": null,
+        "book": "a3d75e8b54e2cfcb",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 2,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": null,
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "none",
+        "pages": 7,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 2,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "orientation": "landscape",
+        "setup_done": true
+      }
+    },
+    {
+      "name": "restart-home",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            52,
+            747,
+            1349,
+            486
+          ],
+          "browsing_ready": false,
+          "candidates": [
+            "5ec9bb9c71878890"
+          ],
+          "capacity": 5,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": {
+            "author": "Verso",
+            "cover": [
+              52,
+              211,
+              312,
+              469
+            ],
+            "full_metadata": false,
+            "id": "a3d75e8b54e2cfcb",
+            "subtitle": "",
+            "title": "Added discovery"
+          },
+          "first_use_body": [
+            0,
+            155,
+            1442,
+            1081
+          ],
+          "first_use_text": [
+            241,
+            558,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": null,
+          "page": 1,
+          "pages": 1,
+          "progress_hit": [
+            419,
+            467,
+            852,
+            151
+          ],
+          "prompt": null,
+          "reader_context": null,
+          "visible": [
+            {
+              "cell": [
+                52,
+                747,
+                243,
+                470
+              ],
+              "cover": [
+                52,
+                747,
+                240,
+                360
+              ],
+              "id": "5ec9bb9c71878890"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            1325,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "orientation": "landscape",
+        "setup_done": true
+      }
+    },
+    {
+      "name": "library-confirmation",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1400,
+            899
+          ],
+          "browse": "Folders",
+          "capacity": 10,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/ppw5-final-host/storage/Added",
+          "group": null,
+          "header": [
+            203,
+            161,
+            947,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1301,
+            161,
+            151,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            1150,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                259,
+                436
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                220,
+                330
+              ],
+              "id": "a3d75e8b54e2cfcb",
+              "name": "Added discovery",
+              "target": "Some(Book(\"a3d75e8b54e2cfcb\"))"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            1325,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transfer_prompt": {
+          "cancel": [
+            55,
+            1030,
+            755,
+            151
+          ],
+          "message": [
+            55,
+            865,
+            1538,
+            124
+          ],
+          "panel": [
+            0,
+            684,
+            1648,
+            552
+          ],
+          "start": [
+            838,
+            1030,
+            755,
+            151
+          ]
+        },
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "orientation": "landscape",
+        "setup_done": true
+      }
+    },
+    {
+      "name": "transfer-cancel",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1400,
+            899
+          ],
+          "browse": "Folders",
+          "capacity": 10,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/ppw5-final-host/storage/Added",
+          "group": null,
+          "header": [
+            203,
+            161,
+            947,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1301,
+            161,
+            151,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            1150,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                259,
+                436
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                220,
+                330
+              ],
+              "id": "a3d75e8b54e2cfcb",
+              "name": "Added discovery",
+              "target": "Some(Book(\"a3d75e8b54e2cfcb\"))"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            1325,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "orientation": "landscape",
+        "setup_done": true
+      }
+    },
+    {
+      "name": "settings-library",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "/private/tmp/ppw5-final-host/storage/documents",
+            "rect": [
+              55,
+              179,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "/private/tmp/ppw5-final-host/storage/Added",
+            "rect": [
+              55,
+              330,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Add Library folder",
+            "rect": [
+              55,
+              481,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Text files",
+            "rect": [
+              55,
+              673,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Import KOReader reading progress",
+            "rect": [
+              55,
+              824,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Show empty folders",
+            "rect": [
+              55,
+              1016,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Series badges",
+            "rect": [
+              55,
+              1167,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Progress style",
+            "rect": [
+              55,
+              1318,
+              1126,
+              151
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 1,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [
+          {
+            "enabled": true,
+            "path": "/private/tmp/ppw5-final-host/storage/documents",
+            "rect": [
+              1030,
+              178,
+              151,
+              151
+            ]
+          },
+          {
+            "enabled": true,
+            "path": "/private/tmp/ppw5-final-host/storage/Added",
+            "rect": [
+              1030,
+              329,
+              151,
+              151
+            ]
+          }
+        ],
+        "roots": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ]
+      }
+    },
+    {
+      "name": "settings-last",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Progress by book length",
+            "rect": [
+              55,
+              179,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              371,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              522,
+              1126,
+              151
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 2,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [],
+        "roots": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-final-host/storage/documents",
+          "/private/tmp/ppw5-final-host/storage/Added"
+        ]
+      }
+    }
+  ]
+}

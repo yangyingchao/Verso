@@ -166,3 +166,32 @@ fn deletion_rechecks_configured_roots_and_refuses_an_in_library_symlink() {
     assert_eq!(env.upload(&link, "Nope.epub", &epub_bytes("Nope", "Author", &[])).0, 403);
     assert!(!real.join("Nope.epub").exists());
 }
+
+#[test]
+fn final_host_configured_documents_and_added_folder_roundtrip_preserves_neighbors() {
+    let env = Env::new();
+    let documents = env.library_dir.join("documents");
+    let added = env.outside_dir.join("Added");
+    for folder in [&documents, &added] {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(folder.join("neighbor.bin"), b"unrelated owner file").unwrap();
+    }
+    env.store.save_library_folders(vec![documents.clone(), added.clone()]).unwrap();
+    for (i, folder) in [&documents, &added].into_iter().enumerate() {
+        let bytes = epub_bytes(&format!("Disposable {i}"), "Integration", &[]);
+        let (status, book) = env.upload(folder, "Disposable.epub", &bytes);
+        assert_eq!(status, 201);
+        assert_eq!(std::fs::read(folder.join("Disposable.epub")).unwrap(), bytes);
+        let id = book["id"].as_str().unwrap();
+        assert!(env.worker.current().books.iter().any(|b| b.id == id && b.path == folder.join("Disposable.epub")));
+        env.store.save_book(id, &BookState { progress: 2345, ..Default::default() }).unwrap();
+        assert_eq!(env.json("DELETE", &format!("/api/books/{id}"), b"").0, 200);
+        assert!(!folder.join("Disposable.epub").exists());
+        assert!(!env.worker.current().books.iter().any(|b| b.id == id));
+        assert_eq!(env.store.book(id).progress, 0);
+        assert_eq!(std::fs::read(folder.join("neighbor.bin")).unwrap(), b"unrelated owner file");
+    }
+    assert_eq!(env.upload(&env.outside_dir, "Unconfigured.epub", &epub_bytes("No", "A", &[])).0, 403);
+    assert!(!env.outside_dir.join("Unconfigured.epub").exists());
+    assert_eq!(Store::at(env.store.root()).library_folders(), vec![documents, added]);
+}
