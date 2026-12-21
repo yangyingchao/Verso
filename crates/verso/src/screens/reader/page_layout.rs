@@ -503,6 +503,18 @@ impl ReaderLayout {
         }
         self.revision = revision;
     }
+    #[cfg(feature = "desktop")]
+    pub(super) fn margin_guide_capture(&self) -> Option<serde_json::Value> {
+        if self.embedded.is_some() || self.state.child || self.state.fixed {
+            return None;
+        }
+        let r = |r: Rect| [r.x, r.y, r.w, r.h];
+        let g = preview::guide_geometry(&self.theme, self.preview, Some(&self.layout));
+        Some(
+            serde_json::json!({"page":r(self.preview),"text":r(g.text),"markers":g.markers.map(r),"bars":g.bars.map(|x|x.map(r)),"progress":g.line.map(r),"selected":self.state.margin}),
+        )
+    }
+
     pub fn draw(&mut self, cx: &mut DrawCx, data: &BarData) {
         let t = self.theme.clone();
         let v = ReferenceViewport::new(self.screen);
@@ -514,17 +526,22 @@ impl ReaderLayout {
         }
         let at = |x, y, w, h| v.rect(x, y, w, h);
 
-        if self.embedded.is_some() {
-            draw_preview(&mut c, self.preview, &self.layout, data, None, self.state.rtl, !self.state.child);
-        } else {
-            preview::draw_configured(
+        if self.embedded.is_some() || self.state.child || self.state.fixed {
+            draw_preview(
                 &mut c,
                 self.preview,
-                self.screen,
                 &self.layout,
                 data,
-                (self.embedded.is_none() && !self.state.child && wide).then_some(self.state.margin),
+                None,
                 self.state.rtl,
+                self.embedded.is_some() && !self.state.child,
+            );
+        } else {
+            preview::draw_margin_guide(
+                &mut c,
+                self.preview,
+                self.state.margin,
+                Some((&self.layout, data, self.state.rtl)),
             );
         }
         if self.state.child {
@@ -732,14 +749,7 @@ impl ReaderLayout {
                     }
                 }
                 if !wide {
-                    draw_margin_diagram(
-                        &mut c,
-                        at(18., 294., 116., 92.),
-                        self.screen,
-                        &self.layout,
-                        data,
-                        self.state.margin,
-                    );
+                    draw_margin_diagram(&mut c, at(18., 294., 116., 92.), self.state.margin);
                 }
                 let r = if wide { at(0., 298., 480., 62.) } else { at(0., 418., 360., 62.) };
                 c.canvas.fill_rect(Rect { h: t.hairline, ..r }, DIVIDER);

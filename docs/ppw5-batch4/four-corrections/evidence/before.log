@@ -1,0 +1,25 @@
+before home-seed-portrait Home
+before library-trigger-portrait Library
+before library-popup-portrait Library
+before drawer-seed-portrait Home
+before drawer-orientation-portrait Home
+before settings-portrait settings-page
+before settings-flipped-portrait settings-page
+before margins-default-portrait Reader
+before margins-top-only-portrait Reader
+before margins-bottom-only-portrait Reader
+before margins-side-only-portrait Reader
+before margins-combined-portrait Reader
+before home-seed-landscape Home
+before library-trigger-landscape Library
+before library-popup-landscape Library
+before drawer-seed-landscape Home
+before drawer-orientation-landscape Home
+before settings-landscape settings-page
+before settings-flipped-landscape settings-page
+before margins-default-landscape Reader
+before margins-top-only-landscape Reader
+before margins-bottom-only-landscape Reader
+before margins-side-only-landscape Reader
+before margins-combined-landscape Reader
+PASS 20 focused native journeys

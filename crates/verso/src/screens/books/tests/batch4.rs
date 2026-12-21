@@ -34,20 +34,24 @@ fn b4_transfer_content_fit_uses_actual_font_and_retains_contact_ownership() {
 }
 
 #[test]
-fn b4_only_library_overflow_draws_a_centered_icon_in_black_outline() -> anyhow::Result<()> {
+fn b4_overflow_outline_belongs_to_popup_not_its_centered_trigger() -> anyhow::Result<()> {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
         let (store, root) = collection_fixture("b4-trigger")?;
         let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-        let books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
+        let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store);
         let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
         canvas.fill(PAPER);
         let (mut text, mut icons, mut hints) =
             (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
-        books.draw_library_overflow(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        books.browsing.overflow.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
         let r = books.browsing.overflow.rect();
         assert!(r.w >= t.px(44.) && r.h >= t.px(44.));
         let outline = r.inset_xy(t.px(3.), t.px(3.));
-        assert_eq!(canvas.gray_data()[(outline.center().y * screen.w + outline.x) as usize], INK);
+        assert_eq!(
+            canvas.gray_data()[(outline.center().y * screen.w + outline.x) as usize],
+            PAPER,
+            "trigger remains unobtrusive"
+        );
         let inside = r.inset_xy(t.px(10.), t.px(10.));
         let pixels: Vec<_> = (inside.y..inside.bottom())
             .flat_map(|y| (inside.x..inside.right()).map(move |x| (x, y)))
@@ -62,6 +66,16 @@ fn b4_only_library_overflow_draws_a_centered_icon_in_black_outline() -> anyhow::
                 "optical icon centering"
             );
         }
+        with_cx(&t, screen, |cx| tap(&mut books, r.center(), cx));
+        let Some(Overlay::LibraryOptions(menu)) = &books.overlay else { panic!("popup") };
+        canvas.fill(PAPER);
+        menu.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        let panel = menu.rect();
+        assert_eq!(
+            canvas.gray_data()[(panel.center().y * screen.w + panel.x) as usize],
+            INK,
+            "popup outer container is black"
+        );
         drop(books);
         std::fs::remove_dir_all(root)?;
     }

@@ -399,6 +399,31 @@ pub(super) fn editorial(
         previous = Some(*si);
     }
     pages.push((visible, layout));
+    // The owner explicitly requests the Orientation grid to fill its usable
+    // page. Other Settings groups retain their intrinsic B3 row spacing.
+    if let Some(index) =
+        sections.iter().flat_map(|s| &s.rows).position(|r| r.id == "orientation" && matches!(r.kind, Kind::Custom))
+    {
+        for (visible, layout) in &mut pages {
+            if !visible.contains(&index) {
+                continue;
+            }
+            let last = visible.iter().map(|i| layout.rows[*i].rect.bottom()).max().unwrap();
+            let spare = (area.y + budget - t.px(8.) - last).max(0);
+            for &i in visible.iter() {
+                let p = &mut layout.rows[i];
+                if i == index {
+                    p.control.h += spare;
+                    p.rect.h += spare;
+                    if !p.note.is_empty() {
+                        p.note.y += spare;
+                    }
+                } else if i > index {
+                    *p = p.moved(0, spare);
+                }
+            }
+        }
+    }
     if !compact && pages.len() > 1 {
         for (visible, layout) in &mut pages {
             distribute_editorial(t, sections, area.y + budget, visible, layout);

@@ -115,10 +115,24 @@ pub(crate) fn select_auto_rotate(store: &Store, mode: AutoRotate, cx: &mut Event
 pub(super) struct OrientationPage {
     env: Env,
     choices: [Button; 4],
+    region: Rect,
+    viewport: Rect,
+    shown: Orientation,
+    previews: [Rect; 4],
+    turns: [usize; 4],
 }
 impl OrientationPage {
     pub(super) fn new(env: Env) -> Self {
-        Self { env, choices: std::array::from_fn(|_| Button::choice("", false)) }
+        let shown = env.store.orientation();
+        Self {
+            env,
+            choices: std::array::from_fn(|_| Button::choice("", false)),
+            region: Rect::default(),
+            viewport: Rect::default(),
+            shown,
+            previews: [Rect::default(); 4],
+            turns: [0; 4],
+        }
     }
 }
 impl Page for OrientationPage {
@@ -142,39 +156,43 @@ impl Page for OrientationPage {
         vec![Section::new(rows)]
     }
     fn custom_height(&self, _: RowId, width: i32, t: &Theme, _: &mut TextRenderer) -> i32 {
-        t.px(if width > t.px(360.) { 192. } else { 216. })
+        t.px(if width > t.px(360.) { 240. } else { 216. })
     }
     fn draw_custom(&mut self, _: RowId, rect: Rect, cx: &mut DrawCx) {
         let t = cx.theme;
+        self.region = rect;
+        self.viewport = cx.bounds();
+        self.shown = self.env.store.orientation(); // actual shown direction, including sensor turns
+        let current = ORIENTATIONS.iter().position(|o| *o == self.shown).unwrap();
+        let wide = self.viewport.w > self.viewport.h;
+        let (base_w, base_h) = if wide { (76., 57.) } else { (72., 96.) };
         let labels = ["Portrait", "Landscape", "Portrait\nupside down", "Landscape\nupside down"];
         let gap = t.px(8.);
-        let width = (rect.w - gap) / 2;
-        let wide = rect.w > t.px(360.);
-        let height = t.px(if wide { 84. } else { 96. });
+        let grid = rect.inset(t.px(8.));
+        let width = (grid.w - gap) / 2;
+        let height = (grid.h - gap) / 2;
         for (i, button) in self.choices.iter_mut().enumerate() {
-            let r = Rect::new(
-                rect.x + i as i32 % 2 * (width + gap),
-                rect.y + t.px(8.) + i as i32 / 2 * (height + gap),
-                width,
-                height,
-            );
+            let r =
+                Rect::new(grid.x + i as i32 % 2 * (width + gap), grid.y + i as i32 / 2 * (height + gap), width, height);
             button.place_with_hit(r, r);
-            button.selected = self.env.store.orientation() == ORIENTATIONS[i];
+            button.selected = self.shown == ORIENTATIONS[i];
             button.draw(cx);
             let ink = if button.selected || button.is_pressed() { PAPER } else { INK };
-            let scale = if wide { 0.375 } else { 0.5 };
-            let (w, h) = if ORIENTATIONS[i].is_landscape() { (96., 72.) } else { (72., 96.) };
-            let center = crate::geom::Point::new(r.center().x, r.y + t.px(if wide { 24. } else { 32. }));
-            let frame = Rect::centered(center, t.px(w * scale), t.px(h * scale));
+            let inner = r.inset(t.px(8.));
+            let label = Rect::new(inner.x, inner.bottom() - t.px(34.), inner.w, t.px(34.));
+            let art = Rect::new(inner.x, inner.y, inner.w, label.y - t.px(8.) - inner.y);
+            let scale = (art.w as f32 / t.px_f32(base_w)).min(art.h as f32 / t.px_f32(base_h));
+            let frame = Rect::centered(art.center(), t.px(base_w * scale), t.px(base_h * scale));
+            self.previews[i] = frame;
+            self.turns[i] = (i + 4 - current) % 4;
             crate::ui::widgets::reading_preview::draw(
                 cx,
                 frame,
-                if ORIENTATIONS[i].is_flipped() { 2 } else { 0 },
+                self.turns[i],
                 scale,
                 ink,
                 if ink == PAPER { INK } else { PAPER },
             );
-            let label = Rect::new(r.x + t.px(6.), r.y + t.px(if wide { 46. } else { 60. }), r.w - t.px(12.), t.px(34.));
             cx.paragraph(labels[i], t.text(TypeRole::Label).gray(ink), label, HAlign::Center);
         }
     }
@@ -191,8 +209,10 @@ impl Page for OrientationPage {
     }
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"orientation_choices":self.choices.iter().enumerate().map(|(i,b)| serde_json::json!({
-            "label":ORIENTATION_NAMES[i],"selected":b.selected,"rect":super::shell::rect_json(b.hit_rect())
+        serde_json::json!({"shown_orientation":self.shown,"viewport":super::shell::rect_json(self.viewport),"orientation_region":super::shell::rect_json(self.region),
+            "orientation_choices":self.choices.iter().enumerate().map(|(i,b)| serde_json::json!({
+            "label":ORIENTATION_NAMES[i],"selected":b.selected,"rect":super::shell::rect_json(b.hit_rect()),
+            "preview":super::shell::rect_json(self.previews[i]),"turns":self.turns[i]
         })).collect::<Vec<_>>()})
     }
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
@@ -253,19 +273,14 @@ mod tests {
                                 .measure(
                                     label,
                                     reference.text(TypeRole::Label),
-                                    Some((b.rect().w - reference.px(12.)) as f32)
+                                    Some((b.rect().w - reference.px(16.)) as f32)
                                 )
                                 .1
                                 <= reference.px(34.) as f32,
                             "complete labels fit"
                         );
-                        let r = b.rect();
-                        let art = Rect::new(
-                            r.center().x - t.px(26.),
-                            r.y + t.px(4.),
-                            t.px(52.),
-                            t.px(if screen.w > screen.h { 40. } else { 54. }),
-                        );
+                        let art = page.page.previews[i].inset(t.px(2.));
+                        assert!(b.rect().contains_rect(&page.page.previews[i]));
                         let ink = if b.selected { PAPER } else { INK };
                         let pixels = (art.y..art.bottom())
                             .flat_map(|y| (art.x..art.right()).map(move |x| (x, y)))
@@ -280,6 +295,46 @@ mod tests {
                     assert_eq!(saved.auto_rotate, AutoRotate::Off);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn viewport_art_uses_shown_direction_and_fills_the_available_grid() {
+        use super::super::screen::{SettingsPage, tests::draw};
+        for (current_index, current) in ORIENTATIONS.into_iter().enumerate() {
+            let screen = if current.is_landscape() { Rect::new(0, 0, 1648, 1236) } else { Rect::new(0, 0, 1236, 1648) };
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("state"));
+            // The saved setting intentionally differs: artwork follows the
+            // actual displayed orientation, including sensor-only turns.
+            store.update_settings(|s| s.orientation = Orientation::Portrait).unwrap();
+            store.set_orientation_shown(current);
+            let before = serde_json::to_value(store.settings()).unwrap();
+            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            let mut page = SettingsPage::new(&t, screen, store.clone(), OrientationPage::new(env(&store)));
+            draw(&mut page, &t, screen);
+            assert!(page.fit_errors(&t, screen).is_empty());
+            assert_eq!(page.page.shown, current);
+            assert_eq!(page.page.turns, std::array::from_fn(|i| (i + 4 - current_index) % 4));
+            let region = page.page.region;
+            let cells = &page.page.choices;
+            let art = &page.page.previews;
+            assert!(
+                screen.bottom() - region.bottom() <= t.px(44.),
+                "grid uses all body except retained guidance/insets"
+            );
+            assert!((cells[0].rect().x - region.x - t.px(8.)).abs() <= 1);
+            assert!((region.right() - cells[3].rect().right() - t.px(8.)).abs() <= 1);
+            assert!((region.bottom() - cells[3].rect().bottom() - t.px(8.)).abs() <= 1);
+            assert!(cells.iter().all(|b| b.rect().w == cells[0].rect().w && b.rect().h == cells[0].rect().h));
+            for (i, r) in art.iter().enumerate() {
+                assert_eq!((r.w, r.h), (art[0].w, art[0].h));
+                assert_eq!(r.w > r.h, current.is_landscape());
+                assert!((r.w * screen.h - r.h * screen.w).abs() <= screen.w.max(screen.h));
+                assert!(r.h >= t.px(if current.is_landscape() { 57. } else { 96. }), "large legible illustrations");
+                assert!(r.bottom() <= cells[i].rect().bottom() - t.px(50.) + 1);
+            }
+            assert_eq!(serde_json::to_value(store.settings()).unwrap(), before);
         }
     }
 

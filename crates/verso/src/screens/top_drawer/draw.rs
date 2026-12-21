@@ -158,9 +158,6 @@ impl TopDrawer {
         // Structural free edge is last so children cannot overwrite its pixels.
         if self.screen.w > self.screen.h {
             cx.fill(Rect::new(r.x, r.y, t.px(1.).max(1), r.h), INK);
-            if r.bottom() < self.screen.bottom() {
-                cx.fill(Rect::new(r.x, r.bottom() - t.px(1.).max(1), r.w, t.px(1.).max(1)), INK);
-            }
         } else {
             cx.fill(Rect::new(r.x, r.bottom() - t.px(1.).max(1), r.w, t.px(1.).max(1)), INK);
         }
@@ -275,9 +272,14 @@ impl TopDrawer {
     fn draw_reading_preview(&self, cx: &mut DrawCx, option: Rect, index: usize) {
         let t = cx.theme;
         let wide = self.screen.w > self.screen.h;
-        let frame =
-            Rect::centered(option.center(), t.px(if wide { 76. } else { 72. }), t.px(if wide { 57. } else { 96. }));
-        crate::ui::widgets::reading_preview::draw(cx, frame, index + 1, 1., INK, PAPER);
+        let (frame, scale) = if wide {
+            let room = option.inset_xy(t.px(8.), t.px(3.));
+            let scale = (room.w as f32 / t.px_f32(76.)).min(room.h as f32 / t.px_f32(57.));
+            (Rect::centered(option.center(), t.px(76. * scale), t.px(57. * scale)), scale)
+        } else {
+            (Rect::centered(option.center(), t.px(72.), t.px(96.)), 1.)
+        };
+        crate::ui::widgets::reading_preview::draw(cx, frame, index + 1, scale, INK, PAPER);
     }
 
     fn draw_connections(&self, cx: &mut DrawCx) {

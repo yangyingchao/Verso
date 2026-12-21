@@ -1,0 +1,152 @@
+{
+  "connection_recovery": null,
+  "drawer": null,
+  "focus": null,
+  "id": "orientation",
+  "notice_suspended": false,
+  "overlay": {
+    "orientation_choices": [
+      {
+        "label": "Portrait",
+        "preview": {
+          "h": 244,
+          "w": 325,
+          "x": 284,
+          "y": 205
+        },
+        "rect": {
+          "h": 442,
+          "w": 728,
+          "x": 82,
+          "y": 178
+        },
+        "selected": false,
+        "turns": 1
+      },
+      {
+        "label": "Landscape",
+        "preview": {
+          "h": 244,
+          "w": 325,
+          "x": 1039,
+          "y": 205
+        },
+        "rect": {
+          "h": 442,
+          "w": 728,
+          "x": 837,
+          "y": 178
+        },
+        "selected": false,
+        "turns": 2
+      },
+      {
+        "label": "Portrait upside down",
+        "preview": {
+          "h": 244,
+          "w": 325,
+          "x": 284,
+          "y": 674
+        },
+        "rect": {
+          "h": 442,
+          "w": 728,
+          "x": 82,
+          "y": 647
+        },
+        "selected": false,
+        "turns": 3
+      },
+      {
+        "label": "Landscape upside down",
+        "preview": {
+          "h": 244,
+          "w": 325,
+          "x": 1039,
+          "y": 674
+        },
+        "rect": {
+          "h": 442,
+          "w": 728,
+          "x": 837,
+          "y": 647
+        },
+        "selected": true,
+        "turns": 0
+      }
+    ],
+    "orientation_region": {
+      "h": 965,
+      "w": 1538,
+      "x": 55,
+      "y": 151
+    },
+    "shown_orientation": "landscape_flipped",
+    "viewport": {
+      "h": 1236,
+      "w": 1648,
+      "x": 0,
+      "y": 0
+    }
+  },
+  "page": 1,
+  "pages": 1,
+  "pagination": {
+    "counter": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "expanded": false,
+    "first": 0,
+    "fit_error": null,
+    "list": {
+      "h": 1085,
+      "w": 1538,
+      "x": 55,
+      "y": 151
+    },
+    "next": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "page": 1,
+    "pages": 1,
+    "previous": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "row_fit_error": false
+  },
+  "picker": null,
+  "rows": [
+    {
+      "enabled": true,
+      "id": "orientation",
+      "label": "Orientation",
+      "note": "Choosing an orientation turns Auto-rotate off.",
+      "rect": {
+        "h": 965,
+        "w": 1538,
+        "x": 55,
+        "y": 151
+      },
+      "row": {
+        "h": 1058,
+        "w": 1538,
+        "x": 55,
+        "y": 151
+      },
+      "value": null
+    }
+  ],
+  "screen": "settings-page",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

@@ -432,6 +432,11 @@ impl PopupMenu {
             if let Some(choice) = &self.choice {
                 choice.control.draw_joined(cx);
             }
+            // Only Library quick actions opt into this presentation. Keep the
+            // container boundary above selected/pressed row fills.
+            if self.reference_icons {
+                cx.canvas.stroke_rounded_rect(self.rect, 0., t.px_f32(1.5), INK);
+            }
             return;
         }
         let t = cx.theme;
@@ -629,6 +634,33 @@ mod dismissal_tests {
 mod batch4_tests {
     use super::*;
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+
+    #[test]
+    fn library_container_outline_does_not_change_other_reference_menus() {
+        let screen = Rect::new(0, 0, 1236, 1648);
+        let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        for library in [false, true] {
+            let menu = PopupMenu::reference(
+                vec![(Some(Icon::Folder), "Choice".into()); 3],
+                Rect::new(900, 200, 150, 150),
+                screen,
+                &t,
+            );
+            let menu = if library { menu.with_reference_icons(screen, &t) } else { menu };
+            let before = (menu.rect(), menu.item_rects(&t));
+            let mut canvas = Canvas::new(1236, 1648);
+            let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+            menu.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+            let panel = menu.rect();
+            let pixel = canvas.gray_data()[(panel.center().y * 1236 + panel.x) as usize];
+            if library {
+                assert_eq!(pixel, INK);
+            } else {
+                assert!(pixel > INK, "other reference menus retain their boundary treatment");
+            }
+            assert_eq!((menu.rect(), menu.item_rects(&t)), before);
+        }
+    }
 
     #[test]
     fn quick_action_icons_render_with_selection_contrast_and_all_six_targets_fit() {

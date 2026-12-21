@@ -220,7 +220,7 @@ impl Screen for Books {
                 if self.show_sort() {
                     self.sort_button.draw(cx);
                 }
-                self.draw_library_overflow(cx);
+                self.browsing.overflow.draw(cx);
             }
             if !self.is_home() && self.search.is_none() {
                 if !self.is_top_level() && (self.selection.is_none() || self.carrying()) {
@@ -261,7 +261,7 @@ impl Screen for Books {
                     self.sort_button.draw(cx);
                 }
                 if self.selection.is_none() || self.carrying() {
-                    self.draw_library_overflow(cx);
+                    self.browsing.overflow.draw(cx);
                 }
             }
             if self.is_home() {

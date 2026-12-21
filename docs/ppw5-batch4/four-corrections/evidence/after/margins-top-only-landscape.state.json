@@ -1,0 +1,222 @@
+{
+  "actions": null,
+  "annotation_count": 0,
+  "annotation_error": null,
+  "annotation_pending": false,
+  "annotation_save_deferred": false,
+  "annotations": null,
+  "book": "c8bf1dd40a74a230",
+  "connection_recovery": null,
+  "contents": null,
+  "draft": {
+    "child": false,
+    "fixed": false,
+    "layout": {
+      "bottom": {
+        "on": true,
+        "slots": [
+          "chapter_title",
+          "page_total",
+          "percent"
+        ]
+      },
+      "chapter_marks": true,
+      "margins": {
+        "bottom": 2,
+        "sides": 3,
+        "top": 12
+      },
+      "progress": "bottom",
+      "standalone_line": true,
+      "top": {
+        "on": false,
+        "slots": [
+          "book_title",
+          null,
+          "clock_24h"
+        ]
+      }
+    },
+    "line": "bottom",
+    "margin": 0,
+    "picker": null,
+    "rtl": false,
+    "selected": null,
+    "visible": [
+      false,
+      true
+    ]
+  },
+  "drawer": null,
+  "error": null,
+  "finished": false,
+  "finished_v2": null,
+  "font_pagination": null,
+  "footnote": null,
+  "generation": 1,
+  "has_outline": true,
+  "image_viewer": null,
+  "layout": {
+    "bottom": {
+      "on": true,
+      "slots": [
+        "chapter_title",
+        "page_total",
+        "percent"
+      ]
+    },
+    "chapter_marks": true,
+    "margins": {
+      "bottom": 2,
+      "sides": 3,
+      "top": 12
+    },
+    "progress": "bottom",
+    "standalone_line": true,
+    "top": {
+      "on": false,
+      "slots": [
+        "book_title",
+        null,
+        "clock_24h"
+      ]
+    }
+  },
+  "links": [],
+  "lookup": null,
+  "margin_guide": {
+    "bars": [
+      null,
+      [
+        124,
+        680,
+        521,
+        34
+      ]
+    ],
+    "markers": [
+      [
+        369,
+        261,
+        31,
+        76
+      ],
+      [
+        369,
+        721,
+        31,
+        76
+      ],
+      [
+        27,
+        514,
+        76,
+        31
+      ],
+      [
+        666,
+        514,
+        76,
+        31
+      ]
+    ],
+    "page": [
+      27,
+      261,
+      715,
+      536
+    ],
+    "progress": [
+      124,
+      670,
+      521,
+      3
+    ],
+    "selected": 0,
+    "text": [
+      124,
+      344,
+      521,
+      308
+    ]
+  },
+  "menu_header": null,
+  "next_book": null,
+  "notice_suspended": false,
+  "overlay": "layout",
+  "pages": 48,
+  "passage_actions": null,
+  "pdf": null,
+  "presented": {
+    "generation": 1,
+    "page": 0,
+    "part": 0,
+    "parts": 1,
+    "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+  },
+  "ready": true,
+  "recovery": null,
+  "screen": "Reader",
+  "search": {
+    "clear": null,
+    "counter": "0 results",
+    "current": null,
+    "draft": null,
+    "error": null,
+    "folded": null,
+    "hits": 0,
+    "keyboard": false,
+    "list_page": 0,
+    "marks": 0,
+    "origin": null,
+    "pagination": null,
+    "pending": false,
+    "query": "",
+    "results": [],
+    "status": "None",
+    "summary": ""
+  },
+  "searchable": true,
+  "selection": null,
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "sync_offer": {
+    "card": null,
+    "passive": null,
+    "passive_rect": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "pending_navigation": false,
+    "return": null
+  },
+  "transient_notice": null,
+  "typography": {
+    "alignment": "book",
+    "book_margins": true,
+    "book_styles": true,
+    "contrast": 0,
+    "font": "Literata",
+    "hyphenate": true,
+    "line_spacing": 120,
+    "paragraphs": "book",
+    "paragraphs_none": false,
+    "remembered_alignment": "justify",
+    "remembered_paragraphs": {
+      "indent": true,
+      "spaced": false
+    },
+    "size_pt": 10.0,
+    "spaced_indent": false,
+    "weight": 400,
+    "word_spacing": 100
+  },
+  "unsaved": false,
+  "unsaved_hit": null,
+  "viewport": [
+    1648,
+    1236
+  ]
+}

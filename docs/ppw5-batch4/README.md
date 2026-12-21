@@ -1,6 +1,6 @@
 # PPW5 Refinement — Batch 4
 
-> **Subsequent owner review:** functional B4 is retained at `716d874d231dfe84b6e94d2b5c7ef48316f2aee2`; six visual requirements remain unaccepted. The [final visual correction](final-visual/README.md) is the current pending follow-up. Earlier frames and receipts below remain historical.
+> **Current owner correction:** four interpretations at `83ba5ef23a524507325cc10e2cb0caa9f42fdeee` were rejected; other B4 work is retained. The [four-correction follow-up](four-corrections/README.md) is implemented on host and pending review. Earlier frames and receipts below remain historical.
 
 **Host implementation complete; pending owner review.** Baseline is the accepted
 B3 correction `50427390f5e798f0d0f588968524bfd8e378ab56`.

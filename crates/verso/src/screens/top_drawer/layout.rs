@@ -76,7 +76,7 @@ impl RotationPanel {
                 0.,
                 width,
                 if wide {
-                    if auto.is_some() { 343. } else { 261. }
+                    360.
                 } else if auto.is_some() {
                     265.
                 } else {
@@ -89,7 +89,10 @@ impl RotationPanel {
                     return Rect::default();
                 }
                 if wide {
-                    return v.rect(x + 16., 43. + i as f32 * 70., width - 32., 65.);
+                    let bottom = if auto.is_some() { 250. } else { 348. };
+                    let gap = 8.;
+                    let row = (bottom - 44. - gap * 2.) / 3.;
+                    return v.rect(x + 16., 44. + i as f32 * (row + gap), width - 32., row);
                 }
                 let cell = (width - 32. - 12.) / 3.;
                 v.rect(x + 16. + i as f32 * (cell + 6.), 47., cell, if wide { 88. } else { 112. })

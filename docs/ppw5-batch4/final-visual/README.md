@@ -1,5 +1,7 @@
 # B4 — final visual correction
 
+> **Historical checkpoint:** the owner rejected the popup/trigger border, compact landscape Orientation panel, proportional margin illustration and target-shaped Settings art at `83ba5ef23a524507325cc10e2cb0caa9f42fdeee`. The [current four-correction follow-up](../four-corrections/README.md) supersedes those interpretations prospectively and remains pending owner review. Other B4 changes are retained; this receipt is unchanged below.
+
 **Pending owner review.** The owner retains B4's functional implementation at
 `716d874d231dfe84b6e94d2b5c7ef48316f2aee2` but did not accept these six visual
 requirements. This is a narrow follow-up; it does not accept B4 or authorize

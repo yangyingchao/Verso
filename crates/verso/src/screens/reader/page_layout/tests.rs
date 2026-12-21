@@ -10,143 +10,61 @@ fn host() -> ReaderLayout {
     ReaderLayout::new(&Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648), &PageLayout::default(), &Default::default())
 }
 #[test]
-fn b4_margin_axes_change_independently_with_existing_bar_and_progress_reservations() {
+fn b4_margin_guide_is_pixel_stable_across_all_numeric_values() {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
-        let baseline = PageLayout::default();
-        let area = Rect::new(18, 294, 116, 92);
-        let frame = preview::page_frame(area, screen);
-        assert!(area.contains_rect(&frame));
-        assert!(
-            (frame.w * screen.h - frame.h * screen.w).abs() <= screen.w.max(screen.h),
-            "page ratio retained within one rendered pixel"
-        );
-        let r = Rect::new(0, 0, screen.w / 3, screen.h / 3);
-        let (base, _) = preview::configured_geometry(r, screen, 300., &baseline);
-        for axis in 0..3 {
-            let mut layout = baseline.clone();
-            match axis {
-                0 => layout.margins.top = 12,
-                1 => layout.margins.bottom = 12,
-                _ => layout.margins.sides = 15,
-            }
-            let (text, _) = preview::configured_geometry(r, screen, 300., &layout);
-            match axis {
-                0 => {
-                    assert!(text.y > base.y);
-                    assert_eq!(text.bottom(), base.bottom());
-                    assert_eq!((text.x, text.w), (base.x, base.w));
-                }
-                1 => {
-                    assert!(text.bottom() < base.bottom());
-                    assert_eq!(text.y, base.y);
-                    assert_eq!((text.x, text.w), (base.x, base.w));
-                }
-                _ => {
-                    assert!(text.x > base.x && text.w < base.w);
-                    assert_eq!((text.y, text.h), (base.y, base.h));
-                }
-            }
-            assert_eq!(layout.top, baseline.top);
-            assert_eq!(layout.bottom, baseline.bottom);
-            assert_eq!(layout.progress, baseline.progress);
-            let g = layout.geometry(screen.w, screen.h, 300.);
-            assert!(g.bottom_bar.is_some() && g.progress_line.is_some());
-        }
-        let render = |selected| {
-            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let area = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default()).preview;
+        let render = |layout: &PageLayout, selected| {
             let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
             let (mut text, mut icons, mut hints) =
                 (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
-            preview::draw_configured(
+            preview::draw_margin_guide(
                 &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints),
-                r,
-                screen,
-                &baseline,
-                &BarData::default(),
+                area,
                 selected,
-                false,
+                Some((layout, &BarData::default(), false)),
             );
             canvas
         };
-        let plain = render(None);
-        let annotated = render(Some(1));
-        let g = baseline.geometry(screen.w, screen.h, 300.);
-        for area in [g.bottom_bar.unwrap(), g.progress_line.unwrap()] {
-            let project = |v: i32, extent: i32, total: i32| (v as f64 * extent as f64 / total as f64).round() as i32;
-            let area = Rect::new(
-                r.x + project(area.x, r.w, screen.w),
-                r.y + project(area.y, r.h, screen.h),
-                project(area.w, r.w, screen.w),
-                project(area.h, r.h, screen.h),
-            );
-            for y in area.y..area.bottom() {
-                for x in area.x..area.right() {
-                    let i = (y * screen.w + x) as usize;
-                    assert_eq!(
-                        plain.gray_data()[i],
-                        annotated.gray_data()[i],
-                        "dimension annotation must not cover bar/progress content"
-                    );
-                }
+        for selected in 0..3 {
+            let baseline = render(&PageLayout::default(), selected);
+            for margins in [
+                Margins::default(),
+                Margins { top: 12, bottom: 2, sides: 3 },
+                Margins { top: 2, bottom: 12, sides: 3 },
+                Margins { top: 2, bottom: 2, sides: 15 },
+                Margins { top: 12, bottom: 7, sides: 15 },
+            ] {
+                let layout = PageLayout { margins, ..Default::default() };
+                let drawn = render(&layout, selected);
+                assert_eq!(baseline.gray_data(), drawn.gray_data(), "numeric values never resize/recompose the guide");
+                let mut editor = ReaderLayout::new(&t, screen, &layout, &Default::default());
+                assert_eq!(editor.layout, layout);
+                editor.state.margin = selected;
+                let value = editor.value();
+                editor.step(Step::More);
+                assert_eq!(editor.value(), value + 1, "existing numeric margin controls still edit the real draft");
             }
         }
     }
 }
+
 #[test]
-fn b4_margin_preview_projects_the_actual_selected_model_and_retains_saved_values() {
+fn b4_margin_markers_are_consistent_and_clear_of_text_bars_and_progress() {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
-        let t = Theme::for_dpi(300);
-        for values in [
-            Margins { sides: 2, top: 2, bottom: 2 },
-            Margins::default(),
-            Margins { sides: 15, top: 12, bottom: 7 },
-            Margins { sides: 20, top: 20, bottom: 20 },
-        ] {
-            let layout = PageLayout { margins: values, ..Default::default() };
-            let mut editor = ReaderLayout::new(&t, screen, &layout, &Default::default());
-            let r = editor.preview;
-            let (text, bands) = preview::configured_geometry(r, screen, t.dpi, &editor.layout);
-            let actual = layout.geometry(screen.w, screen.h, t.dpi);
-            let sx = r.w as f64 / screen.w as f64;
-            let sy = r.h as f64 / screen.h as f64;
-            assert_eq!(text.x - r.x, (actual.side as f64 * sx).round() as i32);
-            assert_eq!(text.y - r.y, (actual.top as f64 * sy).round() as i32);
-            assert_eq!(r.bottom() - text.bottom(), (actual.bottom as f64 * sy).round() as i32);
-            assert_eq!(bands[2].w, bands[3].w);
-            assert!(r.contains_rect(&text));
-            assert_eq!(editor.layout, layout, "opening preview does not change effective margins");
-            let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
-            canvas.fill(0x88);
-            let (mut text_renderer, mut icons, mut hints) =
-                (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
-            preview::draw_configured(
-                &mut DrawCx::new(&mut canvas, &mut text_renderer, &mut icons, &editor.theme, &mut hints),
-                r,
-                screen,
-                &layout,
-                &BarData::default(),
-                Some(2),
-                false,
-            );
-            // The canvas centers its antialiased outline stroke on r's edge.
-            let outline = r.inset_xy(-editor.theme.hairline, -editor.theme.hairline);
-            for y in r.y - 16..r.bottom() + 16 {
-                for x in r.x - 16..r.right() + 16 {
-                    if !outline.contains(crate::geom::Point::new(x, y)) {
-                        assert_eq!(
-                            canvas.gray_data()[(y * screen.w + x) as usize],
-                            0x88,
-                            "preview must not draw outside its outline"
-                        );
-                    }
+        let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let r = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default()).preview;
+        for top in [false, true] {
+            let mut layout = PageLayout::default();
+            layout.top.on = top;
+            let g = preview::guide_geometry(&t, r, Some(&layout));
+            assert_eq!((g.markers[0].w, g.markers[0].h), (g.markers[2].h, g.markers[2].w));
+            assert_eq!(g.markers[0].h, g.markers[1].h);
+            for marker in g.markers {
+                assert!(r.contains_rect(&marker) && marker.intersect(&g.text).is_none());
+                for occupied in g.bars.into_iter().flatten().chain(g.line) {
+                    assert!(marker.intersect(&occupied).is_none());
                 }
-            }
-            let before = text;
-            editor.state.margin = 2;
-            editor.step(Step::More);
-            let (after, _) = preview::configured_geometry(r, screen, t.dpi, &editor.layout);
-            if values.sides < MAX_MARGIN_MM {
-                assert!(after.w < before.w);
             }
         }
     }

@@ -3,6 +3,53 @@
 use super::*;
 use crate::ui::layout::ReferenceViewport;
 
+#[test]
+fn landscape_orientation_keeps_full_host_and_scales_three_equal_choice_regions() {
+    for (w, h) in [(480, 360), (1648, 1236), (800, 600)] {
+        for auto in [None, Some(AutoRotate::All)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
+            let mut d = TopDrawer::new(
+                &t,
+                screen,
+                Orientation::Landscape,
+                false,
+                None,
+                LightRange::default(),
+                net(None, false),
+                vec![Tile::Orientation],
+                None,
+                Instant::now(),
+            )
+            .with_auto_rotate(&t, auto);
+            tap_tile(&mut d, Tile::Orientation);
+            assert_eq!(d.rect(), ReferenceViewport::new(screen).rect(192., 0., 288., 360.));
+            let rows = [Edge::Left, Edge::Bottom, Edge::Right].map(|e| d.rotation_arrow(e).unwrap());
+            assert!((rows[0].y - t.px(44.)).abs() <= 1);
+            assert!((rows[2].bottom() - t.px(if auto.is_some() { 250. } else { 348. })).abs() <= 1);
+            assert!((rows[0].h - rows[2].h).abs() <= 1);
+            assert!((rows[1].y - rows[0].bottom() - (rows[2].y - rows[1].bottom())).abs() <= 1);
+            let mut canvas = Canvas::new(w as u32, h as u32);
+            let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+            d.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+            for r in rows {
+                assert!(d.rect().contains_rect(&r) && r.h >= t.px(44.));
+                let pixels: Vec<_> = (r.y..r.bottom())
+                    .flat_map(|y| (r.x..r.right()).map(move |x| (x, y)))
+                    .filter(|(x, y)| canvas.gray_data()[(y * w + x) as usize] < 128)
+                    .collect();
+                let minx = pixels.iter().map(|p| p.0).min().unwrap();
+                let maxx = pixels.iter().map(|p| p.0).max().unwrap();
+                let miny = pixels.iter().map(|p| p.1).min().unwrap();
+                let maxy = pixels.iter().map(|p| p.1).max().unwrap();
+                let (pw, ph) = (maxx - minx + 1, maxy - miny + 1);
+                assert!(ph >= r.h - t.px(8.), "previews use their allocated height");
+                assert!((pw * 3 - ph * 4).abs() <= 8, "viewport proportions retained");
+            }
+        }
+    }
+}
+
 fn rows(l: &DrawerLayout) -> Vec<Vec<Rect>> {
     let mut rows: Vec<Vec<Rect>> = Vec::new();
     for &r in &l.tiles {
