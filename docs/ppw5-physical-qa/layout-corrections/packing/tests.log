@@ -1,0 +1,24 @@
+   Compiling verso v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.63s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 4 tests
+test screens::settings::library_management::tests::correction_keeps_settings_arrows_at_bottom_and_intrinsic_last_page_rows ... ok
+test screens::settings::library_management::tests::search_and_rotation_restore_the_accepted_preference_owner ... ok
+test screens::settings::library_management::tests::owner_packing_fills_each_page_without_splitting_rows_or_changing_order ... ok
+test screens::settings::library_management::tests::preference_slice_removes_watch_coverage_only_and_preserves_last_valid_root ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 2056 filtered out; finished in 0.13s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 6 tests
+test screens::settings::search::tests::keywords_find_rows_after_names_and_text_is_folded ... ok
+test screens::settings::search::tests::removed_home_progress_is_absent_and_remaining_owner_keeps_result_page ... ok
+test screens::settings::search::tests::every_page_and_row_is_found_by_its_name ... ok
+test screens::settings::search::tests::landscape_restore_uses_both_new_columns_for_the_result_page ... ok
+test screens::settings::search::tests::a_result_opens_its_row_and_back_keeps_the_query ... ok
+test screens::settings::search::tests::hidden_rows_are_not_found ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 2054 filtered out; finished in 0.04s

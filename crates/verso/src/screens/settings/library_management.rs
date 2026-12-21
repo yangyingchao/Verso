@@ -114,7 +114,7 @@ pub(super) struct LibraryManagement {
     top: TopBar,
     back: IconButton,
     controls: Vec<(Control, Button)>,
-    capacity: usize,
+    ranges: Vec<std::ops::Range<usize>>,
     roots: Vec<std::path::PathBuf>,
     collection: Collection,
     pager: UniversalPagination,
@@ -145,7 +145,7 @@ impl LibraryManagement {
             top,
             back,
             controls: Vec::new(),
-            capacity: 1,
+            ranges: Vec::new(),
             roots: Vec::new(),
             collection: Collection::new(0x623A, 1, Bounds::Known(1), 1),
             pager: UniversalPagination::new(Variant::Standard),
@@ -158,7 +158,7 @@ impl LibraryManagement {
         this.reload(t);
         let destination = focus
             .and_then(|id| this.controls.iter().position(|(c, _)| c.id() == id))
-            .map(|index| index / this.capacity + 1)
+            .map(|index| this.page_for(index))
             .unwrap_or(page);
         if let Some(ticket) = this.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(
             destination.min(this.collection.bounds.available()).max(1),
@@ -167,6 +167,12 @@ impl LibraryManagement {
             this.reload(t);
         }
         this
+    }
+    fn visible_range(&self) -> std::ops::Range<usize> {
+        self.ranges[self.collection.displayed - 1].clone()
+    }
+    fn page_for(&self, index: usize) -> usize {
+        self.ranges.iter().position(|r| r.contains(&index)).unwrap_or(0) + 1
     }
     fn theme(&self, t: &Theme) -> Theme {
         let mut t = t.with_reference(ReferenceViewport::new(self.screen));
@@ -183,37 +189,43 @@ impl LibraryManagement {
         let top = self.screen.y + t.px(52.);
         let available = self.screen.bottom() - top;
         let row_h = t.px(44.);
-        let gap = t.px(12.);
+        // A bounded group gap preserves hierarchy without consuming another row.
+        let gap = t.px(8.);
         let height = |rows: &[Control]| {
             rows.len() as i32 * row_h + rows.windows(2).filter(|p| p[0].group() != p[1].group()).count() as i32 * gap
         };
         let pages = height(&controls) > available;
         let budget = available - if pages { t.px(44.) } else { 0 };
-        // Four related Library preferences stay together in the standard narrow body.
-        // Collection keeps its existing fixed-capacity page/navigation ownership.
-        let mut capacity = (budget / row_h).max(1) as usize;
-        if pages {
-            capacity = capacity.min(if self.screen.w > self.screen.h { 4 } else { 8 });
-            while capacity > 1 && controls.chunks(capacity).any(|rows| height(rows) > budget) {
-                capacity -= 1;
+        // Pack complete rows in source order. A group may continue on the
+        // next page, without carrying a leading gap to that page.
+        self.ranges.clear();
+        let mut start = 0;
+        let mut used = 0;
+        for i in 0..controls.len() {
+            let spacing = if i > start && controls[i - 1].group() != controls[i].group() { gap } else { 0 };
+            if i > start && used + spacing + row_h > budget {
+                self.ranges.push(start..i);
+                start = i;
+                used = row_h;
+            } else {
+                used += spacing + row_h;
             }
         }
-        self.capacity = capacity;
+        self.ranges.push(start..controls.len());
         let page = self.collection.displayed;
-        self.collection.reconfigure(
-            0x623A,
-            self.env.store.settings_saves(),
-            capacity,
-            Bounds::Known(controls.len().div_ceil(capacity)),
-        );
+        self.collection.reconfigure(0x623A, self.env.store.settings_saves(), 1, Bounds::Known(self.ranges.len()));
         if let Some(ticket) = self.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(
             page.min(self.collection.bounds.available()).max(1),
         )) {
             self.collection.accept(ticket);
         }
-        self.body = Rect::new(self.screen.x + t.px(16.), top, self.screen.w - t.px(32.), capacity as i32 * t.px(44.));
-        self.slot =
-            Rect::new(self.body.x, self.screen.bottom() - t.px(44.), self.body.w, if pages { t.px(44.) } else { 0 });
+        self.body = Rect::new(self.screen.x + t.px(16.), top, self.screen.w - t.px(32.), budget);
+        self.slot = Rect::new(
+            self.body.x,
+            self.screen.bottom() - if pages { t.px(44.) } else { 0 },
+            self.body.w,
+            if pages { t.px(44.) } else { 0 },
+        );
         self.controls = controls
             .into_iter()
             .map(|control| {
@@ -222,11 +234,11 @@ impl LibraryManagement {
             })
             .collect();
         self.remove.clear();
-        let start = (self.collection.displayed - 1) * capacity;
+        let range = self.visible_range();
         self.body.h = available - self.slot.h;
         let mut y = self.body.y;
         let mut previous = None;
-        for (control, button) in self.controls.iter_mut().skip(start).take(capacity) {
+        for (control, button) in self.controls[range].iter_mut() {
             if previous.is_some_and(|group| group != control.group()) {
                 y += gap;
             }
@@ -281,8 +293,9 @@ impl Screen for LibraryManagement {
         self.back.draw(&mut cx);
         cx.hline(self.screen.y + t.px(44.), self.screen.x, self.screen.right(), t.hairline, DIVIDER);
         let s = self.env.store.settings();
-        let capacity = self.capacity;
-        let start = (self.collection.displayed - 1) * capacity;
+        let range = self.visible_range();
+        let start = range.start;
+        let capacity = range.len();
         for (slot, (control, button)) in self.controls.iter().skip(start).take(capacity).enumerate() {
             let r = button.rect();
             if self.focus == Some(control.id()) {
@@ -351,7 +364,7 @@ impl Screen for LibraryManagement {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":self.name(),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls.iter().skip((self.collection.displayed-1)*self.capacity).take(self.capacity).map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
+        serde_json::json!({"screen":self.name(),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls[self.visible_range()].iter().map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if !self.collection.expanded {
@@ -476,6 +489,55 @@ mod tests {
     use crate::screens::settings::screen::tests::{env, tap};
 
     #[test]
+    fn owner_packing_fills_each_page_without_splitting_rows_or_changing_order() -> anyhow::Result<()> {
+        for n in [1, 2, 8, 13] {
+            let dir = tempfile::tempdir()?;
+            let store = Store::at(dir.path().join("state"));
+            store.update_settings(|s| {
+                s.library_folders = Some((0..n).map(|i| format!("/library/{i}").into()).collect())
+            })?;
+            let before = serde_json::to_value(store.settings())?;
+            for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+                let base = Theme::for_dpi(300);
+                let mut page = LibraryManagement::new(&base, screen, env(&store));
+                let t = page.theme(&base);
+                let mut seen = Vec::new();
+                for number in 1..=page.ranges.len() {
+                    if let Some(ticket) =
+                        page.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(number))
+                    {
+                        page.collection.accept(ticket);
+                    }
+                    page.reload(&base);
+                    let range = page.visible_range();
+                    let visible = &page.controls[range.clone()];
+                    assert!(!visible.is_empty());
+                    for (i, (_, b)) in visible.iter().enumerate() {
+                        assert_eq!(b.rect().h, t.px(44.));
+                        assert!(page.body.contains_rect(&b.rect()));
+                        seen.push(range.start + i);
+                    }
+                    if let Some((next, _)) = page.controls.get(range.end) {
+                        let (last, b) = visible.last().unwrap();
+                        let extra = t.px(44.) + if last.group() != next.group() { t.px(8.) } else { 0 };
+                        assert!(
+                            b.rect().bottom() + extra > page.body.bottom(),
+                            "complete next row must fit before advancing"
+                        );
+                    }
+                    assert_eq!(page.slot.bottom(), screen.bottom());
+                }
+                assert_eq!(seen, (0..page.controls.len()).collect::<Vec<_>>());
+                if n == 1 && screen.w > screen.h {
+                    assert_eq!(page.ranges.len(), 2);
+                }
+            }
+            assert_eq!(serde_json::to_value(store.settings())?, before);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn correction_keeps_settings_arrows_at_bottom_and_intrinsic_last_page_rows() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::at(temp.path().join("state"));
@@ -492,8 +554,7 @@ mod tests {
             assert_eq!(page.slot.bottom(), screen.bottom());
             assert_eq!(page.body.bottom(), page.slot.y);
             assert!(!page.pager.geometry.previous.is_empty() && !page.pager.geometry.next.is_empty());
-            let start = (page.collection.displayed - 1) * page.capacity;
-            let buttons: Vec<_> = page.controls.iter().skip(start).take(page.capacity).map(|(_, b)| b.rect()).collect();
+            let buttons: Vec<_> = page.controls[page.visible_range()].iter().map(|(_, b)| b.rect()).collect();
             assert!(buttons.iter().all(|r| screen.contains_rect(r)));
             assert!(buttons.iter().all(|r| r.h == page.theme(&t).px(44.)));
             assert!(buttons.last().unwrap().bottom() <= page.body.bottom());
@@ -519,7 +580,7 @@ mod tests {
         assert_eq!(state.settings, [SettingsScreen::PageState { id: PageId::Library, page: 2, focus: Some("recent") }]);
         let wide = LibraryManagement::restore(&t, landscape, env(&store), 2, Some("recent"));
         let index = wide.controls.iter().position(|(c, _)| c.id() == "recent").unwrap();
-        assert_eq!(wide.collection.displayed, index / wide.capacity + 1);
+        assert_eq!(wide.collection.displayed, wide.page_for(index));
         let registry = sections(&store);
         let registered: Vec<_> = registry.iter().flat_map(|s| &s.rows).map(|r| r.id).collect();
         let actual: Vec<_> =
@@ -558,8 +619,7 @@ mod tests {
         assert_eq!(store.library_folders().as_slice(), std::slice::from_ref(&b));
         assert!(a.join("sentinel.epub").exists());
         // The remaining complete value row still owns its entire target.
-        let style_page =
-            page.controls.iter().position(|(c, _)| matches!(c, Control::Style)).unwrap() / page.capacity + 1;
+        let style_page = page.page_for(page.controls.iter().position(|(c, _)| matches!(c, Control::Style)).unwrap());
         page.collection
             .navigate(crate::ui::widgets::pager::collection::Navigation::Page(style_page))
             .map(|ticket| page.collection.accept(ticket));

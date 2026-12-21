@@ -1,0 +1,91 @@
+{
+  "connection_recovery": null,
+  "controls": [
+    {
+      "label": "/private/tmp/ppw5-packing/Library 6",
+      "rect": [
+        55,
+        179,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "/private/tmp/ppw5-packing/Library 7",
+      "rect": [
+        55,
+        330,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Add Library folder",
+      "rect": [
+        55,
+        481,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Text files",
+      "rect": [
+        55,
+        659,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Import KOReader reading progress",
+      "rect": [
+        55,
+        810,
+        1538,
+        151
+      ]
+    }
+  ],
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "page": 2,
+  "pages": 3,
+  "removal": [
+    {
+      "enabled": true,
+      "path": "/private/tmp/ppw5-packing/Library 6",
+      "rect": [
+        1442,
+        178,
+        151,
+        151
+      ]
+    },
+    {
+      "enabled": true,
+      "path": "/private/tmp/ppw5-packing/Library 7",
+      "rect": [
+        1442,
+        329,
+        151,
+        151
+      ]
+    }
+  ],
+  "roots": [
+    "/private/tmp/ppw5-packing/Library 0",
+    "/private/tmp/ppw5-packing/Library 1",
+    "/private/tmp/ppw5-packing/Library 2",
+    "/private/tmp/ppw5-packing/Library 3",
+    "/private/tmp/ppw5-packing/Library 4",
+    "/private/tmp/ppw5-packing/Library 5",
+    "/private/tmp/ppw5-packing/Library 6",
+    "/private/tmp/ppw5-packing/Library 7"
+  ],
+  "screen": "Library & Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}
