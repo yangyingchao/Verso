@@ -659,7 +659,8 @@ fn finalized_notes_geometry_and_import_action_keep_independent_owners() {
             v.place_universal(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
             assert_eq!(v.tabs, tabs);
             assert!(v.universal.fit_error.is_none(), "{}: {:?}", count, v.universal.fit_error);
-            assert!(v.universal.geometry.previous.is_empty() && v.universal.geometry.next.is_empty());
+            assert_eq!(v.universal.geometry.previous.is_empty(), count < 2);
+            assert_eq!(v.universal.geometry.next.is_empty(), count < 2);
             println!(
                 "NOTES_FIT {}",
                 serde_json::json!({"viewport":[w,h],"count":count,"tabs":tabs.map(|r|[r.x,r.y,r.w,r.h]),"counter":format!("{:?}",v.universal.geometry.counter),"fit_error":v.universal.fit_error})

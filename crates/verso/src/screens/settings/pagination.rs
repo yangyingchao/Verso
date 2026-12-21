@@ -60,6 +60,11 @@ impl Pages {
         self.heights = vec![self.list.h; count.max(1)];
         self.collection.reconfigure(self.key, revision, 1, Bounds::Known(count.max(1)));
     }
+    pub fn compact_footer(&mut self, bottom: i32, t: &Theme) {
+        if self.ranges.len() > 1 {
+            self.slot.y = (bottom + t.px(8.)).min(self.area.bottom() - t.px(44.));
+        }
+    }
     fn intent(&mut self, intent: Intent, cx: &mut EventCx) {
         match intent {
             Intent::Open => self.collection.open(),
@@ -162,6 +167,6 @@ impl Pages {
     }
     #[cfg(feature = "desktop")]
     pub fn capture(&self) -> serde_json::Value {
-        serde_json::json!({"page":self.collection.displayed,"pages":self.ranges.len(),"first":self.collection.displayed.saturating_sub(1),"list":super::shell::rect_json(self.list),"expanded":self.collection.expanded,"counter":super::shell::rect_json(self.widget.geometry.counter),"fit_error":self.widget.fit_error,"row_fit_error":self.row_fit_error()})
+        serde_json::json!({"page":self.collection.displayed,"pages":self.ranges.len(),"first":self.collection.displayed.saturating_sub(1),"list":super::shell::rect_json(self.list),"expanded":self.collection.expanded,"counter":super::shell::rect_json(self.widget.geometry.counter),"previous":super::shell::rect_json(self.widget.geometry.previous),"next":super::shell::rect_json(self.widget.geometry.next),"fit_error":self.widget.fit_error,"row_fit_error":self.row_fit_error()})
     }
 }

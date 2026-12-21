@@ -63,19 +63,14 @@ impl Browsing {
     }
 }
 
-/// Shared dock allocation; tab geometry never depends on indicator width.
-/// Passive dots receive their intrinsic width at the content trailing inset.
-pub(super) fn dock_slot(screen: Rect, pages: Option<usize>, t: &Theme) -> Rect {
+/// Shared arrow allocation; tab geometry never depends on indicator width.
+/// The narrow landscape rail stacks whole targets above/below the counter.
+pub(super) fn dock_slot(screen: Rect, _pages: Option<usize>, t: &Theme) -> Rect {
     let v = ReferenceViewport::new(screen);
     if screen.w > screen.h {
-        return v.rect(428., 315., 46., 44.);
+        return v.rect(428., 224., 46., 132.);
     }
-    let width = match pages {
-        Some(n @ 2..=3) => 6. * n as f32 + 7. * (n - 1) as f32,
-        _ => 94.,
-    };
-    let right = v.rect(345., 0., 0., 0.).x;
-    Rect::new(right - t.px(width), v.rect(0., 435., 0., 0.).y, t.px(width), t.px(44.))
+    Rect::new(v.rect(345., 0., 0., 0.).x - t.px(136.), v.rect(0., 435., 0., 0.).y, t.px(136.), t.px(44.))
 }
 
 impl Books {
@@ -113,11 +108,11 @@ impl Books {
         let t = self.library_theme(base);
         let landscape = self.screen.w > self.screen.h;
         let shelf = !self.browsing.empty_paths.is_empty();
-        let shelf_capacity = if landscape { 5 } else { 3 };
+        let shelf_capacity = 3;
         let shelf_pages = self.browsing.empty_paths.len().div_ceil(shelf_capacity);
         let shelf_pager = shelf_pages > 1;
         self.browsing.empty_grid =
-            Grid::new(self.browsing.empty_paths.len(), if landscape { 1 } else { 3 }, if landscape { 5 } else { 1 });
+            Grid::new(self.browsing.empty_paths.len(), if landscape { 1 } else { 3 }, if landscape { 3 } else { 1 });
         self.browsing.empty.body = if !shelf {
             Rect::default()
         } else if landscape {
@@ -129,7 +124,7 @@ impl Books {
             if !shelf {
                 Rect::default()
             } else if landscape {
-                v.rect(9.75, 92., 91., 220.)
+                v.rect(9.75, 92., 91., 132.)
             } else {
                 v.rect(15., 92., 330., 44.)
             },
@@ -165,8 +160,9 @@ impl Books {
             self.browsing.empty.collection.accept(ticket);
         }
         self.browsing.empty_grid.page = self.browsing.empty.collection.displayed - 1;
-        self.browsing.empty.slot = if landscape { v.rect(23.25, 315., 64., 44.) } else { v.rect(281., 136., 64., 44.) };
-        self.browsing.empty.pagination.variant = Variant::Compact;
+        self.browsing.empty.slot =
+            if landscape { v.rect(23.25, 224., 64., 132.) } else { v.rect(15., 136., 330., 44.) };
+        self.browsing.empty.pagination.variant = if landscape { Variant::Rail } else { Variant::Compact };
         let area = if landscape {
             if shelf { v.rect(117., 92., 306., 267.) } else { v.rect(15., 92., 408., 267.) }
         } else {

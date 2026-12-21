@@ -86,7 +86,7 @@ impl HomeView {
             notice_rect: Rect::default(),
             notice_press: Press::default(),
             collection: Collection::new(0x484f4d45, 4, Bounds::Known(0), 1),
-            pagination: UniversalPagination::new(Variant::Compact).with_trailing_dots(),
+            pagination: UniversalPagination::new(Variant::Compact).with_trailing_dots().with_compact_wrap(),
             gesture: PaginationGesture::default(),
             shelf_body: Rect::default(),
             pager_slot: Rect::default(),
@@ -278,9 +278,9 @@ impl Books {
     pub(super) fn place_books_shell(&mut self, _base: &Theme) {
         let v = ReferenceViewport::new(self.screen);
         let landscape = self.screen.w > self.screen.h;
-        self.home_view.home_tab = if landscape { v.rect(428., 136., 46., 44.) } else { v.rect(109., 435., 70., 44.) };
+        self.home_view.home_tab = if landscape { v.rect(428., 136., 46., 44.) } else { v.rect(63., 435., 70., 44.) };
         self.home_view.library_card =
-            if landscape { v.rect(428., 180., 46., 44.) } else { v.rect(181., 435., 70., 44.) };
+            if landscape { v.rect(428., 180., 46., 44.) } else { v.rect(135., 435., 70., 44.) };
         self.home_action.place(self.home_view.home_tab);
         self.home_view.stats_card = if landscape { v.rect(342., 1., 44., 44.) } else { v.rect(222., 1., 44., 44.) };
         self.home_view.notice_rect =

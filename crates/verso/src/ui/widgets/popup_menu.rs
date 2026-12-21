@@ -83,10 +83,12 @@ impl PopupMenu {
         let choice_h = if choice.is_some() { theme.target } else { 0 };
         let gap = theme.mm(2.0);
         let available_h = screen.h - 2 * m - 2 * theme.mm(1.0) - choice_h;
-        let columns = if available_h / (items.len().max(1) as i32) < theme.target { 2 } else { 1 };
+        // Add columns instead of shrinking a long menu's touch targets.
+        let capacity = (available_h / row).max(1) as usize;
+        let columns = items.len().max(1).div_ceil(capacity);
         let rows = items.len().max(1).div_ceil(columns);
         let w = theme.mm(70.0 * columns as f32).min(screen.w - 2 * m);
-        let row_h = row.min(available_h / rows as i32);
+        let row_h = row;
         let h = row_h * rows as i32 + 2 * theme.mm(1.0) + choice_h;
         let centered = (anchor.x - w / 2).clamp(screen.x + m, screen.right() - m - w);
         let (below, above) = (anchor.y + gap, anchor.y - gap - h);
@@ -139,6 +141,7 @@ impl PopupMenu {
         );
         menu.row_h = theme.px(44.);
         menu.reference = true;
+        menu.fit_reference(screen, theme);
         menu
     }
 
@@ -148,6 +151,7 @@ impl PopupMenu {
         menu.rect = Rect::new(screen.x + t.px(15.), anchor.bottom() + t.px(3.), t.px(176.), t.px(266.));
         menu.rows = menu.items.len();
         menu.browse_picker = true;
+        menu.fit_reference(screen, t);
         menu
     }
     /// Transient local/global Search choice, preserving the originating identity.
@@ -160,8 +164,22 @@ impl PopupMenu {
         menu.rows = 2;
         menu.browse_picker = true;
         menu.scope_name = Some(name.into());
+        menu.fit_reference(screen, t);
         menu
     }
+    /// Floating dropdowns share the usable body, including a reserved footer.
+    /// Reflow whole rows into columns when needed; never compress their height.
+    fn fit_reference(&mut self, screen: Rect, t: &Theme) {
+        let safe = Rect::new(screen.x + t.px(8.), screen.y + t.px(44.), screen.w - t.px(16.), screen.h - t.px(88.));
+        let capacity = ((safe.h - t.px(8.)) / self.row_h).max(1) as usize;
+        let columns = self.items.len().max(1).div_ceil(capacity);
+        self.rows = self.items.len().max(1).div_ceil(columns);
+        self.rect.w = (self.rect.w * columns as i32).min(safe.w);
+        self.rect.h = self.rows as i32 * self.row_h + t.px(8.);
+        self.rect.x = self.rect.x.clamp(safe.x, (safe.right() - self.rect.w).max(safe.x));
+        self.rect.y = self.rect.y.clamp(safe.y, (safe.bottom() - self.rect.h).max(safe.y));
+    }
+
     /// Adaptive Sort & view. Changes stay live while this panel is open.
     pub fn sort_view(items: Vec<(Option<Icon>, String)>, screen: Rect, t: &Theme, view: usize) -> Self {
         let landscape = screen.w > screen.h;
@@ -234,10 +252,13 @@ impl PopupMenu {
             return self.book_item_rect(k);
         }
         if self.reference {
+            let inset = if self.library_sort { theme.px(16.) } else { theme.hairline };
+            let columns = if self.library_sort { 1 } else { self.columns() };
+            let width = (self.rect.w - 2 * inset) / columns as i32;
             return Rect::new(
-                self.rect.x + if self.library_sort { theme.px(16.) } else { theme.hairline },
-                self.rect.y + theme.px(if self.library_sort { 51. } else { 1. }) + k as i32 * self.row_h,
-                self.rect.w - 2 * if self.library_sort { theme.px(16.) } else { theme.hairline },
+                self.rect.x + inset + (k / self.rows) as i32 * width,
+                self.rect.y + theme.px(if self.library_sort { 51. } else { 1. }) + (k % self.rows) as i32 * self.row_h,
+                width,
                 self.row_h,
             );
         }
@@ -334,14 +355,21 @@ impl PopupMenu {
                         crate::ui::theme::RULE,
                     );
                 }
-                if self.checked == Some(k) || (self.pressed == Some(k) && self.press.is_down()) {
-                    cx.fill(r, crate::ui::theme::ROW);
-                }
+                let selected = self.checked == Some(k);
+                let (bg, fg) = crate::ui::theme::selection_colors(selected, self.enabled[k]);
+                cx.fill(
+                    r,
+                    if !selected && self.pressed == Some(k) && self.press.is_down() {
+                        crate::ui::theme::ROW
+                    } else {
+                        bg
+                    },
+                );
                 if self.checked == Some(k) {
                     if self.library_sort {
                         cx.fill(Rect::new(r.x, r.y, t.px(3.), r.h), INK);
                     } else {
-                        cx.icon(Icon::Check, Rect::new(r.right() - t.px(28.), r.y, t.px(16.), r.h), t.px(14.), INK);
+                        cx.icon(Icon::Check, Rect::new(r.right() - t.px(28.), r.y, t.px(16.), r.h), t.px(14.), fg);
                     }
                 }
                 if k == 0
@@ -350,15 +378,17 @@ impl PopupMenu {
                     let inner = r.inset_xy(t.px(12.), 0);
                     cx.line(
                         label,
-                        t.text(crate::ui::theme::TypeRole::Label),
+                        t.text(crate::ui::theme::TypeRole::Label).gray(fg),
                         Rect { y: inner.y + t.px(6.), h: t.px(20.), ..inner },
                         HAlign::Left,
                     );
                     cx.line(
                         name,
-                        t.text(crate::ui::theme::TypeRole::Metadata)
-                            .size(t.px_f32(10.))
-                            .gray(crate::ui::theme::SECONDARY),
+                        t.text(crate::ui::theme::TypeRole::Metadata).size(t.px_f32(10.)).gray(if selected {
+                            PAPER
+                        } else {
+                            crate::ui::theme::SECONDARY
+                        }),
                         Rect { y: inner.y + t.px(26.), h: t.px(28.), w: inner.w - t.px(24.), ..inner },
                         HAlign::Left,
                     );
@@ -373,7 +403,7 @@ impl PopupMenu {
                         } else {
                             crate::gfx::Weight::Regular
                         })
-                        .gray(if self.enabled[k] { INK } else { crate::ui::theme::DISABLED_TEXT }),
+                        .gray(fg),
                     r.inset_xy(t.px(if self.library_sort || self.browse_picker { 12. } else { 16. }), 0),
                     HAlign::Left,
                 );
@@ -392,7 +422,7 @@ impl PopupMenu {
             let ir = self.item_rect(k, t);
             let fg = if !self.enabled[k] {
                 crate::ui::theme::INK3
-            } else if self.pressed == Some(k) && self.press.is_down() {
+            } else if self.checked == Some(k) || self.pressed == Some(k) && self.press.is_down() {
                 // Round only the corners that sit in a corner of the card.
                 cx.canvas.fill_rounded_rect(ir, t.radius_sheet - t.border as f32, INK_FILL);
                 let [top_left, top_right, bottom_left, bottom_right] = self.card_corners(k);
@@ -570,6 +600,45 @@ mod dismissal_tests {
         ] {
             m.on_gesture(&Gesture::Down(p), &t);
             assert_eq!(m.on_gesture(&end, &t), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod batch2_tests {
+    use super::*;
+    #[test]
+    fn floating_reference_dropdowns_keep_all_rows_above_the_footer() {
+        for (w, h) in [(360, 480), (480, 360), (1236, 1648), (1648, 1236)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            for count in [2, 6, 12] {
+                for anchor in [Rect::new(0, 0, 44, 44), Rect::new(w - 44, h - 44, 44, 44)] {
+                    let mut menu = PopupMenu::reference(vec![(None, "Choice".into()); count], anchor, screen, &t);
+                    assert!(screen.contains_rect(&menu.rect));
+                    assert!(menu.rect.bottom() <= screen.bottom() - t.px(44.));
+                    for (i, r) in menu.item_rects(&t).into_iter().enumerate() {
+                        assert!(menu.rect.contains_rect(&r));
+                        assert!(r.h >= t.px(44.) && r.w >= t.px(44.));
+                        let p = r.center();
+                        menu.on_gesture(&Gesture::Down(p), &t);
+                        assert_eq!(menu.on_gesture(&Gesture::Tap(p), &t), Some(MenuEvent::Chosen(i)));
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn long_legacy_dropdown_retains_targets_instead_of_compressing_rows() {
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1648, 1236);
+        let mut menu = PopupMenu::open(vec![(None, "Choice".into()); 24], screen.center(), screen, &t);
+        assert!(screen.contains_rect(&menu.rect));
+        for (i, r) in menu.item_rects(&t).into_iter().enumerate() {
+            assert!(menu.rect.contains_rect(&r));
+            assert!(r.h >= t.target && r.w >= t.target);
+            menu.on_gesture(&Gesture::Down(r.center()), &t);
+            assert_eq!(menu.on_gesture(&Gesture::Tap(r.center()), &t), Some(MenuEvent::Chosen(i)));
         }
     }
 }

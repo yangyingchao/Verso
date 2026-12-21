@@ -159,7 +159,7 @@ impl LibraryManagement {
             capacity: 1,
             roots: Vec::new(),
             collection: Collection::new(0x623A, 1, Bounds::Known(1), 1),
-            pager: UniversalPagination::new(Variant::Compact),
+            pager: UniversalPagination::new(Variant::Standard),
             gesture: PaginationGesture::default(),
             body: Rect::default(),
             slot: Rect::default(),
@@ -222,6 +222,10 @@ impl LibraryManagement {
             .collect();
         self.remove.clear();
         let start = (self.collection.displayed - 1) * capacity;
+        if pages {
+            self.slot.y = (self.body.y + (self.controls.len() - start).min(capacity) as i32 * t.px(44.) + t.px(8.))
+                .min(self.screen.bottom() - t.px(44.));
+        }
         for (i, (control, button)) in self.controls.iter_mut().enumerate().skip(start).take(capacity) {
             let rect = Rect::new(self.body.x, self.body.y + (i - start) as i32 * t.px(44.), self.body.w, t.px(44.));
             button.place(rect, &t);

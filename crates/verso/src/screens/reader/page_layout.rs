@@ -557,21 +557,19 @@ impl ReaderLayout {
                 }
                 for (i, r) in self.rows.visible() {
                     let row = &self.rows.rows[i];
-                    if row.mark {
-                        c.canvas.fill_rect(r, ROW);
-                        c.canvas.fill_rect(Rect { w: t.px(3.), ..r }, INK);
-                    }
+                    let (bg, fg) = crate::ui::theme::selection_colors(row.mark, row.enabled);
+                    c.canvas.fill_rect(r, bg);
                     let inner = r.inset_xy(t.px(16.), 0);
                     let sample = row.value.as_deref().unwrap_or("");
-                    let sample_style = t.text(TypeRole::Body).size(t.px_f32(12.)).gray(SECONDARY);
+                    let sample_style =
+                        t.text(TypeRole::Body).size(t.px_f32(12.)).gray(if row.mark { fg } else { SECONDARY });
                     let sample_w = c.text.width(sample, sample_style).ceil() as i32;
                     c.line(
                         &row.label,
-                        t.text(TypeRole::Body).size(t.px_f32(13.)).weight(if row.mark {
-                            Weight::SemiBold
-                        } else {
-                            Weight::Regular
-                        }),
+                        t.text(TypeRole::Body)
+                            .size(t.px_f32(13.))
+                            .weight(if row.mark { Weight::SemiBold } else { Weight::Regular })
+                            .gray(fg),
                         Rect { w: (inner.w - sample_w - t.px(12.)).max(t.px(100.)), ..inner },
                         HAlign::Left,
                     );

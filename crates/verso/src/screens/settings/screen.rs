@@ -437,6 +437,8 @@ impl<P: Page> Screen for SettingsPage<P> {
                 }
                 let n = self.pages.collection.displayed.saturating_sub(1).min(all.len() - 1);
                 (visible, layout) = all.into_iter().nth(n).unwrap();
+                let bottom = visible.iter().map(|i| layout.rows[*i].rect.bottom()).max().unwrap_or(self.content.y);
+                self.pages.compact_footer(bottom, t);
             }
             self.placed.clear();
             for (i, (row, placed)) in sections.iter().flat_map(|s| &s.rows).zip(&layout.rows).enumerate() {
@@ -597,6 +599,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                 self.mark = Some(id);
                 self.reveal_focus = true;
                 self.stale = true;
+                cx.redraw();
                 if let Some(i) = result {
                     return self.page.on_row(id, RowEvent::Choose(i), cx);
                 }
@@ -1000,6 +1003,64 @@ pub(super) mod tests {
         });
         assert!(page.picker.is_none(), "redraw must preserve the shared Sheet outside latch");
         assert_eq!(page.mark, Some("page_numbers"));
+    }
+
+    #[test]
+    fn batch2_picker_selection_redraws_immediately_and_outside_contact_is_exclusive() {
+        use super::super::reading::ReadingPage;
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("data"));
+            let t = Theme::for_dpi(300);
+            let mut page = SettingsPage::new(&t, screen, store.clone(), ReadingPage::new(env(&store)));
+            draw(&mut page, &t, screen);
+            let row = page.control("page_numbers");
+            tap(&mut page, &t, screen, row);
+            draw(&mut page, &t, screen);
+            let point = page.picker.as_ref().unwrap().option_rect(1).center();
+            redraws(&mut page, &t, screen, Gesture::Down(point));
+            assert!(redraws(&mut page, &t, screen, Gesture::Tap(point)), "closing requires its own redraw");
+            assert!(page.picker.is_none());
+            assert_eq!(store.settings().page_numbers(), crate::page_layout::PageNumbers::Book);
+            draw(&mut page, &t, screen);
+            let toggle = match &page.widgets["koreader"] {
+                Widget::Switch(toggle) => toggle.hit_rect(),
+                _ => unreachable!(),
+            };
+            let value = store.settings().koreader_progress;
+            tap(&mut page, &t, screen, row);
+            draw(&mut page, &t, screen);
+            // In landscape the toggle lies outside the right docked panel.
+            let outside = if screen.w > screen.h {
+                crate::geom::Point::new(toggle.x + 5, toggle.center().y)
+            } else {
+                crate::geom::Point::new(10, 50)
+            };
+            redraws(&mut page, &t, screen, Gesture::Down(outside));
+            draw(&mut page, &t, screen);
+            redraws(&mut page, &t, screen, Gesture::Tap(outside));
+            assert!(page.picker.is_none(), "outside dismissal must survive an intervening redraw");
+            assert_eq!(store.settings().koreader_progress, value, "dismissal cannot tap through");
+            draw(&mut page, &t, screen);
+            tap(&mut page, &t, screen, toggle);
+            assert_eq!(store.settings().koreader_progress, !value, "the next independent touch works");
+            draw(&mut page, &t, screen);
+            // Open a different setting, advancing the existing page owner if needed.
+            if !page.placed.iter().any(|(id, _)| *id == "shaping") {
+                page.pages.key(crate::platform::KeyAction::PageNext);
+                page.stale = true;
+                draw(&mut page, &t, screen);
+            }
+            let shaping = page.control("shaping");
+            tap(&mut page, &t, screen, shaping);
+            assert_eq!(page.picker.as_ref().map(|p| p.id), Some("shaping"));
+            let mut redraw = false;
+            with_cx(&t, screen, &mut redraw, |cx| {
+                cx.now += std::time::Duration::from_secs(2);
+                page.on_tick(cx);
+            });
+            assert_eq!(page.picker.as_ref().map(|p| p.id), Some("shaping"), "no stale dismissal of a newer setting");
+        }
     }
 
     /// A press and its release redraw, and so does the search mark going;

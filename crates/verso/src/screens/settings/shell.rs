@@ -116,48 +116,64 @@ pub(super) struct Picker {
     variants: Vec<String>,
     screen: Rect,
     fit_preview: bool,
+    pager: crate::ui::widgets::Pager,
+    capacity: usize,
 }
 impl Picker {
     pub fn new(row: &super::model::Row, screen: Rect, t: &Theme) -> Self {
         let super::model::Kind::Picker { options, selected } = &row.kind else { unreachable!("picker row") };
-        let names: Vec<_> = options.iter().map(|o| o.name).collect();
-        let selected = *selected;
-        let id = row.id;
-        let title = row.label.clone();
-        let note = row.note.clone();
-        let variants = row.variants.clone();
-        let heading = if id == "lookup_position" { 44. } else { 51. };
-        let height = t.px(heading + names.len() as f32 * 44. + 12.);
-        let sheet = crate::ui::widgets::Sheet::docked(height, screen, ReferenceViewport::new(screen), true)
-            .expect("simple Settings picker fits");
-        let r = sheet.rect();
-        let rows = names
+        let rows = options
             .iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let mut b = crate::ui::widgets::Button::control(*name, crate::ui::widgets::ButtonKind::Text);
-                b.place(
-                    Rect::new(r.x + t.px(16.), r.y + t.px(heading) + i as i32 * t.px(44.), r.w - t.px(32.), t.px(44.)),
-                    t,
-                );
-                b
-            })
-            .collect();
-        Self { id, title, sheet, rows, selected, note, variants, screen, fit_preview: false }
+            .map(|o| crate::ui::widgets::Button::control(o.name, crate::ui::widgets::ButtonKind::Text))
+            .collect::<Vec<_>>();
+        let height = t.px(63. + rows.len() as f32 * 44.).min(screen.h);
+        let sheet = crate::ui::widgets::Sheet::docked(height, screen, ReferenceViewport::new(screen), true)
+            .expect("bounded Settings picker fits");
+        let mut pager = crate::ui::widgets::Pager::new(1);
+        pager.reference = true;
+        Self {
+            id: row.id,
+            title: row.label.clone(),
+            sheet,
+            rows,
+            selected: *selected,
+            note: row.note.clone(),
+            variants: row.variants.clone(),
+            screen,
+            fit_preview: false,
+            pager,
+            capacity: options.len().max(1),
+        }
     }
     pub fn with_fit_preview(mut self, fit: bool) -> Self {
         self.fit_preview = fit;
         self
     }
+    fn visible(&self) -> std::ops::Range<usize> {
+        let first = self.pager.page * self.capacity;
+        first..(first + self.capacity).min(self.rows.len())
+    }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let row_h = if self.fit_preview { 80. } else { 44. };
-        let heading = if self.id == "lookup_position" { 44. } else { 51. };
-        let note = self.selected.and_then(|i| self.variants.get(i)).or(self.note.as_ref());
+        let row_h = t.px(if self.fit_preview { 80. } else { 44. });
+        let heading = t.px(if self.id == "lookup_position" { 44. } else { 51. });
         let width = if self.screen.w > self.screen.h { t.px(288.) } else { self.screen.w };
-        let help = note
-            .map_or(0, |n| cx.text.measure(n, t.small, Some((width - t.px(32.)) as f32)).1.ceil() as i32 + t.px(12.));
-        let height = t.px(heading + self.rows.len() as f32 * row_h + 12.) + help;
+        // Measure every explanation once per layout so changing the selected value
+        // cannot move the panel during an owned contact.
+        let help = self
+            .note
+            .iter()
+            .chain(&self.variants)
+            .map(|n| cx.text.measure(n, t.small, Some((width - t.px(32.)) as f32)).1.ceil() as i32 + t.px(12.))
+            .max()
+            .unwrap_or(0);
+        let fixed = heading + t.px(12.) + help;
+        let paged = fixed + self.rows.len() as i32 * row_h > self.screen.h;
+        let footer = if paged { t.px(44.) } else { 0 };
+        self.capacity = ((self.screen.h - fixed - footer) / row_h).max(1) as usize;
+        self.pager.set(self.pager.page, self.rows.len().div_ceil(self.capacity));
+        let visible = self.visible();
+        let height = fixed + visible.len() as i32 * row_h + footer;
         if let Some(sheet) =
             crate::ui::widgets::Sheet::docked(height, self.screen, ReferenceViewport::new(self.screen), true)
             && sheet.rect() != self.sheet.rect()
@@ -167,7 +183,16 @@ impl Picker {
         let r = self.sheet.rect();
         for (i, b) in self.rows.iter_mut().enumerate() {
             b.place(
-                Rect::new(r.x + t.px(16.), r.y + t.px(heading) + i as i32 * t.px(row_h), r.w - t.px(32.), t.px(row_h)),
+                if visible.contains(&i) {
+                    Rect::new(
+                        r.x + t.px(16.),
+                        r.y + heading + (i - visible.start) as i32 * row_h,
+                        r.w - t.px(32.),
+                        row_h,
+                    )
+                } else {
+                    Rect::default()
+                },
                 t,
             );
         }
@@ -178,58 +203,48 @@ impl Picker {
             Rect::new(r.x + t.px(16.), r.y + t.px(12.), r.w - t.px(32.), t.px(23.)),
             HAlign::Left,
         );
-        for (i, b) in self.rows.iter().enumerate() {
-            if self.selected == Some(i) {
-                cx.fill(b.rect(), crate::ui::theme::FILL);
-            }
+        for i in visible.clone() {
+            let b = &self.rows[i];
+            let selected = self.selected == Some(i);
+            let (bg, fg) = crate::ui::theme::selection_colors(selected, true);
+            cx.fill(b.rect(), if b.is_pressed() && !selected { crate::ui::theme::ROW } else { bg });
+            let at = b.rect();
+            let label = if self.fit_preview {
+                Rect::new(at.x + t.px(8.), at.y + t.px(16.), at.w - t.px(80.), t.px(23.))
+            } else {
+                at.inset_xy(t.px(8.), 0)
+            };
+            cx.line(
+                &b.label,
+                t.body.weight(if selected { Weight::SemiBold } else { Weight::Regular }).gray(fg),
+                label,
+                HAlign::Left,
+            );
             if self.fit_preview {
-                let at = b.rect();
-                let left = Rect::new(at.x + t.px(8.), at.y + t.px(16.), at.w - t.px(80.), t.px(23.));
-                cx.line(
-                    &b.label,
-                    t.body.weight(if self.selected == Some(i) { Weight::SemiBold } else { Weight::Regular }),
-                    left,
-                    HAlign::Left,
-                );
                 cx.line(
                     if i == 0 { "Whole image" } else { "Centered crop" },
-                    t.small.gray(crate::ui::theme::INK2),
-                    Rect { y: left.bottom(), ..left },
+                    t.small.gray(fg),
+                    Rect { y: label.bottom(), ..label },
                     HAlign::Left,
                 );
-                super::sleep::draw_fit_preview(
-                    cx,
-                    Rect::new(at.right() - t.px(56.), at.y + t.px(10.), t.px(48.), t.px(60.)),
-                    i == 1,
-                );
-                cx.hline(at.bottom(), at.x, at.right(), t.hairline, crate::ui::theme::RULE);
-            } else if self.id == "lookup_position" {
-                if b.is_pressed() {
-                    cx.fill(b.rect(), crate::ui::theme::FILL);
-                }
-                cx.line(
-                    &b.label,
-                    t.body.weight(if self.selected == Some(i) { Weight::SemiBold } else { Weight::Regular }),
-                    b.rect(),
-                    HAlign::Left,
-                );
-            } else {
-                b.draw(cx);
+                // The image sample remains a white page, including on a selected row.
+                let preview = Rect::new(at.right() - t.px(56.), at.y + t.px(10.), t.px(48.), t.px(60.));
+                cx.fill(preview, crate::ui::theme::PAPER);
+                super::sleep::draw_fit_preview(cx, preview, i == 1);
             }
+            cx.hline(at.bottom(), at.x, at.right(), t.hairline, crate::ui::theme::RULE);
         }
-        if let Some(note) = note {
+        let bottom = r.y + heading + visible.len() as i32 * row_h;
+        if let Some(note) = self.selected.and_then(|i| self.variants.get(i)).or(self.note.as_ref()) {
             cx.paragraph(
                 note,
                 t.small.gray(crate::ui::theme::INK2),
-                Rect::new(
-                    r.x + t.px(16.),
-                    r.y + t.px(heading + self.rows.len() as f32 * row_h + 6.),
-                    r.w - t.px(32.),
-                    help,
-                ),
+                Rect::new(r.x + t.px(16.), bottom + t.px(6.), r.w - t.px(32.), help),
                 HAlign::Left,
             );
         }
+        self.pager.place(Rect::new(r.x + t.px(16.), bottom + help, r.w - t.px(32.), footer), t);
+        self.pager.draw(cx);
     }
     pub fn gesture(&mut self, g: &Gesture) -> Option<Option<usize>> {
         use crate::ui::widgets::sheet::PanelGesture;
@@ -238,15 +253,70 @@ impl Picker {
             PanelGesture::Consumed => return None,
             PanelGesture::Content => {}
         }
-        for (i, b) in self.rows.iter_mut().enumerate() {
-            if b.on_gesture(g) {
+        if self.pager.on_gesture(g).is_some() {
+            return None;
+        }
+        for i in self.visible() {
+            if self.rows[i].on_gesture(g) {
                 return Some(Some(i));
             }
         }
         None
     }
+    #[cfg(test)]
+    pub fn option_rect(&self, index: usize) -> Rect {
+        self.rows[index].rect()
+    }
     #[cfg(feature = "desktop")]
     pub fn capture(&self) -> serde_json::Value {
-        serde_json::json!({"title":self.title,"panel":rect_json(self.sheet.rect()),"options":self.rows.iter().map(|b|serde_json::json!({"label":b.label,"rect":rect_json(b.rect())})).collect::<Vec<_>>()})
+        serde_json::json!({"title":self.title,"panel":rect_json(self.sheet.rect()),"page":self.pager.page + 1,"pages":self.pager.pages,
+            "options":self.visible().map(|i|serde_json::json!({"index":i,"label":self.rows[i].label,"rect":rect_json(self.rows[i].rect())})).collect::<Vec<_>>()})
+    }
+}
+
+#[cfg(test)]
+mod batch2_tests {
+    use super::*;
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+
+    #[test]
+    fn long_picker_reaches_every_option_at_full_height_in_both_orientations() {
+        for (w, h) in [(360, 480), (480, 360)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = theme(&Theme::for_dpi(167), screen);
+            let row = super::super::model::Row::picker("test", "Options", vec!["Choice"; 20], Some(0))
+                .note("An explanation.");
+            let mut picker = Picker::new(&row, screen, &t);
+            let (mut canvas, mut text, mut icons) =
+                (Canvas::new(w as u32, h as u32), TextRenderer::new(), IconRenderer::default());
+            let mut seen = Vec::new();
+            loop {
+                picker.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+                assert!(screen.contains_rect(&picker.sheet.rect()));
+                for i in picker.visible() {
+                    let r = picker.rows[i].rect();
+                    assert!(picker.sheet.rect().contains_rect(&r));
+                    assert_eq!(r.h, t.px(44.));
+                    seen.push(i);
+                }
+                if picker.pager.page + 1 == picker.pager.pages {
+                    break;
+                }
+                // Exercise the existing arrow owner, not synthetic option selection.
+                let point = crate::geom::Point::new(
+                    picker.sheet.rect().right() - t.px(34.),
+                    picker.sheet.rect().bottom() - t.px(34.),
+                );
+                picker.gesture(&Gesture::Down(point));
+                picker.gesture(&Gesture::Tap(point));
+                assert_eq!(picker.pager.page, seen.len() / picker.capacity);
+            }
+            assert_eq!(seen, (0..20).collect::<Vec<_>>());
+            let i = 19;
+            let point = picker.rows[i].rect().center();
+            assert_eq!(picker.gesture(&Gesture::Tap(point)), None, "a stale release has no owned Down");
+            picker.gesture(&Gesture::Down(point));
+            assert_eq!(picker.gesture(&Gesture::Tap(point)), Some(Some(i)));
+        }
     }
 }

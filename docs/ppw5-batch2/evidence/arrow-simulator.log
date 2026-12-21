@@ -1,0 +1,13 @@
+after arrows-previous-disabled-portrait Library
+after arrows-next-portrait Library
+after arrows-next-previous-portrait Library
+after arrows-last-next-disabled-portrait Library
+after arrows-empty-next-portrait Library
+after arrows-menu-outside-portrait Library
+after arrows-previous-disabled-landscape Library
+after arrows-next-landscape Library
+after arrows-next-previous-landscape Library
+after arrows-last-next-disabled-landscape Library
+after arrows-empty-next-landscape Library
+after arrows-menu-outside-landscape Library
+PASS 12 focused simulator scenarios /private/tmp/verso-ppw5-batch2-review/after

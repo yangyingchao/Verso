@@ -76,12 +76,7 @@ impl View {
         let owner = if self.subset {
             footer.inset_xy(t.px(16.), 0)
         } else {
-            Rect::new(
-                self.screen.right() - t.px(if self.screen.w > self.screen.h { 76. } else { 73. }),
-                footer.y,
-                t.px(64.),
-                footer.h,
-            )
+            Rect::new(self.screen.right() - t.px(152.), footer.y, t.px(136.), footer.h)
         };
         self.universal.place(
             Placement { owner, parent: footer, screen: self.screen, centered: !self.subset },

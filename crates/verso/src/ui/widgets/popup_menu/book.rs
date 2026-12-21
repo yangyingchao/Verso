@@ -120,7 +120,7 @@ impl PopupMenu {
         self.rect = Rect::new(a.screen.right() - w, a.screen.bottom() - h, w, h);
         a.header = Rect::new(self.rect.x + t.px(16.), self.rect.y + t.px(14.), w - t.px(32.), t.px(title_h));
         a.body = Rect::new(a.header.x, a.header.bottom() + t.px(8.), a.header.w, count as i32 * self.row_h);
-        a.footer = Rect::new(self.rect.x + t.px(16.), self.rect.bottom() - footer_h, w - t.px(32.), footer_h);
+        a.footer = Rect::new(self.rect.x + t.px(16.), a.body.bottom(), w - t.px(32.), footer_h);
         a.pagination.place(
             Placement { owner: a.footer, parent: self.rect, screen: a.screen, centered: false },
             &a.collection,

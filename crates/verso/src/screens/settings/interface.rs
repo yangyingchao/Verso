@@ -268,6 +268,8 @@ impl InterfaceFontScreen {
             .collect();
         self.list = List::new(rows);
         self.list.place(self.pages.list, t.px(44.), 0);
+        let bottom = self.list.visible().map(|(_, r)| r.bottom()).max().unwrap_or(self.pages.list.y);
+        self.pages.compact_footer(bottom, &t);
     }
 
     fn first(&self) -> usize {
@@ -365,13 +367,12 @@ impl Screen for InterfaceFontScreen {
                 let selected = current
                     .as_ref()
                     .map_or(index == 0, |choice| font.name == choice.name && font.file.as_ref() == Some(&choice.file));
-                if selected || self.list.is_pressed(slot) {
-                    shell::mark(rect, &mut cx);
-                }
+                let (bg, fg) = crate::ui::theme::selection_colors(selected, true);
+                cx.fill(rect, if self.list.is_pressed(slot) && !selected { crate::ui::theme::ROW } else { bg });
                 let family = cx.text.book_family(&font.name, font.file.as_deref());
                 cx.line(
                     if index == 0 { "Inter (default)" } else { &font.name },
-                    t.body.family(family).weight(if selected { Weight::SemiBold } else { Weight::Regular }),
+                    t.body.family(family).weight(if selected { Weight::SemiBold } else { Weight::Regular }).gray(fg),
                     rect,
                     HAlign::Left,
                 );

@@ -388,11 +388,7 @@ pub(super) fn editorial(
                 y += heading;
             }
         }
-        // A final action group uses remaining space above the collection pager.
-        // When it does not fit, the ordinary group/page owner moves it intact.
-        if first && section.bottom && group <= budget {
-            y = y.max(area.y + budget - group - t.px(12.));
-        }
+        // Keep final actions in the same compact reading flow as their guidance.
         let moved = p.moved(area.x, y);
         layout.rows[i] = moved;
         visible.push(i);
@@ -438,7 +434,11 @@ mod tests {
                 assert_eq!(footer.control.x, area.x);
                 assert!(footer.control.w < area.w);
                 assert!(footer.note.bottom() < footer.control.y);
-                assert_eq!(footer.control.bottom(), budget_bottom - t.px(12.));
+                assert!(footer.control.bottom() <= budget_bottom);
+                if visible.len() > 2 {
+                    let previous = layout.rows[visible[visible.len() - 2]];
+                    assert!(footer.rect.y - previous.rect.bottom() <= t.px(12.), "no forced empty action spacer");
+                }
                 for pair in visible.windows(2) {
                     assert!(layout.rows[pair[0]].rect.bottom() <= layout.rows[pair[1]].rect.y);
                 }

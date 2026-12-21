@@ -1,0 +1,22 @@
+after reading-portrait settings-page
+after page-numbers-portrait settings-page
+after selected-portrait settings-page
+after outside-portrait settings-page
+after font-portrait interface-font
+after folders-portrait Library & Home
+after home-portrait Home
+after library-portrait Library
+after browse-menu-portrait Library
+after shaping-portrait settings-page
+after reading-landscape settings-page
+after page-numbers-landscape settings-page
+after selected-landscape settings-page
+after outside-landscape settings-page
+after font-landscape interface-font
+after folders-landscape Library & Home
+after home-landscape Home
+after library-landscape Library
+after browse-menu-landscape Library
+after reading-next-landscape settings-page
+after shaping-landscape settings-page
+PASS 21 focused simulator scenarios /private/tmp/verso-ppw5-batch2-review/after

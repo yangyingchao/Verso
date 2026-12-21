@@ -35,6 +35,18 @@ pub const DIVIDER: u8 = 0xcc; // #d4d4d4
 pub const RULE: u8 = 0xdd; // #e3e3e3
 pub const ROW: u8 = 0xee; // #f2f2f2
 
+/// Shared single-choice polarity: disabled takes precedence over selection.
+/// Press feedback is transient and must not masquerade as a committed choice.
+pub fn selection_colors(selected: bool, enabled: bool) -> (u8, u8) {
+    if !enabled {
+        (PAPER, DISABLED_TEXT)
+    } else if selected {
+        (INK_FILL, PAPER)
+    } else {
+        (PAPER, INK)
+    }
+}
+
 /// Shared redesign roles, not document formatting settings. Context-specific
 /// title fitting and dense-control exceptions remain with their screen owner.
 #[derive(Clone, Copy, Debug)]
