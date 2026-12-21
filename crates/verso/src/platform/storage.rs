@@ -100,7 +100,7 @@ pub fn validate_session() -> Result<()> {
     anyhow::ensure!(verso_update::identity::writable(&store.root()), "unsafe effective data root");
     for path in store.admission_folders() {
         #[cfg(feature = "kindle")]
-        if verso_update::identity::shared_book_source(&path) {
+        if verso_update::identity::shared_library_source(&path) {
             continue;
         }
         anyhow::ensure!(verso_update::identity::writable(&path), "unsafe library folder: {}", path.display());
@@ -158,11 +158,15 @@ fn kobo(onboard: &Path) -> DevicePaths {
 
 #[cfg(feature = "kindle")]
 fn device() -> DevicePaths {
-    let us = Path::new("/mnt/us");
+    kindle(Path::new("/mnt/us"))
+}
+
+#[cfg(any(feature = "kindle", test))]
+fn kindle(us: &Path) -> DevicePaths {
     DevicePaths {
         storage: Some(us.into()),
         install_root: (!cfg!(test)).then(|| us.into()),
-        library_folders: vec![us.join("verso-redesign/books")],
+        library_folders: vec![us.join("documents")],
         browse_root: us.join("verso-redesign"),
         browse_start: us.join("verso-redesign"),
         data: us.join("verso-redesign/data"),
@@ -271,5 +275,18 @@ mod tests {
         assert_eq!(p.koreader.as_deref(), Some(Path::new("/mnt/onboard/.adds/koreader")));
         assert_eq!(p.install_root.as_deref(), Some(Path::new("/mnt/onboard/.adds")));
         assert_eq!(p.app(), verso, "components installed to verso/ are Verso's folder");
+    }
+}
+
+#[cfg(test)]
+mod startup_default_tests {
+    use super::*;
+    #[test]
+    fn kindle_documents_is_only_the_discovery_default() {
+        let p = kindle(Path::new("/mnt/us"));
+        assert_eq!(p.library_folders, vec![PathBuf::from("/mnt/us/documents")]);
+        assert!(p.data.starts_with("/mnt/us/verso-redesign"));
+        assert!(p.cache.starts_with("/mnt/us/verso-redesign"));
+        assert_eq!(p.temp, PathBuf::from(verso_update::identity::RUNTIME));
     }
 }

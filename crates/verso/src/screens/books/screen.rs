@@ -410,6 +410,10 @@ impl Screen for Books {
                         } else {
                             "No matching books. Try another title, author or filename.".into()
                         }
+                    } else if self.missing_shown() {
+                        missing_message(&self.missing_roots)
+                    } else if !self.errors.is_empty() && !self.scanning {
+                        "Library scan failed. Rescan library to retry; saved data is kept.".into()
                     } else if !self.index.scan_complete
                         || !self.index.uncertain_paths.is_empty()
                         || !self.errors.is_empty()

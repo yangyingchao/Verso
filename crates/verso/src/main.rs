@@ -84,6 +84,7 @@ const fn build_abi() -> &'static str {
 }
 
 fn main() {
+    let entry_started = Instant::now();
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
         println!("Verso Redesign {} ({}, {})", env!("CARGO_PKG_VERSION"), env!("VERSO_GIT_COMMIT"), build_abi());
         return;
@@ -151,6 +152,7 @@ fn main() {
         return;
     }
     logging::init();
+    log::info!("startup stage: admission elapsed_us={}", entry_started.elapsed().as_micros());
     log::info!(
         "Verso {} ({}, {}) starting (pid={})",
         env!("CARGO_PKG_VERSION"),

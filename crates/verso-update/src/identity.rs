@@ -60,6 +60,20 @@ pub fn shared_book_source(path: &Path) -> bool {
         && no_symlinks(path)
 }
 
+/// Owner-selected discovery default. Read access only; never grants Web Books mutation.
+pub fn shared_library_source(path: &Path) -> bool {
+    path.starts_with("/mnt/us/documents")
+        && path.components().all(|c| match c {
+            Component::Normal(s) => {
+                let part = s.to_string_lossy();
+                unambiguous(&part) && !part.starts_with('.') && !part.to_ascii_lowercase().ends_with(".sdr")
+            }
+            Component::RootDir => true,
+            _ => false,
+        })
+        && no_symlinks(path)
+}
+
 /// Development writable destinations must never resolve into stock state or libraries.
 pub fn writable(path: &Path) -> bool {
     let folded = path.to_string_lossy().to_ascii_lowercase();
@@ -78,6 +92,25 @@ pub fn writable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documents_discovery_does_not_expand_mutation_scope() {
+        for path in ["/mnt/us/documents", "/mnt/us/documents/epub-redesign/book.epub"] {
+            let path = Path::new(path);
+            assert!(shared_library_source(path));
+            assert!(!shared_book_source(path));
+            assert!(!writable(path));
+        }
+        for path in [
+            "/mnt/us/documents-other",
+            "/mnt/us/documents/../verso",
+            "/mnt/us/documents/Book.sdr/metadata.lua",
+            "/mnt/us/documents/.state/x",
+            "/mnt/us/documents/FOLDER~1/x",
+        ] {
+            assert!(!shared_library_source(Path::new(path)), "{path}");
+        }
+    }
 
     #[test]
     fn shared_books_are_readable_without_authorizing_mutation_or_stock_state() {

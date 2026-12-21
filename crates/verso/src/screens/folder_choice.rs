@@ -9,8 +9,7 @@
 //! list was saved) folders found with books start ticked, except one holding
 //! ticked folders, and are saved when the walk ends.
 //! Until a list is saved the library falls back to the device default
-//! (`documents` on a Kindle), which is no choice: it is listed like any
-//! folder, only with books.
+//! (`documents` on a Kindle), shown even when empty.
 //!
 //! The walk ends by counting books loose in the storage root, which the
 //! library never shows unless the root itself was chosen; the status line
@@ -47,10 +46,16 @@ fn saved(settings: &Settings) -> bool {
     settings.library_folders.is_some() || settings.library_folder.is_some() || Store::library_folders_overridden()
 }
 
-/// The folders the user chose (or `VERSO_BOOKS`'s); none before a list
-/// was saved, when the library's fallback is not a choice.
+/// Saved selections (or VERSO_BOOKS), otherwise the device default under storage.
 pub fn chosen_folders(store: &Store) -> Vec<PathBuf> {
-    if saved(&store.settings()) { store.library_folders() } else { Vec::new() }
+    if saved(&store.settings()) {
+        store.library_folders()
+    } else {
+        // The physical device default is a visible choice, even when empty.
+        crate::store::storage_root().map_or_else(Vec::new, |root| {
+            store.library_folders().into_iter().filter(|p| p.starts_with(&root)).collect()
+        })
+    }
 }
 
 /// The status line for books loose in the storage root.
@@ -73,6 +78,7 @@ struct Listed {
     /// None until counted.
     books: Option<usize>,
     available: Option<bool>,
+    failed: bool,
     koreader_home: bool,
 }
 
@@ -92,6 +98,7 @@ pub struct FolderChoice {
     /// Books loose in the storage root, as the last walk counted them.
     loose: usize,
     unavailable: bool,
+    scan_failed: bool,
     /// Where the walk looks besides the chosen folders.
     root: Option<PathBuf>,
     koreader_settings: Option<PathBuf>,
@@ -108,13 +115,21 @@ pub struct FolderChoice {
 impl FolderChoice {
     /// Starts the walk; [`place`](Self::place) it before drawing.
     pub fn new(t: &Theme, store: Store, waker: Waker, tick_found: bool) -> Self {
+        Self::build(t, store, waker, tick_found, true)
+    }
+
+    pub fn deferred(t: &Theme, store: Store, waker: Waker, tick_found: bool) -> Self {
+        Self::build(t, store, waker, tick_found, false)
+    }
+
+    fn build(t: &Theme, store: Store, waker: Waker, tick_found: bool, start: bool) -> Self {
         let overridden = Store::library_folders_overridden();
         let mut this = Self {
             folders: chosen_folders(&store),
             retain_failed: tick_found,
             save_failed: false,
             auto_tick: tick_found && !saved(&store.settings()),
-            root: if overridden { None } else { crate::platform::storage::paths().library_folders.first().cloned() },
+            root: if overridden { None } else { crate::store::storage_root() },
             koreader_settings: None,
             store,
             waker,
@@ -123,6 +138,7 @@ impl FolderChoice {
             discovery: None,
             loose: 0,
             unavailable: false,
+            scan_failed: false,
             list: List::new(Vec::new()),
             area: Rect::default(),
             no_books_room: 0,
@@ -133,7 +149,9 @@ impl FolderChoice {
             },
             status: Rect::default(),
         };
-        this.discover(t);
+        if start {
+            this.discover(t);
+        }
         this
     }
 
@@ -155,6 +173,9 @@ impl FolderChoice {
             return;
         }
         self.folders = chosen_folders(&self.store);
+        if saved(&self.store.settings()) {
+            self.auto_tick = false;
+        }
         self.discover(t);
     }
 
@@ -169,10 +190,20 @@ impl FolderChoice {
         // A row holding a chosen folder would hide it: the folder this list
         // was just narrowed from (back from the picker). The walk lists it
         // again if it is found.
-        self.rows.retain(|r| !sources.fixed.iter().any(|f| f != &r.path && f.starts_with(&r.path)));
+        self.rows.clear();
+        self.unavailable = false;
+        self.scan_failed = false;
+        self.loose = 0;
         for path in &sources.fixed {
             self.merge(
-                Folder { path: path.clone(), books: 0, available: true, koreader_home: false, discovered: false },
+                Folder {
+                    path: path.clone(),
+                    books: 0,
+                    available: true,
+                    failed: false,
+                    koreader_home: false,
+                    discovered: false,
+                },
                 false,
             );
         }
@@ -191,6 +222,7 @@ impl FolderChoice {
             if counted {
                 row.books = Some(folder.books);
                 row.available = Some(folder.available);
+                row.failed = folder.failed;
                 row.koreader_home |= folder.koreader_home;
             }
         } else if !self.rows.iter().any(|r| path.starts_with(&r.path)) {
@@ -204,6 +236,7 @@ impl FolderChoice {
                 books,
                 available: counted.then_some(folder.available),
                 koreader_home: folder.koreader_home,
+                failed: folder.failed,
             });
         } else {
             return;
@@ -245,6 +278,8 @@ impl FolderChoice {
                 });
                 let sub = if r.available == Some(false) {
                     "Folder unavailable · saved choice kept".into()
+                } else if r.failed {
+                    "Scan failed · saved choice kept".into()
                 } else {
                     match (r.koreader_home, count) {
                         (true, Some(count)) => format!("KOReader’s home folder · {count}"),
@@ -276,8 +311,9 @@ impl FolderChoice {
     /// No books in any listed folder, once the walk is done.
     pub fn no_books(&self) -> bool {
         !self.unavailable
+            && !self.scan_failed
             && self.discovery.is_none()
-            && self.rows.iter().all(|r| r.available != Some(false) && r.books.unwrap_or(0) == 0)
+            && self.rows.iter().all(|r| r.available != Some(false) && !r.failed && r.books.unwrap_or(0) == 0)
     }
 
     /// Pending Setup folder intent must survive caller return and block rebuilding.
@@ -306,6 +342,9 @@ impl FolderChoice {
             if self.rows.iter().any(|r| r.available == Some(false)) {
                 return Some("A saved folder is unavailable. Choices and reading data are kept.".into());
             }
+            if self.scan_failed || self.rows.iter().any(|r| r.failed) {
+                return Some("Library scan failed. Reopen this step to retry; saved choices and data are kept.".into());
+            }
             if self.no_books() {
                 return Some(SETUP_EMPTY.into());
             }
@@ -326,6 +365,8 @@ impl FolderChoice {
             )
         } else if self.rows.iter().any(|r| r.available == Some(false)) {
             Some("A saved folder is unavailable. Its selection and reading data are kept. Add an accessible folder or reconnect storage.".into())
+        } else if self.scan_failed || self.rows.iter().any(|r| r.failed) {
+            Some("Library scan failed. Reopen this page to retry; saved choices and data are kept.".into())
         } else if self.loose > 0 && !root_chosen {
             Some(loose_text(self.loose))
         } else if self.no_books() {
@@ -417,6 +458,7 @@ impl FolderChoice {
         let finished = walk.finished();
         let loose = walk.loose();
         let unavailable = walk.unavailable();
+        let failed = walk.failed();
         let found = walk.take();
         let changed = !found.is_empty() || finished;
         for folder in found {
@@ -426,6 +468,7 @@ impl FolderChoice {
             self.discovery = None;
             self.loose = loose;
             self.unavailable = unavailable;
+            self.scan_failed = failed;
             self.save(cx);
         }
         if changed {
@@ -513,6 +556,55 @@ mod tests {
             dark: false,
         };
         f(&mut cx)
+    }
+
+    #[test]
+    fn picker_return_keeps_explicit_selection_without_auto_adding_other_roots() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("storage");
+        let selected = root.join("Selected");
+        let other = root.join("Other");
+        epubs(&selected, 1)?;
+        epubs(&other, 1)?;
+        let store = Store::at(dir.path().join("state"));
+        let t = Theme::for_dpi(300);
+        let mut c = FolderChoice::deferred(&t, store.clone(), Waker::new(|| {}), true);
+        c.root = Some(root);
+        store.save_library_folders(vec![selected.clone()])?;
+        c.reload(&t);
+        walk(&mut c, &t);
+        assert_eq!(store.library_folders(), vec![selected.clone()]);
+        assert!(c.rows.iter().any(|row| row.path == other));
+        assert!(!c.ticked(&other));
+        Ok(())
+    }
+
+    #[test]
+    fn retry_clears_stale_unavailable_and_classifies_terminal_failure() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("storage");
+        let folder = root.join("documents");
+        let store = Store::at(dir.path().join("state"));
+        store.save_library_folders(vec![folder.clone()])?;
+        let t = Theme::for_dpi(300);
+        let mut c = choice(&store, &t, &root, true);
+        assert!(c.status_text().unwrap().contains("unavailable"));
+        std::fs::create_dir_all(&folder)?;
+        c.reload(&t);
+        assert_eq!(c.status_text().as_deref(), Some("Looking for books…"));
+        walk(&mut c, &t);
+        assert!(c.no_books());
+        assert_eq!(c.rows.len(), 1);
+        c.scan_failed = true;
+        assert!(!c.no_books());
+        assert!(c.status_text().unwrap().contains("scan failed"));
+        std::fs::write(folder.join("book.epub"), b"fixture")?;
+        c.reload(&t);
+        walk(&mut c, &t);
+        assert!(!c.no_books());
+        assert_eq!(c.rows[0].books, Some(1));
+        assert!(c.status_text().is_none());
+        Ok(())
     }
 
     #[test]

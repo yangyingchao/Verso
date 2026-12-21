@@ -199,7 +199,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     // The shelf: two rows while nothing was opened, one under the first
     // book opened, gone with the second.
     let index = store.library();
-    for (opened, continues, shown) in [(0, false, 12), (1, true, 12), (2, true, 1)] {
+    for (opened, continues, shown) in [(0, false, 0), (1, true, 12), (2, true, 1)] {
         if opened > 0 {
             let state = BookState {
                 position: crate::document::Position("p".into()),
@@ -212,7 +212,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
         books.home = store.home_summary().unwrap();
         books.refresh(&t);
         assert_eq!((books.home_view.continue_id.is_some(), books.books.len()), (continues, shown), "{opened} opened");
-        assert_eq!(books.home_message(), None);
+        assert_eq!(books.home_message(), if opened == 0 { Some(HomeMessage::OpenLibrary) } else { None });
         assert_eq!(books.home.shelf(8).is_empty(), opened == 2);
     }
 

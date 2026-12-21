@@ -125,6 +125,12 @@ impl Books {
         if self.home_view.continue_id.is_some() || !self.books.is_empty() {
             return None;
         }
+        if !self.scanning && !self.missing_roots.is_empty() {
+            return Some(HomeMessage::FolderMissing);
+        }
+        if !self.scanning && !self.errors.is_empty() {
+            return Some(HomeMessage::ScanFailed);
+        }
         if !self.home.books.is_empty() {
             return Some(HomeMessage::OpenLibrary);
         }
@@ -170,7 +176,8 @@ impl Books {
     /// Home's grid: the recents, or the shelf while there are none. Never both.
     pub(super) fn home_grid_books(&self, recents: usize, shelf: usize) -> Vec<Book> {
         let mut entries = self.home.recents(recents);
-        if entries.is_empty() {
+        // Preserve the existing recommendations once real reading history exists.
+        if entries.is_empty() && self.home.books.iter().any(|entry| entry.status.last_opened > 0) {
             entries = self.home.shelf(shelf);
         }
         entries.iter().map(|e| e.book.clone()).collect()
@@ -615,6 +622,7 @@ pub(super) enum HomeMessage {
     NoBooks,
     FolderMissing,
     OpenLibrary,
+    ScanFailed,
 }
 impl HomeMessage {
     pub(super) fn text(self) -> &'static str {
@@ -622,6 +630,7 @@ impl HomeMessage {
             Self::Finding => "Finding your books…",
             Self::NoBooks => "Your library is empty.",
             Self::FolderMissing => "Verso can't find your library folder. It may have been renamed, moved or deleted.",
+            Self::ScanFailed => "Library scan failed. Open Library to retry; saved data is kept.",
             Self::OpenLibrary => "Open Library to find a book.",
         }
     }

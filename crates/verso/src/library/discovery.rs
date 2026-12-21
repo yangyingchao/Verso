@@ -53,6 +53,7 @@ pub struct Folder {
     pub books: usize,
     /// The selected root could be opened by the discovery worker.
     pub available: bool,
+    pub failed: bool,
     /// KOReader's home folder.
     pub koreader_home: bool,
     /// Found by the walk rather than listed anyway: it starts ticked on a
@@ -89,6 +90,7 @@ pub fn koreader_home(settings: &Path, cancelled: &dyn Fn() -> bool) -> Option<Pa
 /// Supported books in `dir` and below, at most `cap`. When `storage_root`
 /// is true, skips the storage root's own app folders at depth 0, matching
 /// the library scanner.
+#[cfg(test)]
 pub fn count_books(
     dir: &Path,
     storage_root: bool,
@@ -96,16 +98,34 @@ pub fn count_books(
     text_files: &TextFiles,
     cancelled: &dyn Fn() -> bool,
 ) -> usize {
+    count_books_checked(dir, storage_root, cap, text_files, cancelled).0
+}
+
+fn count_books_checked(
+    dir: &Path,
+    storage_root: bool,
+    cap: usize,
+    text_files: &TextFiles,
+    cancelled: &dyn Fn() -> bool,
+) -> (usize, bool) {
     fn walk(
         dir: &Path,
         storage_root: bool,
         cap: usize,
         text_files: &TextFiles,
         count: &mut usize,
+        failed: &mut bool,
         cancelled: &dyn Fn() -> bool,
     ) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
-        for entry in entries.filter_map(Result::ok) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            *failed = true;
+            return;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                *failed = true;
+                continue;
+            };
             if *count >= cap || cancelled() {
                 return;
             }
@@ -115,10 +135,13 @@ pub fn count_books(
                 continue;
             }
             // The entry's own type: symlinks are neither.
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                *failed = true;
+                continue;
+            };
             if kind.is_dir() && !name.ends_with(".sdr") {
                 if !(storage_root && is_app_folder(&name)) {
-                    walk(&entry.path(), false, cap, text_files, count, cancelled);
+                    walk(&entry.path(), false, cap, text_files, count, failed, cancelled);
                 }
             } else if kind.is_file() && listed(&entry, text_files) {
                 *count += 1;
@@ -126,8 +149,9 @@ pub fn count_books(
         }
     }
     let mut count = 0;
-    walk(dir, storage_root, cap, text_files, &mut count, cancelled);
-    count
+    let mut failed = false;
+    walk(dir, storage_root, cap, text_files, &mut count, &mut failed, cancelled);
+    (count, failed)
 }
 
 /// Supported books directly in `root`, outside any folder, at most `cap`.
@@ -175,18 +199,18 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
     let at_root = |path: &Path| storage_root.as_deref() == Some(path);
     let home = sources.koreader_settings.as_deref().and_then(|s| koreader_home(s, cancelled));
     let mut listed: Vec<PathBuf> = Vec::new();
-    let mut list = |listed: &mut Vec<PathBuf>, path: PathBuf, books: usize, discovered: bool| {
+    let mut list = |listed: &mut Vec<PathBuf>, path: PathBuf, books: usize, failed: bool, discovered: bool| {
         let koreader_home = home.as_ref() == Some(&path);
         listed.push(path.clone());
         let available = std::fs::read_dir(&path).is_ok();
-        send(Folder { path, books, available, koreader_home, discovered });
+        send(Folder { path, books, failed, available, koreader_home, discovered });
     };
     let inside = |listed: &[PathBuf], path: &Path| listed.iter().any(|l| path.starts_with(l));
     for path in &sources.fixed {
         let path = normalize(path);
         if !inside(&listed, &path) {
-            let books = count_books(&path, at_root(&path), COUNT_CAP, &sources.text_files, cancelled);
-            list(&mut listed, path, books, false);
+            let (books, failed) = count_books_checked(&path, at_root(&path), COUNT_CAP, &sources.text_files, cancelled);
+            list(&mut listed, path, books, failed, false);
         }
     }
     if let Some(root) = &sources.root {
@@ -197,17 +221,17 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
             if inside(&listed, &path) {
                 continue;
             }
-            let books = count_books(&path, false, COUNT_CAP, &sources.text_files, cancelled);
+            let (books, failed) = count_books_checked(&path, false, COUNT_CAP, &sources.text_files, cancelled);
             if books > 0 {
-                list(&mut listed, path, books, true);
+                list(&mut listed, path, books, failed, true);
             }
         }
     }
     if let Some(home) = &home
         && !inside(&listed, home)
     {
-        let books = count_books(home, at_root(home), COUNT_CAP, &sources.text_files, cancelled);
-        list(&mut listed, home.clone(), books, true);
+        let (books, failed) = count_books_checked(home, at_root(home), COUNT_CAP, &sources.text_files, cancelled);
+        list(&mut listed, home.clone(), books, failed, true);
     }
 }
 
@@ -215,6 +239,8 @@ pub fn discover(sources: &Sources, cancelled: &dyn Fn() -> bool, mut send: impl 
 /// for the thread.
 pub struct Discovery {
     folders: Receiver<Folder>,
+    done: Arc<AtomicBool>,
+    failed: bool,
     loose: Arc<AtomicUsize>,
     unavailable: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
@@ -223,12 +249,15 @@ pub struct Discovery {
 impl Discovery {
     pub fn start(sources: Sources, waker: Waker) -> Self {
         let (tx, folders) = mpsc::channel();
+        let done = Arc::new(AtomicBool::new(false));
+        let completed = done.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let loose = Arc::new(AtomicUsize::new(0));
         let loose_found = loose.clone();
         let unavailable = Arc::new(AtomicBool::new(false));
         let unavailable_found = unavailable.clone();
+        let failed_waker = waker.clone();
         let thread = std::thread::Builder::new()
             .name("verso-discovery".into())
             .spawn(move || {
@@ -246,15 +275,18 @@ impl Discovery {
                     loose_found.store(loose_books(root, COUNT_CAP, &sources.text_files), Ordering::Relaxed);
                 }
                 log::info!("folder discovery took {:?}", started.elapsed());
-                // The end of the thread: the screen notices it finished.
+                // Publish completion before waking: JoinHandle::is_finished can still be false here.
+                completed.store(true, Ordering::Release);
                 waker.wake();
             })
             .map_err(|e| log::error!("starting folder discovery: {e}"))
             .ok();
         if thread.is_none() {
-            unavailable.store(true, Ordering::Relaxed);
+            done.store(true, Ordering::Release);
+            failed_waker.wake();
         }
-        Self { folders, loose, unavailable, cancel, thread }
+        let failed = thread.is_none();
+        Self { folders, done, failed, loose, unavailable, cancel, thread }
     }
     /// Books loose in the storage root, once [`finished`](Self::finished).
     pub fn loose(&self) -> usize {
@@ -265,13 +297,17 @@ impl Discovery {
         self.unavailable.load(Ordering::Relaxed)
     }
 
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
     /// Folders found since the last call.
     pub fn take(&self) -> Vec<Folder> {
         self.folders.try_iter().collect()
     }
     /// True once the walk has ended, or couldn't start.
     pub fn finished(&self) -> bool {
-        self.thread.as_ref().is_none_or(std::thread::JoinHandle::is_finished)
+        self.done.load(Ordering::Acquire) || self.thread.as_ref().is_none_or(std::thread::JoinHandle::is_finished)
     }
 }
 impl Drop for Discovery {
@@ -286,6 +322,24 @@ impl Drop for Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_wake_observes_completion_before_thread_exit() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let worker_gate = gate.clone();
+        let walk = Discovery::start(
+            Sources { fixed: vec![], root: None, koreader_settings: None, text_files: TextFiles::default() },
+            Waker::new(move || {
+                tx.send(()).unwrap();
+                worker_gate.wait();
+            }),
+        );
+        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+        let finished = walk.finished();
+        gate.wait();
+        assert!(finished, "the last wake must already announce terminal state while the thread still runs");
+    }
 
     fn epubs(dir: &Path, n: usize) -> anyhow::Result<()> {
         std::fs::create_dir_all(dir)?;

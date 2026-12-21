@@ -268,7 +268,7 @@ impl FolderPicker {
             add,
             confirmation: None,
             reference: reference.clone(),
-            up_button: Button::control("Up", ButtonKind::Text),
+            up_button: Button::control("Up", ButtonKind::Text).with_leading_icon(crate::gfx::Icon::ArrowLeft),
             collection: crate::ui::widgets::pager::collection::Collection::new(
                 0x623B,
                 1,
@@ -276,7 +276,7 @@ impl FolderPicker {
                 1,
             ),
             pagination: crate::ui::widgets::pager::universal::UniversalPagination::new(
-                crate::ui::widgets::pager::universal::Variant::Compact,
+                crate::ui::widgets::pager::universal::Variant::Standard,
             ),
             gesture: Default::default(),
         };
@@ -302,6 +302,7 @@ impl FolderPicker {
             let screen = self.screen;
             let width = screen.w;
             let bottom = screen.bottom();
+            self.up_button.kind = ButtonKind::Secondary;
             self.up_button.label = self
                 .current
                 .parent()
@@ -362,6 +363,16 @@ impl FolderPicker {
         self.list = List::new(rows);
         self.list.place(self.list_rect, t.row, t.margin);
         let pages = self.list.paging().pages();
+        if let Some(theme) = &self.reference {
+            // Keep the pager adjacent to whole rows with stable page-to-page placement.
+            let rows = self.list.paging().range(0).len() as i32;
+            if pages > 1 {
+                self.pager.place(
+                    Rect::new(self.path.x, self.list_rect.y + rows * theme.row, self.path.w, theme.px(44.)),
+                    theme,
+                );
+            }
+        }
         self.pager.set(0, pages);
         self.collection.reconfigure(
             0x623B,
@@ -420,7 +431,7 @@ impl Screen for FolderPicker {
                 crate::ui::theme::DIVIDER,
             );
             if self.up {
-                cx.line(&self.up_button.label, t.body, self.up_button.rect(), HAlign::Left);
+                self.up_button.draw(cx);
             }
         }
         cx.line(
@@ -507,6 +518,7 @@ impl Screen for FolderPicker {
                     if let Some(ticket) = self.collection.navigate(n) {
                         self.collection.accept(ticket);
                         self.list.page = self.collection.displayed - 1;
+                        self.pager.set(self.list.page, self.list.paging().pages());
                     }
                 }
                 crate::ui::widgets::pager::universal::Intent::Collapse => self.collection.collapse(),
@@ -533,6 +545,12 @@ impl Screen for FolderPicker {
         }
 
         if let Some(page) = self.pager.on_key(key) {
+            if self.reference.is_some()
+                && let Some(ticket) =
+                    self.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(page + 1))
+            {
+                self.collection.accept(ticket);
+            }
             self.list.page = page;
             cx.redraw();
         }
@@ -593,6 +611,7 @@ impl Screen for FolderPicker {
                 if let Some(ticket) = self.collection.navigate(n) {
                     self.collection.accept(ticket);
                     self.list.page = self.collection.displayed - 1;
+                    self.pager.set(self.list.page, self.list.paging().pages());
                 }
                 return Action::None;
             }
@@ -644,6 +663,77 @@ impl Screen for FolderPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_browser_arrows_parent_targets_and_page_ownership_fit_both_orientations() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let parent = root.join("Books");
+        for i in 0..30 {
+            std::fs::create_dir_all(parent.join(format!("Folder {i:02}")))?;
+        }
+        let store = Store::at(root.join("state"));
+        store.save_library_folders(vec![parent.clone()])?;
+        let t = Theme::for_dpi(300);
+        for (w, h) in [(1236, 1648), (1648, 1236)] {
+            let screen = Rect::new(0, 0, w, h);
+            let mut picker = FolderPicker::at(
+                &t,
+                screen,
+                Box::new(LibraryFolders { store: store.clone(), folders: store.library_folders() }),
+                root.clone(),
+                parent.clone(),
+            );
+            let mut canvas = crate::gfx::Canvas::new(w as u32, h as u32);
+            let mut text = crate::gfx::TextRenderer::new();
+            let mut icons = crate::gfx::IconRenderer::default();
+            picker.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+            let theme = picker.reference.clone().unwrap();
+            assert_eq!(picker.up_button.kind, ButtonKind::Secondary);
+            assert!(picker.up_button.rect().h >= theme.px(44.));
+            assert!(picker.pager.rect().bottom() <= picker.note.y);
+            let geo = picker.pagination.geometry;
+            assert!(!geo.previous.is_empty() && !geo.next.is_empty());
+            assert!(geo.previous.h >= theme.px(44.));
+            let before = picker.collection.displayed;
+            let mut toast = None;
+            let mut forced = vec![];
+            let mut redraw = false;
+            let mut swipe = None;
+            let mut cx = EventCx {
+                theme: &t,
+                screen,
+                now: std::time::Instant::now(),
+                battery: None,
+                dark: false,
+                toast: &mut toast,
+                forced: &mut forced,
+                needs_redraw: &mut redraw,
+                swipe: &mut swipe,
+            };
+            for target in [geo.previous, geo.next] {
+                picker.on_gesture(Gesture::Down(target.center()), &mut cx);
+                picker.on_gesture(Gesture::Tap(target.center()), &mut cx);
+                if target == geo.previous {
+                    assert_eq!(picker.collection.displayed, before, "disabled previous consumes without navigating");
+                }
+            }
+            assert_eq!(picker.collection.displayed, 2);
+            picker.on_key(crate::platform::KeyAction::PagePrev, &mut cx);
+            assert_eq!(picker.collection.displayed, 1);
+            assert_eq!(picker.list.page, 0);
+            if let Ok(out) = std::env::var("VERSO_BATCH1_CAPTURE") {
+                std::fs::create_dir_all(&out)?;
+                crate::gfx::save_gray_png(
+                    &Path::new(&out).join(format!("folder-browser-{w}x{h}.png")),
+                    w as u32,
+                    h as u32,
+                    canvas.raw(),
+                )?;
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn folders_display_relative_to_storage_or_home() {

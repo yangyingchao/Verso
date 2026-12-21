@@ -249,7 +249,7 @@ impl SetupScreen {
         add_folder = add_folder.with_leading_icon(Icon::Plus);
         let pager = at(16., height - 144., width - 32., 32.);
         let list_rect = Rect::new(body.x, intro.bottom() + t.px(16.), body.w, pager.y - intro.bottom() - t.px(16.));
-        let mut folders = FolderChoice::new(t, store.clone(), waker.clone(), true);
+        let mut folders = FolderChoice::deferred(t, store.clone(), waker.clone(), true);
         folders.place(list_rect, pager, 0, t);
         let transfer = Button::control("Wi-Fi transfer", ButtonKind::Primary).with_icon(Icon::Transfer);
         let import = button(
@@ -422,14 +422,6 @@ impl SetupScreen {
             Rect { y: r.bottom() + t.px(14.), h: t.px(20.), ..r },
             HAlign::Center,
         );
-        if let Some(note) = &self.note {
-            cx.paragraph(
-                note,
-                t.small.gray(INK2),
-                Rect { y: r.bottom() + t.px(36.), h: t.px(44.), ..r },
-                HAlign::Center,
-            );
-        }
         self.start.draw(cx);
         self.skip_setup.label = "Skip setup".into();
         draw_skip(&self.skip_setup, cx);
@@ -485,7 +477,7 @@ impl SetupScreen {
                 cx.theme,
                 self.screen,
                 self.store.clone(),
-                self.folders.folders().to_vec(),
+                self.store.library_folders(),
             )));
         }
         Action::None
@@ -998,6 +990,43 @@ mod tests {
             s.on_gesture(Gesture::Down(p), cx);
             s.on_gesture(Gesture::Tap(p), cx)
         })
+    }
+
+    #[test]
+    fn welcome_defers_discovery_and_add_uses_effective_store_snapshot() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store::at(dir.path().join("state"));
+        let (mut screen, t) = setup(&store);
+        assert!(!screen.folders.busy(), "Welcome must not start and later join a discarded discovery pass");
+        let mut canvas = crate::gfx::Canvas::new(SCREEN.w as u32, SCREEN.h as u32);
+        let mut text = TextRenderer::new();
+        let mut icons = crate::gfx::IconRenderer::default();
+        screen.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        let r = screen.start.rect();
+        let ink = (r.y..r.bottom())
+            .flat_map(|y| (r.x..r.right()).map(move |x| (x, y)))
+            .filter(|(x, y)| canvas.raw()[(*y * SCREEN.w + *x) as usize] < 128)
+            .count();
+        assert!(ink > (r.w * r.h / 4) as usize, "Welcome must visibly paint its primary Start setup button");
+
+        let folder = dir.path().canonicalize()?.join("books");
+        std::fs::create_dir(&folder)?;
+        // Before any saved choice, the screen's discovery selection is empty but Store has an effective default.
+        let mut target =
+            crate::screens::folders::LibraryFolders { store: store.clone(), folders: store.library_folders() };
+        crate::screens::folders::FolderTarget::add(&mut target, &folder).map_err(anyhow::Error::msg)?;
+        screen.go(1);
+        with_cx(&t, |cx| screen.on_return(cx));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while screen.folders.busy() && std::time::Instant::now() < until {
+            with_cx(&t, |cx| screen.on_background(cx));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!screen.folders.busy());
+        assert_eq!(screen.current(), Page::Library);
+        assert!(screen.folders.folders().contains(&folder));
+        assert!(store.library_folders().contains(&folder));
+        Ok(())
     }
 
     #[test]

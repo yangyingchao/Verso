@@ -96,7 +96,7 @@ Book or Chapter scope. Missing page totals, chapter context or a measured readin
 speed use a neutral Reading label. Accurate current-layout chapter and page context
 is available after returning from Reader during the current session.
 
-The lower shelf shows Recent books, or eligible unopened books under Start reading
+Before any reading history, Home directs you to Library without presenting catalog books as recents. After reading begins, the lower shelf shows Recent books, or eligible unopened books under Start reading
 when there are no recents. Swipe within this shelf to replace a whole page. Portrait
 shows four books per page, up to twelve; landscape shows five, up to fifteen. The
 shelf has at most three pages and never wraps. Two or three passive dots show the
@@ -183,7 +183,7 @@ books.
 **Settings → Library & Home** lists the watched Library folders. Removing a
 folder changes only Library coverage: physical files, reading data and annotations
 stay on the device. At least one accessible watched folder must remain.
-**Add Library folder** opens the shared physical folder picker. Duplicate roots
+**Add Library folder** opens the shared physical folder picker. From onboarding, a confirmed save returns to its Library step and updates the folder list. Existing saved trial or user folder lists stay unchanged; only an absent/default Kindle configuration uses `/mnt/us/documents`. Duplicate roots
 are disabled. Choosing a child of a watched folder asks you to confirm **Replace**,
 naming both paths and the books that will leave Library listings. Other watched
 folders stay unchanged. Adding a parent of watched folders is blocked.
