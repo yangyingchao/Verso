@@ -510,7 +510,11 @@ impl ReaderLayout {
         }
         let r = |r: Rect| [r.x, r.y, r.w, r.h];
         let page = self.margin_diagram_rect();
-        let g = preview::guide_geometry(page);
+        let g = if self.screen.w > self.screen.h {
+            preview::shared_guide_geometry(&self.theme, page)
+        } else {
+            preview::guide_geometry(page)
+        };
         Some(
             serde_json::json!({"page":r(page),"upper_preview":r(self.preview),"text":r(g.text),"markers":g.markers.map(r),"selected":self.state.margin}),
         )
@@ -518,12 +522,7 @@ impl ReaderLayout {
 
     fn margin_diagram_rect(&self) -> Rect {
         let v = ReferenceViewport::new(self.screen);
-        if self.screen.w > self.screen.h {
-            // Fit the original diagram below the Bar preview, above the footer.
-            v.rect(76.7, 238., 70.6, 56.)
-        } else {
-            v.rect(18., 294., 116., 92.)
-        }
+        if self.screen.w > self.screen.h { self.preview } else { v.rect(18., 294., 116., 92.) }
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx, data: &BarData) {
@@ -537,14 +536,18 @@ impl ReaderLayout {
         }
         let at = |x, y, w, h| v.rect(x, y, w, h);
 
-        draw_preview(
-            &mut c,
-            self.preview,
-            &self.layout,
-            data,
-            self.state.rtl,
-            self.embedded.is_some() && !self.state.child,
-        );
+        if wide && self.embedded.is_none() && !self.state.child && !self.state.fixed {
+            preview::draw_shared_preview(&mut c, self.preview, &self.layout, data, self.state.margin, self.state.rtl);
+        } else {
+            draw_preview(
+                &mut c,
+                self.preview,
+                &self.layout,
+                data,
+                self.state.rtl,
+                self.embedded.is_some() && !self.state.child,
+            );
+        }
         if self.state.child {
             if wide {
                 c.canvas.fill_rect(at(183., 36., 1., 324.), RULE);
@@ -747,7 +750,9 @@ impl ReaderLayout {
                         );
                     }
                 }
-                draw_margin_diagram(&mut c, self.margin_diagram_rect(), self.state.margin);
+                if !wide {
+                    draw_margin_diagram(&mut c, self.margin_diagram_rect(), self.state.margin);
+                }
                 let r = if wide { at(0., 298., 480., 62.) } else { at(0., 418., 360., 62.) };
                 c.canvas.fill_rect(Rect { h: t.hairline, ..r }, DIVIDER);
                 label(

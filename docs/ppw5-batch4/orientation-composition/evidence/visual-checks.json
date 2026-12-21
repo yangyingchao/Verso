@@ -1,0 +1,7 @@
+{
+  "portrait_full_frame_pixel_identical_to_accepted_baseline": true,
+  "landscape_one_original_large_preview": true,
+  "no_secondary_thumbnail": true,
+  "bar_progress_chapter_content_identical_across_categories": true,
+  "shared_preview_pixel_identical_after_real_numeric_step": true
+}

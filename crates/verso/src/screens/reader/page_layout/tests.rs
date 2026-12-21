@@ -31,17 +31,34 @@ fn pixels(canvas: &crate::gfx::Canvas, screen: Rect, r: Rect) -> Vec<u8> {
         .collect()
 }
 #[test]
-fn b4_selected_margin_is_static_and_upper_bar_preview_has_no_overlays() {
+fn b4_orientation_specific_preview_composition_is_static() {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
         let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
         let mut initial = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default());
         let upper = initial.preview;
         let lower = initial.margin_diagram_rect();
         let baseline = margin_canvas(&mut initial);
-        assert!(upper.intersect(&lower).is_none());
+        let wide = screen.w > screen.h;
+        let content = if wide { preview::shared_guide_geometry(&t, upper).text } else { upper };
+        if wide {
+            assert_eq!(upper, lower, "one shared preview in the original large allocation");
+            let v = ReferenceViewport::new(screen);
+            assert_eq!(upper, v.rect(8., 76., 208., 156.));
+            assert!(
+                pixels(&baseline, screen, v.rect(76.7, 238., 70.6, 56.)).iter().all(|p| *p == PAPER),
+                "no second thumbnail/placeholder"
+            );
+        } else {
+            assert!(upper.intersect(&lower).is_none());
+        }
         assert!(lower.bottom() < screen.bottom() - t.px(62.));
         let strip = Rect::new(upper.x + t.px(3.), upper.y + t.px(5.), t.px(2.), upper.h - t.px(10.));
-        assert!(pixels(&baseline, screen, strip).iter().all(|p| *p == PAPER), "no upper margin shading/arrows");
+        if !wide {
+            assert!(
+                pixels(&baseline, screen, strip).iter().all(|p| *p == PAPER),
+                "portrait upper has no margin overlays"
+            );
+        }
         for selected in 0..3 {
             let mut guide_pixels = None;
             for margins in [Margins::default(), Margins { top: 12, bottom: 7, sides: 15 }] {
@@ -50,7 +67,11 @@ fn b4_selected_margin_is_static_and_upper_bar_preview_has_no_overlays() {
                 editor.state.margin = selected;
                 let canvas = margin_canvas(&mut editor);
                 assert_eq!(editor.margin_diagram_rect(), lower);
-                assert_eq!(pixels(&canvas, screen, upper), pixels(&baseline, screen, upper));
+                assert_eq!(
+                    pixels(&canvas, screen, content),
+                    pixels(&baseline, screen, content),
+                    "selected margin does not recompose Bar/Progress/Chapter content"
+                );
                 let drawn = pixels(&canvas, screen, lower);
                 if let Some(before) = &guide_pixels {
                     assert_eq!(&drawn, before, "numbers never alter guide pixels");
@@ -86,8 +107,11 @@ fn b4_only_selected_category_is_shaded_and_has_solid_black_indicators() {
         let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
         let initial = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default());
         let r = initial.margin_diagram_rect();
-        let g = preview::guide_geometry(r);
-        assert!((r.w * 92 - r.h * 116).abs() <= 116, "original fixed shape");
+        let wide = screen.w > screen.h;
+        let g = if wide { preview::shared_guide_geometry(&t, r) } else { preview::guide_geometry(r) };
+        if !wide {
+            assert!((r.w * 92 - r.h * 116).abs() <= 116, "original portrait shape");
+        }
         for selected in 0..3 {
             let mut editor = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default());
             editor.state.margin = selected;

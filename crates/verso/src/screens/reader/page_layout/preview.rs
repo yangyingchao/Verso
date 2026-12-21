@@ -3,6 +3,10 @@
 use super::*;
 
 pub(super) fn draw_preview(cx: &mut DrawCx, r: Rect, l: &PageLayout, data: &BarData, rtl: bool, reading: bool) {
+    draw_content(cx, r, l, data, rtl, reading, true);
+}
+
+fn draw_content(cx: &mut DrawCx, r: Rect, l: &PageLayout, data: &BarData, rtl: bool, reading: bool, outline: bool) {
     let t = cx.theme;
     let font = if r.w > r.h { if r.w > t.px(180.) { 7. } else { 6.5 } } else { 6. };
     let line_h = t.px(font + 2.);
@@ -75,7 +79,9 @@ pub(super) fn draw_preview(cx: &mut DrawCx, r: Rect, l: &PageLayout, data: &BarD
             }
         }
     }
-    cx.canvas.stroke_rounded_rect(r, t.px_f32(2.), t.hairline as f32, INK);
+    if outline {
+        cx.canvas.stroke_rounded_rect(r, t.px_f32(2.), t.hairline as f32, INK);
+    }
 }
 /// A fixed location guide, separate from the Bar/Progress preview. Numeric
 /// margins and bar settings never participate in this illustration's geometry.
@@ -87,14 +93,25 @@ pub(super) struct GuideGeometry {
 }
 
 pub(super) fn guide_geometry(r: Rect) -> GuideGeometry {
-    // Original 116 x 92 Side diagram, uniformly scaled for the landscape slot.
-    let px = |v: f32| (v * r.w as f32 / 116.).round() as i32;
+    let scale = r.w as f32 / 116.;
+    let px = |v: f32| (v * scale).round() as i32;
+    edge_geometry(r, scale, Rect::new(r.x + px(28.), r.y + px(25.5), r.w - px(56.), px(41.)))
+}
+
+pub(super) fn shared_guide_geometry(t: &Theme, r: Rect) -> GuideGeometry {
+    // Reserve fixed edge bands around all Bar/Progress content, independent of
+    // the selected category or numeric margins. Keep the large outer allocation.
+    edge_geometry(r, t.px_f32(1.), r.inset(t.px(24.)))
+}
+
+fn edge_geometry(r: Rect, scale: f32, text: Rect) -> GuideGeometry {
+    let px = |v: f32| (v * scale).round() as i32;
     let side = px(22.);
     let edge = px(22.);
     let head = px(8.);
     let stroke = px(1.).max(1);
     GuideGeometry {
-        text: Rect::new(r.x + px(28.), r.y + px(25.5), r.w - px(56.), px(41.)),
+        text,
         markers: [
             Rect::new(r.center().x - head / 2, r.y, head, edge),
             Rect::new(r.center().x - head / 2, r.bottom() - edge, head, edge),
@@ -121,13 +138,7 @@ pub(super) fn draw_margin_diagram(cx: &mut DrawCx, r: Rect, selected: usize) {
     let scale = r.w as f32 / 116.;
     let px = |v: f32| (v * scale).round() as i32;
     cx.fill(r, PAPER);
-    for i in 0..4 {
-        if i == selected || selected == 2 && i == 3 {
-            cx.fill(g.bands[i], 0xe6);
-            cx.fill(g.boundaries[i], INK);
-            solid_arrows(cx, g.markers[i], i < 2, scale);
-        }
-    }
+    draw_active_margin(cx, &g, selected, scale);
     // Original seven asymmetric lines; neither category nor numbers recompose it.
     for (i, f) in [0.86, 1., 1., 0.72, 0.86, 1., 0.66].into_iter().enumerate() {
         let width = (g.text.w as f32 * f).round() as i32;
@@ -135,6 +146,32 @@ pub(super) fn draw_margin_diagram(cx: &mut DrawCx, r: Rect, selected: usize) {
         cx.fill(Rect::new(x, g.text.y + px(i as f32 * 6.5), width, px(2.).max(1)), 0x8e);
     }
     cx.canvas.stroke_rounded_rect(r, 2. * scale, scale.max(1.), INK);
+}
+
+pub(super) fn draw_shared_preview(
+    cx: &mut DrawCx,
+    r: Rect,
+    l: &PageLayout,
+    data: &BarData,
+    selected: usize,
+    rtl: bool,
+) {
+    let t = cx.theme;
+    let g = shared_guide_geometry(t, r);
+    cx.fill(r, PAPER);
+    draw_active_margin(cx, &g, selected, t.px_f32(1.));
+    draw_content(cx, g.text, l, data, rtl, false, false);
+    cx.canvas.stroke_rounded_rect(r, t.px_f32(2.), t.hairline as f32, INK);
+}
+
+fn draw_active_margin(cx: &mut DrawCx, g: &GuideGeometry, selected: usize, scale: f32) {
+    for i in 0..4 {
+        if i == selected || selected == 2 && i == 3 {
+            cx.fill(g.bands[i], 0xe6);
+            cx.fill(g.boundaries[i], INK);
+            solid_arrows(cx, g.markers[i], i < 2, scale);
+        }
+    }
 }
 
 fn solid_arrows(cx: &mut DrawCx, r: Rect, vertical: bool, scale: f32) {
