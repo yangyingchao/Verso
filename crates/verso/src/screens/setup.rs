@@ -232,23 +232,18 @@ impl SetupScreen {
         let skip_setup = button("Skip setup", ButtonKind::Text, at(38., height - 66., width - 76., 44.));
         let start = button("Start setup", ButtonKind::Primary, at(38., height - 108., width - 76., 38.));
         let landscape = screen.w > screen.h;
-        let (right_x, right_w) = if landscape { (210., width - 226.) } else { (16., width - 32.) };
         let selected = TapZones::ALL.iter().position(|&z| z == settings.tap_zones).unwrap_or(0);
         let mut zones = Segmented::texts(&["Standard", "Left-handed", "Halves"], selected);
-        let group_top = 62. + (height - 126. - if landscape { 136. } else { 286. }) / 2.;
-        zones.place(at(right_x, group_top, right_w, 44.));
-        let sketch = if landscape {
-            at(16., 62. + (height - 126. - 130.5) / 2., 174., 130.5)
-        } else {
-            at(124., group_top + 60., 112., 150.)
-        };
+        let group_top = 62. + (height - 126. - if landscape { 218.5 } else { 290. }) / 2.;
+        zones.place(at(16., group_top + if landscape { 142.5 } else { 162. }, width - 32., 44.));
+        let sketch = if landscape { at(16., group_top, 174., 130.5) } else { at(124., group_top, 112., 150.) };
         // The compact gap also hosts existing tap-result feedback; it never moves controls.
-        let caption = if landscape {
-            at(right_x, group_top + 48., right_w, 40.)
+        let caption = at(16., group_top + if landscape { 190.5 } else { 262. }, width - 32., 28.);
+        let switches = if landscape {
+            at(210., group_top + 43.25, width - 226., 44.)
         } else {
-            at(16., sketch.bottom() as f32 / v.scale + 4., width - 32., 24.)
+            at(16., group_top + 214., width - 32., 44.)
         };
-        let switches = at(right_x, group_top + if landscape { 92. } else { 242. }, right_w, 44.);
         let mut corner = Toggle::control(settings.bookmark_corner);
         corner.place_with_hit(
             switches.right(),
@@ -532,7 +527,7 @@ impl SetupScreen {
         } else {
             0
         };
-        let height = t.px(44. + 32. + 44. + 18.) + if empty { summary_h + t.px(16.) } else { 0 };
+        let height = t.px(44. + 24. + 44. + 18.) + if empty { summary_h + t.px(16.) } else { 0 };
         let title = Rect::new(c.x, c.y + (c.h - height) / 2, c.w, t.px(44.));
         cx.line(
             "A page awaits.",
@@ -553,7 +548,7 @@ impl SetupScreen {
         }
         let r = Rect::new(
             c.x,
-            title.bottom() + t.px(32.) + if empty { summary_h + t.px(16.) } else { 0 },
+            title.bottom() + t.px(24.) + if empty { summary_h + t.px(16.) } else { 0 },
             c.w - t.px(46.),
             t.px(44.),
         );
@@ -606,25 +601,33 @@ impl SetupScreen {
         self.next.enabled = enabled;
     }
 
-    /// Group the secondary intro above the status; reserve the existing CTA only when available.
-    fn koreader_areas(&self, text: &mut TextRenderer, t: &Theme) -> (Rect, Rect) {
+    /// Balance one intrinsic intro/status/action group; only long statuses consume the body.
+    fn koreader_areas(
+        &self,
+        text: &mut TextRenderer,
+        t: &Theme,
+        main: &str,
+        note: &str,
+        importable: bool,
+    ) -> (Rect, Rect) {
         let c = self.body;
         let h = text.measure(KOREADER_INTRO, t.small.gray(INK2), Some(c.w as f32)).1.ceil() as i32;
-        let intro = Rect { h, ..c };
-        let y = intro.bottom() + t.px(16.);
-        let bottom = if self.flow.as_ref().is_some_and(Flow::importable) {
-            self.import.rect().y - t.px(12.)
-        } else {
-            c.bottom()
-        };
-        (intro, Rect::new(c.x, y, c.w, (bottom - y).max(t.px(44.))))
+        let main_h = text.measure(main, t.body, Some(c.w as f32)).1.ceil() as i32;
+        let note_h =
+            if note.is_empty() { 0 } else { text.measure(note, t.small, Some(c.w as f32)).1.ceil() as i32 + t.mm(3.) };
+        let action_h = if importable { t.px(16. + 44.) } else { 0 };
+        let status_h = (main_h + note_h).min((c.h - h - t.px(12.) - action_h).max(t.px(44.)));
+        let group_h = h + t.px(12.) + status_h + action_h;
+        let intro = Rect { y: c.y + (c.h - group_h) / 2, h, ..c };
+        (intro, Rect::new(c.x, intro.bottom() + t.px(12.), c.w, status_h))
     }
 
     fn draw_koreader(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let (intro, text) = self.koreader_areas(cx.text, t);
-        cx.paragraph(KOREADER_INTRO, t.small.gray(INK2), intro, HAlign::Left);
         let (main, note) = self.flow.as_ref().map_or(("Waiting for the library scan…".into(), ""), Flow::text);
+        let importable = self.flow.as_ref().is_some_and(Flow::importable);
+        let (intro, text) = self.koreader_areas(cx.text, t, &main, note, importable);
+        cx.paragraph(KOREADER_INTRO, t.small.gray(INK2), intro, HAlign::Left);
         let message = if note.is_empty() { main.clone() } else { format!("{main}\n\n{note}") };
         let main_h = cx.text.measure(&main, t.body, Some(text.w as f32)).1.ceil() as i32;
         let note_h = if note.is_empty() {
@@ -650,6 +653,9 @@ impl SetupScreen {
         if fits {
             crate::screens::koreader_import::draw_text(cx, &main, note, text);
         } else if let Some(page) = self.import_text.get(self.import_pages.collection.displayed - 1) {
+            // A page boundary may retain its newline. Do not render a sixth blank
+            // line in a five-line status area and ellipsize the last real line.
+            let page = page.trim_end();
             let h = cx.text.measure(page, t.body, Some(text.w as f32)).1.ceil() as i32;
             cx.paragraph(
                 page,
@@ -659,7 +665,9 @@ impl SetupScreen {
             );
         }
         self.import_pages.draw(self.screen, cx);
-        if self.flow.as_ref().is_some_and(Flow::importable) {
+        if importable {
+            let hit = Rect::new(text.x, text.bottom() + t.px(16.), self.import.rect().w, t.px(44.));
+            self.import.place_with_hit(Rect { y: hit.y + t.px(3.), h: t.px(38.), ..hit }, hit);
             self.import.draw(cx);
         }
     }
@@ -968,11 +976,11 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> V
     let store = Store::at(std::env::temp_dir().join("verso-setup-fit"));
     let s = SetupScreen::build(t, screen, store, Waker::new(|| {}), None, false);
     let t = &s.theme;
-    let (_, area) = s.koreader_areas(text, t);
     let (main, note) = crate::screens::koreader_import::fullest_text();
+    let (_, area) = s.koreader_areas(text, t, &main, note, true);
     let message = format!("{main}\n\n{note}");
     let pages = text.pages(&message, t.body, area.w, area.h - t.px(44.));
-    let needed = pages.iter().map(|p| text_h(text, p, t.body, area.w)).max().unwrap_or(0);
+    let needed = pages.iter().map(|p| text_h(text, p.trim_end(), t.body, area.w)).max().unwrap_or(0);
     let buttons = [s.import.rect(), s.back.rect(), s.next.rect(), s.skip.rect()];
     // The longest statuses under the Library page's rows, from the top.
     let status = s.folders.status_rect(t);
@@ -1231,9 +1239,26 @@ mod tests {
                     ready_h <= t.px(if wide { 92. } else { 126. }),
                     "Ready guidance, serif={serif}, wide={wide}: {ready_h}"
                 );
-                let (intro, status) = s.koreader_areas(&mut text, t);
+                let (intro, status) = s.koreader_areas(&mut text, t, "Waiting for the library scan…", "", false);
                 assert_eq!(intro.w, status.w);
                 assert!(intro.bottom() < status.y && status.bottom() <= s.body.bottom());
+                let (main, note) = crate::screens::koreader_import::fullest_text();
+                let (intro, area) = s.koreader_areas(&mut text, t, &main, note, true);
+                assert!(s.body.contains_rect(&intro) && s.body.contains_rect(&area));
+                assert!(area.bottom() + t.px(16. + 44.) <= s.body.bottom());
+                let message = format!("{main}\n\n{note}");
+                let page_h = area.h - t.px(44.);
+                assert!(page_h > 0, "the existing status pager has a complete body above its footer");
+                let pages = text.pages(&message, t.body, area.w, page_h);
+                for page in &pages {
+                    let h = text.measure(page.trim_end(), t.body, Some(area.w as f32)).1.ceil() as i32;
+                    assert!(h <= page_h, "serif={serif}, wide={wide}, height={h}, budget={page_h}, page={page:?}");
+                }
+                assert_eq!(
+                    pages.iter().flat_map(|page| page.split_whitespace()).collect::<Vec<_>>(),
+                    message.split_whitespace().collect::<Vec<_>>(),
+                    "long KOReader status/access notes remain fully reachable"
+                );
                 s.completion_failure(
                     "Setup completion couldn't be saved. Setup stays open. Previously saved preferences are kept.",
                 );

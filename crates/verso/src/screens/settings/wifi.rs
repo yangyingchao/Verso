@@ -157,6 +157,14 @@ impl Page for WifiPage {
                 .enabled(!self.switching())
                 .keywords(&["wi-fi transfer", "wifi transfer", "upload", "send", "computer", "browser"]),
         );
+        // Progress Sync is an existing network service, secondary to the radio controls.
+        services.push(
+            Row::link("progress_sync", PageId::ProgressSync.title())
+                .value(if self.env.store.settings().progress_sync.on { "On" } else { "Off" })
+                .service_icon(crate::gfx::Icon::Sync)
+                .keywords(&["bookorbit", "server", "position", "sync"])
+                .opens(PageId::ProgressSync),
+        );
         for failure in self.env.net.failures() {
             services.push(Row::text(
                 match failure.connection {
@@ -203,6 +211,9 @@ impl Page for WifiPage {
             }
             ("transfer", RowEvent::Tap) if !self.switching() => {
                 return Action::OpenTransfer;
+            }
+            ("progress_sync", RowEvent::Tap) => {
+                return Action::Push(PageId::ProgressSync.open(cx.theme, cx.screen, &self.env));
             }
             ("ssh", RowEvent::Switch(on)) if !self.switching() => {
                 let hostname = self.env.store.settings().hostname;
@@ -283,6 +294,34 @@ mod tests {
     use crate::geom::Rect;
     use crate::screens::Screen;
     use crate::ui::theme::Theme;
+
+    #[test]
+    fn progress_sync_is_an_existing_connections_service_without_changing_consent_or_values() {
+        use super::super::{model::Page, reading::ReadingPage};
+        for enabled in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("state"));
+            if enabled {
+                store.update_settings(|s| s.progress_sync.on = true).unwrap();
+            }
+            let initial = serde_json::to_value(store.settings()).unwrap();
+            let mut connections = WifiPage::new(env(&store));
+            let sections = connections.sections();
+            let sync = sections.iter().flat_map(|s| &s.rows).find(|r| r.id == "progress_sync").unwrap();
+            assert_eq!(sync.opens, Some(PageId::ProgressSync));
+            assert_eq!(sync.current().as_deref(), Some(if enabled { "On" } else { "Off" }));
+            assert!(
+                !ReadingPage::new(env(&store)).sections().iter().flat_map(|s| &s.rows).any(|r| r.id == "progress_sync")
+            );
+            assert_eq!(PageId::ProgressSync.parent(), Some(PageId::Wifi));
+            let (t, screen) = (Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648));
+            let mut redraw = false;
+            super::super::screen::tests::with_cx(&t, screen, &mut redraw, |cx| {
+                assert!(matches!(connections.on_row("progress_sync", RowEvent::Tap, cx), Action::Push(_)));
+            });
+            assert_eq!(serde_json::to_value(store.settings()).unwrap(), initial);
+        }
+    }
 
     /// Automatic Wi-Fi saves the mode and tells the keeper; a switch
     /// in progress holds a turn of the screen.

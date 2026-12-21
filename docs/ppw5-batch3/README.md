@@ -1,5 +1,7 @@
 # PPW5 Refinement — Batch 3
 
+> **Owner rejected the spacing at `b49a301b4854a200f4d4bd3e8723bb7719ccbbe7`.** The [B3 visual correction](correction/README.md) is the current pending implementation, including the owner's clarified Orientation, Tap zones, animation/Dark mode and Progress Sync requirements. The report and frames below remain historical; neither B3 checkpoint is owner-accepted.
+
 **Host implementation complete; owner review and physical PPW5 verification pending.** Baseline: native `04585ecd9a44e2332cbd56a19384efad42e66106`. [Batch 2 host acceptance](../ppw5-batch2/acceptance.md) is recorded separately; historical evidence is retained. Batch 1/B1.1 startup performance remains unverified.
 
 The owner clarified the four affected Onboarding pages in this session. Welcome and Library Onboarding remain the accepted B1 implementation. No new options, defaults, import capabilities or flow steps were added.

@@ -136,45 +136,34 @@ impl Page for DarkModePage {
         let preset = dark.preset(self.store.has_eclipse_waveforms());
         let note = preset.map_or(DARK_CUSTOM_NOTE, |i| DARK_PRESETS[i].note);
         let pictures = DARK_PICTURES.iter().position(|&p| p == dark.pictures).unwrap_or(1);
-        vec![
-            Section::labelled(
-                "Appearance",
-                vec![Row::switch("dark_mode", "Use dark mode", settings.dark_mode).keywords(&["night"])],
-            ),
-            Section::labelled(
-                "Dark refresh",
-                vec![
-                    Row::picker("preset", "Preset", DARK_PRESETS.map(|p| p.name).to_vec(), preset)
-                        .current_value(preset.map_or("Custom", |i| DARK_PRESETS[i].name))
-                        .search("Dark mode preset")
-                        .note(note)
-                        .variants(DARK_PRESETS.map(|p| p.note).into_iter().chain([DARK_CUSTOM_NOTE])),
-                    Row::picker(
-                        "page_flash",
-                        "Full refresh",
-                        vec!["As light", "Every 6", "Every 12", "Every 24", "Never"],
-                        dark_flash_choice(dark.page_flash),
-                    )
-                    .current_value(cadence_summary(dark.page_flash))
-                    .note(format!(
-                        "As light follows Screen refresh ({}).",
-                        super::display::flash_summary(settings.page_flash)
-                    ))
-                    .search("Full refresh in dark mode")
-                    .keywords(&["ghosting", "flash"]),
-                    Row::switch("chapter_flash", "Flash chapter starts", dark.chapter_flash)
-                        .search("Flash chapter starts in dark mode"),
-                    Row::picker(
-                        "pictures",
-                        "Pictures and covers",
-                        vec!["No flash", "Changed area", "Full flash"],
-                        Some(pictures),
-                    )
-                    .search("Pictures and covers in dark mode")
-                    .keywords(&["flash", "images"]),
-                ],
-            ),
-        ]
+        vec![Section::new(vec![
+            Row::switch("dark_mode", "Use dark mode", settings.dark_mode).keywords(&["night"]),
+            Row::picker("preset", "Preset", DARK_PRESETS.map(|p| p.name).to_vec(), preset)
+                .current_value(preset.map_or("Custom", |i| DARK_PRESETS[i].name))
+                .search("Dark mode preset")
+                .note(note)
+                .variants(DARK_PRESETS.map(|p| p.note).into_iter().chain([DARK_CUSTOM_NOTE])),
+            Row::picker(
+                "page_flash",
+                "Full refresh",
+                vec!["As light", "Every 6", "Every 12", "Every 24", "Never"],
+                dark_flash_choice(dark.page_flash),
+            )
+            .current_value(cadence_summary(dark.page_flash))
+            .note(format!("As light follows Screen refresh ({}).", super::display::flash_summary(settings.page_flash)))
+            .search("Full refresh in dark mode")
+            .keywords(&["ghosting", "flash"]),
+            Row::switch("chapter_flash", "Flash chapter starts", dark.chapter_flash)
+                .search("Flash chapter starts in dark mode"),
+            Row::picker(
+                "pictures",
+                "Pictures and covers",
+                vec!["No flash", "Changed area", "Full flash"],
+                Some(pictures),
+            )
+            .search("Pictures and covers in dark mode")
+            .keywords(&["flash", "images"]),
+        ])]
     }
 
     /// The switch sends the app to the other polarity. Of the refresh
@@ -266,7 +255,7 @@ mod tests {
             page.on_row("page_flash", RowEvent::Choose(1), cx);
             page.on_row("pictures", RowEvent::Choose(0), cx);
             assert!(store.settings().dark_full_updates, "manual edits do not own the hidden field");
-            assert_eq!(page.sections()[1].rows[0].current().as_deref(), Some("Custom"));
+            assert_eq!(page.sections()[0].rows[1].current().as_deref(), Some("Custom"));
             assert!(matches!(page.on_row("dark_mode", RowEvent::Switch(false), cx), Action::DarkMode(false)));
         });
         let before = store.settings();
@@ -279,6 +268,6 @@ mod tests {
         assert_eq!(toast.as_deref(), Some("Couldn't save dark mode"));
         assert_eq!(DarkSettings::of(&store.settings()), DarkSettings::of(&before));
         assert!(!store.settings().dark_mode);
-        assert_eq!(page.sections()[1].rows[0].current().as_deref(), Some("Custom"));
+        assert_eq!(page.sections()[0].rows[1].current().as_deref(), Some("Custom"));
     }
 }

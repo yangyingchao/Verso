@@ -1,0 +1,106 @@
+{
+  "connection_recovery": null,
+  "drawer": null,
+  "focus": null,
+  "id": "screen-controls",
+  "notice_suspended": false,
+  "overlay": null,
+  "page": 1,
+  "pages": 1,
+  "pagination": {
+    "counter": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "expanded": false,
+    "first": 0,
+    "fit_error": null,
+    "list": {
+      "h": 1497,
+      "w": 1126,
+      "x": 55,
+      "y": 151
+    },
+    "next": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "page": 1,
+    "pages": 1,
+    "previous": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "row_fit_error": false
+  },
+  "picker": null,
+  "rows": [
+    {
+      "enabled": true,
+      "id": "flash",
+      "label": "Full page refresh",
+      "note": "Never affects page-counter refresh only; chapters and pictures still flash.",
+      "rect": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 261
+      },
+      "row": {
+        "h": 296,
+        "w": 1126,
+        "x": 55,
+        "y": 261
+      },
+      "value": "Never"
+    },
+    {
+      "enabled": true,
+      "id": "dark_mode",
+      "label": "Dark mode preferences",
+      "note": null,
+      "rect": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 557
+      },
+      "row": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 557
+      },
+      "value": null
+    },
+    {
+      "enabled": true,
+      "id": "page_animation",
+      "label": "Page turn animation",
+      "note": "Full-screen updates only. Rapid turns skip animation.",
+      "rect": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 859
+      },
+      "row": {
+        "h": 244,
+        "w": 1126,
+        "x": 55,
+        "y": 859
+      },
+      "value": "Off"
+    }
+  ],
+  "screen": "settings-page",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

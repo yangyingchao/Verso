@@ -1,0 +1,68 @@
+{
+  "connection_recovery": null,
+  "drawer": null,
+  "focus": null,
+  "id": "orientation",
+  "notice_suspended": false,
+  "overlay": null,
+  "page": 1,
+  "pages": 1,
+  "pagination": {
+    "counter": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "expanded": false,
+    "first": 0,
+    "fit_error": null,
+    "list": {
+      "h": 1497,
+      "w": 1126,
+      "x": 55,
+      "y": 151
+    },
+    "next": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "page": 1,
+    "pages": 1,
+    "previous": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "row_fit_error": false
+  },
+  "picker": null,
+  "rows": [
+    {
+      "enabled": true,
+      "id": "orientation",
+      "label": "Orientation",
+      "note": "Choosing an orientation turns Auto-rotate off.",
+      "rect": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 261
+      },
+      "row": {
+        "h": 244,
+        "w": 1126,
+        "x": 55,
+        "y": 261
+      },
+      "value": "Portrait"
+    }
+  ],
+  "screen": "settings-page",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

@@ -274,6 +274,7 @@ pub(super) fn editorial(
     sections: &[Section],
     area: Rect,
     inline_guidance: bool,
+    compact: bool,
     custom: &mut dyn FnMut(RowId, i32, &mut TextRenderer) -> i32,
 ) -> Vec<(Vec<usize>, PageLayout)> {
     let mut measured = Vec::new();
@@ -352,9 +353,11 @@ pub(super) fn editorial(
             measured.push((si, p));
         }
     }
+    let heading_h = t.px(if compact { 24. } else { 32. });
+    let group_gap = t.px(if compact { 16. } else { 12. });
     let total: i32 = measured.iter().map(|(_, p)| p.rect.h).sum::<i32>()
-        + sections.iter().map(|s| if s.label.is_some() { t.px(32.) } else { 0 }).sum::<i32>()
-        + (sections.len().saturating_sub(1) as i32 * t.px(12.));
+        + sections.iter().map(|s| if s.label.is_some() { heading_h } else { 0 }).sum::<i32>()
+        + sections.len().saturating_sub(1) as i32 * group_gap;
     let budget = area.h - if total > area.h { t.px(44.) } else { 0 };
     let blank = || PageLayout { labels: vec![], rows: vec![Placed::default(); measured.len()] };
     let mut pages = Vec::new();
@@ -365,10 +368,10 @@ pub(super) fn editorial(
     for (i, (si, p)) in measured.iter().enumerate() {
         let section = &sections[*si];
         let first = previous != Some(*si);
-        let heading = if section.label.is_some() { t.px(32.) } else { 0 };
+        let heading = if section.label.is_some() { heading_h } else { 0 };
         let group: i32 =
             measured.iter().skip(i).take_while(|(s, _)| s == si).map(|(_, p)| p.rect.h).sum::<i32>() + heading;
-        let gap = if first && !visible.is_empty() { t.px(12.) } else { 0 };
+        let gap = if first && !visible.is_empty() { group_gap } else { 0 };
         if !visible.is_empty()
             && ((first && group <= budget && y - area.y + gap + group > budget)
                 || y - area.y + gap + if first { heading } else { 0 } + p.rect.h > budget)
@@ -381,7 +384,7 @@ pub(super) fn editorial(
         }
         if previous != Some(*si) {
             if !visible.is_empty() {
-                y += t.px(12.);
+                y += group_gap;
             }
             if let Some(label) = section.label {
                 layout.labels.push((label, Rect::new(area.x, y, area.w, heading)));
@@ -396,7 +399,7 @@ pub(super) fn editorial(
         previous = Some(*si);
     }
     pages.push((visible, layout));
-    if pages.len() > 1 {
+    if !compact && pages.len() > 1 {
         for (visible, layout) in &mut pages {
             distribute_editorial(t, sections, area.y + budget, visible, layout);
         }
@@ -405,13 +408,7 @@ pub(super) fn editorial(
 }
 
 /// Reuse the accepted whole-row spacing; footer allocation remains with Pages.
-pub(super) fn distribute_editorial(
-    t: &Theme,
-    sections: &[Section],
-    bottom: i32,
-    visible: &[usize],
-    layout: &mut PageLayout,
-) {
+fn distribute_editorial(t: &Theme, sections: &[Section], bottom: i32, visible: &[usize], layout: &mut PageLayout) {
     let rows: Vec<_> =
         sections.iter().enumerate().flat_map(|(section, s)| s.rows.iter().map(move |row| (section, row))).collect();
     let last = *visible.last().expect("a content page has a row");
@@ -489,7 +486,7 @@ mod tests {
                     ])
                     .at_bottom(),
                 ];
-                let pages = editorial(&t, &mut text, &sections, area, true, &mut |_, _, _| 0);
+                let pages = editorial(&t, &mut text, &sections, area, true, false, &mut |_, _, _| 0);
                 let budget_bottom = area.bottom() - if pages.len() > 1 { t.px(44.) } else { 0 };
                 let (visible, layout) = pages.last().unwrap();
                 let footer = layout.rows[*visible.last().unwrap()];

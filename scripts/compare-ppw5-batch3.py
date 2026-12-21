@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw, ImageFont
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--frames', type=Path, default=Path('/private/tmp/ppw5-b3-review'))
 p.add_argument('--out', type=Path, default=Path('docs/ppw5-batch3'))
+p.add_argument('--correction', action='store_true')
 a = p.parse_args()
 a.out.mkdir(parents=True, exist_ok=True)
 font = ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial.ttf', 19)
@@ -27,12 +28,28 @@ groups = {
         ('From KOReader / import preview', 'setup-koreader-preview'),
     ],
 }
+if a.correction:
+    groups['settings'] = [
+        ('Library & Home / first page', 'settings-library'),
+        ('Library & Home / second page', 'settings-library-middle'),
+        ('Library & Home / last page', 'settings-library-last'),
+        ('Reading / first page', 'settings-reading'),
+        ('Display & interface / last page', 'settings-display-last'),
+    ]
+    groups['structure'] = [
+        ('Orientation / 2 x 2 selection', 'settings-orientation'),
+        ('Reading controls / diagram, choices, animation', 'settings-reading-controls'),
+        ('Dark mode / existing details', 'settings-dark-mode'),
+        ('Screen refresh / e-ink refresh only', 'settings-screen-refresh'),
+        ('Connections / existing services, including Progress Sync', 'settings-connections'),
+    ]
 columns = [('before', 'portrait', 360), ('after', 'portrait', 360),
            ('before', 'landscape', 480), ('after', 'landscape', 480)]
 for group, cases in groups.items():
     sheet = Image.new('RGB', (1780, 120 + len(cases) * 560), '#e8e8e8')
     d = ImageDraw.Draw(sheet)
-    d.text((20, 15), f'PPW5 Batch 3 / {group.title()} / native host comparison', font=title_font, fill='black')
+    batch = 'B3 correction' if a.correction else 'Batch 3'
+    d.text((20, 15), f'PPW5 {batch} / {group.title()} / native host comparison', font=title_font, fill='black')
     d.text((20, 55), '1236 x 1648 / 1648 x 1236 at 300 dpi. Host evidence only; physical PPW5 review remains pending.',
            font=font, fill='black')
     for row, (label, stem) in enumerate(cases):

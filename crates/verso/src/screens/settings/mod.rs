@@ -230,9 +230,8 @@ impl PageId {
             | Self::ProgressBars
             | Self::TextFiles => Some(Self::Library),
             Self::SyncServer | Self::ProgressSyncOptions => Some(Self::ProgressSync),
-            Self::Text | Self::PageLayout | Self::Pages | Self::TapZones | Self::Highlights | Self::ProgressSync => {
-                Some(Self::Reading)
-            }
+            Self::ProgressSync => Some(Self::Wifi),
+            Self::Text | Self::PageLayout | Self::Pages | Self::TapZones | Self::Highlights => Some(Self::Reading),
             _ => None,
         }
     }
@@ -408,10 +407,25 @@ impl PageId {
         self.open_at(t, screen, env, 1, mark)
     }
 
+    /// B3 content groups retain intrinsic rows, independently of the bottom pager.
+    pub(super) fn compact_groups(self) -> bool {
+        matches!(
+            self,
+            Self::Reading
+                | Self::Display
+                | Self::TapZones
+                | Self::Orientation
+                | Self::DarkMode
+                | Self::ScreenControls
+                | Self::Wifi
+        )
+    }
+
     pub(super) fn inline_guidance(self) -> bool {
         matches!(
             self,
             Self::Display
+                | Self::TapZones
                 | Self::DarkMode
                 | Self::ScreenControls
                 | Self::Orientation

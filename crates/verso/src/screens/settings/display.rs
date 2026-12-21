@@ -1,8 +1,13 @@
 //! Display preferences reuse the native orientation, refresh and animation owners.
 //! Manual orientation always locks the chosen direction, even if it is already shown.
+use crate::geom::Rect;
+use crate::gfx::{HAlign, TextRenderer};
 use crate::platform::Orientation;
 use crate::screens::{Action, EventCx};
 use crate::store::{AutoRotate, Settings, Store};
+use crate::ui::theme::{INK, PAPER, Theme, TypeRole};
+use crate::ui::widgets::Button;
+use crate::ui::{gesture::Gesture, widget::DrawCx};
 
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, join, save};
@@ -53,47 +58,23 @@ impl Page for DisplayPage {
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
         let s = store.settings();
-        let mut sections = vec![Section::labelled(
-            "Light mode",
-            vec![
-                Row::picker(
-                    "flash",
-                    "Full page refresh",
-                    vec!["Every page", "Every 6", "Every 12", "Never"],
-                    FLASH_CHOICES.iter().position(|&v| v == s.page_flash),
-                )
-                .current_value(flash_summary(s.page_flash))
-                .note("Never affects page-counter refresh only; chapters and pictures still flash.")
-                .keywords(&["ghosting", "flash"]),
-                Row::link("dark_mode", "Dark mode preferences").opens(PageId::DarkMode),
-            ],
-        )];
-        if store.has_page_animation() {
-            let note = if s.dark_mode {
-                "Experimental. Dark mode requires engaged driver night mode; software-flipped dark pages cannot animate. Rapid turns skip animation."
-            } else {
-                "Full-screen updates only. Rapid turns skip animation."
-            };
-            sections.push(Section::labelled(
-                "Experimental",
-                vec![Row::switch("page_animation", "Page turn animation", s.page_animation).note(note).keywords(&[
-                    "animation",
-                    "swipe",
-                    "page turn",
-                ])],
-            ));
-        }
-        sections
+        vec![Section::new(vec![
+            Row::picker(
+                "flash",
+                "Full page refresh",
+                vec!["Every page", "Every 6", "Every 12", "Never"],
+                FLASH_CHOICES.iter().position(|&v| v == s.page_flash),
+            )
+            .current_value(flash_summary(s.page_flash))
+            .note("Never affects page-counter refresh only; chapters and pictures still flash.")
+            .keywords(&["ghosting", "flash"]),
+        ])]
     }
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         match (id, event) {
             ("flash", RowEvent::Choose(i)) if i < FLASH_CHOICES.len() => {
                 save(&self.env.store, cx, "page refresh", |s| s.page_flash = FLASH_CHOICES[i]);
             }
-            ("page_animation", RowEvent::Switch(on)) if self.env.store.has_page_animation() => {
-                save(&self.env.store, cx, "page turn animation", |s| s.page_animation = on);
-            }
-            ("dark_mode", RowEvent::Tap) => return Action::Push(PageId::DarkMode.open(cx.theme, cx.screen, &self.env)),
             _ => {}
         }
         Action::None
@@ -133,10 +114,11 @@ pub(crate) fn select_auto_rotate(store: &Store, mode: AutoRotate, cx: &mut Event
 
 pub(super) struct OrientationPage {
     env: Env,
+    choices: [Button; 4],
 }
 impl OrientationPage {
     pub(super) fn new(env: Env) -> Self {
-        Self { env }
+        Self { env, choices: std::array::from_fn(|_| Button::choice("", false)) }
     }
 }
 impl Page for OrientationPage {
@@ -147,14 +129,9 @@ impl Page for OrientationPage {
         let store = &self.env.store;
         let s = store.settings();
         let mut rows = vec![
-            Row::picker(
-                "orientation",
-                "Orientation",
-                ORIENTATION_NAMES.to_vec(),
-                ORIENTATIONS.iter().position(|&o| o == store.orientation()),
-            )
-            .note("Choosing an orientation turns Auto-rotate off.")
-            .keywords(&["rotate", "landscape", "portrait"]),
+            Row::custom("orientation", "Orientation")
+                .note("Choosing an orientation turns Auto-rotate off.")
+                .keywords(&["rotate", "landscape", "portrait"]),
         ];
         if store.has_accelerometer() {
             rows.push(Row::picker("auto_rotate", "Auto-rotate", AutoRotate::ALL.map(AutoRotate::label).to_vec(),
@@ -162,7 +139,46 @@ impl Page for OrientationPage {
                 .note("Portrait and Landscape keep that shape and allow upside-down turns. Off locks the current orientation.")
                 .keywords(&["sensor", "orientation", "portrait", "landscape", "lock"]));
         }
-        vec![Section::labelled("Screen orientation", rows)]
+        vec![Section::new(rows)]
+    }
+    fn custom_height(&self, _: RowId, _: i32, t: &Theme, _: &mut TextRenderer) -> i32 {
+        t.px(104.)
+    }
+    fn draw_custom(&mut self, _: RowId, rect: Rect, cx: &mut DrawCx) {
+        let t = cx.theme;
+        let labels = ["Portrait", "Landscape", "Portrait\nupside down", "Landscape\nupside down"];
+        let gap = t.px(8.);
+        let width = (rect.w - gap) / 2;
+        for (i, button) in self.choices.iter_mut().enumerate() {
+            let r = Rect::new(
+                rect.x + i as i32 % 2 * (width + gap),
+                rect.y + t.px(8.) + i as i32 / 2 * (t.px(44.) + gap),
+                width,
+                t.px(44.),
+            );
+            button.place_with_hit(r, r);
+            button.selected = self.env.store.orientation() == ORIENTATIONS[i];
+            button.draw(cx);
+            let ink = if button.selected || button.is_pressed() { PAPER } else { INK };
+            cx.paragraph(labels[i], t.text(TypeRole::Label).gray(ink), r, HAlign::Center);
+        }
+    }
+    fn custom_pressed(&self) -> u32 {
+        self.choices.iter().enumerate().fold(0, |bits, (i, b)| bits | (u32::from(b.is_pressed()) << i))
+    }
+    fn custom_gesture(&mut self, _: RowId, _: Rect, g: &Gesture, cx: &mut EventCx) -> Action {
+        for (i, button) in self.choices.iter_mut().enumerate() {
+            if button.on_gesture(g) {
+                return select_orientation(&self.env.store, ORIENTATIONS[i], cx);
+            }
+        }
+        Action::None
+    }
+    #[cfg(feature = "desktop")]
+    fn capture_state(&self) -> serde_json::Value {
+        serde_json::json!({"orientation_choices":self.choices.iter().enumerate().map(|(i,b)| serde_json::json!({
+            "label":ORIENTATION_NAMES[i],"selected":b.selected,"rect":super::shell::rect_json(b.hit_rect())
+        })).collect::<Vec<_>>()})
     }
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         let store = &self.env.store;
@@ -185,6 +201,45 @@ mod tests {
     use super::*;
     use crate::geom::Rect;
     use crate::ui::theme::Theme;
+
+    #[test]
+    fn orientation_grid_targets_map_all_four_directions_and_lock_without_confirmation() {
+        use super::super::screen::{
+            SettingsPage,
+            tests::{draw, tap},
+        };
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            for origin in ORIENTATIONS {
+                for (i, target) in ORIENTATIONS.into_iter().enumerate() {
+                    let dir = tempfile::tempdir().unwrap();
+                    let store = Store::at(dir.path().join("state")).with_accelerometer(true);
+                    store.set_orientation_shown(origin);
+                    store
+                        .update_settings(|s| {
+                            s.orientation = origin;
+                            s.auto_rotate = AutoRotate::All;
+                        })
+                        .unwrap();
+                    let t = Theme::for_dpi(300);
+                    let mut page = SettingsPage::new(&t, screen, store.clone(), OrientationPage::new(env(&store)));
+                    draw(&mut page, &t, screen);
+                    let grid = &page.page.choices;
+                    assert_eq!(grid[0].rect().y, grid[1].rect().y);
+                    assert_eq!(grid[2].rect().y, grid[3].rect().y);
+                    assert!(grid[0].rect().bottom() < grid[2].rect().y);
+                    for b in grid {
+                        assert!(screen.contains_rect(&b.hit_rect()));
+                        assert!(b.hit_rect().w >= 151 && b.hit_rect().h >= 151);
+                    }
+                    let hit = page.page.choices[i].hit_rect();
+                    assert!(matches!(tap(&mut page,&t,screen,hit).0, Action::Orientation(o) if o==target));
+                    let saved = Store::at(dir.path().join("state")).settings();
+                    assert_eq!(saved.orientation, target);
+                    assert_eq!(saved.auto_rotate, AutoRotate::Off);
+                }
+            }
+        }
+    }
 
     #[test]
     fn manual_current_orientation_disables_even_hidden_auto_rotate() {

@@ -1,0 +1,17 @@
+{
+  "free_bytes_before": 36976168960,
+  "free_bytes_after": 41054298112,
+  "reproducible_codegen_objects_removed": 2560,
+  "incremental_cache_removed": true,
+  "only_session_temporary_roots_removed": [
+    "/private/tmp/ppw5-b3-correction",
+    "/private/tmp/ppw5-b3-correction-baseline",
+    "/private/tmp/setup-turning-portrait-final-review.png",
+    "/private/tmp/setup-koreader-preview-landscape-final-review.png"
+  ],
+  "retained_executables_sha256": {
+    "target/debug/verso": "152e2b7f20e22cd53f721e91266fdb1684d767287afdb5f8b32bc46650f3a5e5",
+    "target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e": "bc0022fa6e965bb7cc191caa0fccff7b72974ecd11bf01752a2653c093716e7c"
+  },
+  "owner_data_original_archive_books_settings_sources_and_sealed_payloads": "preserved"
+}

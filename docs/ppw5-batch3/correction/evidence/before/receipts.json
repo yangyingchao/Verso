@@ -1,0 +1,4256 @@
+{
+  "phase": "before",
+  "parent_commit": "b49a301b4854a200f4d4bd3e8723bb7719ccbbe7",
+  "binary_sha256": "585e7377e183242450e36987154edf64886526fc4de6eec77e4947f9c3f64b59",
+  "cases": [
+    {
+      "name": "settings-library-portrait",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "/private/tmp/ppw5-b3-correction/storage/documents",
+            "rect": [
+              55,
+              179,
+              1126,
+              263
+            ]
+          },
+          {
+            "label": "Add Library folder",
+            "rect": [
+              55,
+              442,
+              1126,
+              264
+            ]
+          },
+          {
+            "label": "Text files",
+            "rect": [
+              55,
+              706,
+              1126,
+              263
+            ]
+          },
+          {
+            "label": "Import KOReader reading progress",
+            "rect": [
+              55,
+              969,
+              1126,
+              264
+            ]
+          },
+          {
+            "label": "Show empty folders",
+            "rect": [
+              55,
+              1233,
+              1126,
+              264
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 1,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [
+          {
+            "enabled": false,
+            "path": "/private/tmp/ppw5-b3-correction/storage/documents",
+            "rect": [
+              1030,
+              234,
+              151,
+              151
+            ]
+          }
+        ],
+        "roots": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-last-portrait",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Series badges",
+            "rect": [
+              55,
+              179,
+              1126,
+              263
+            ]
+          },
+          {
+            "label": "Progress style",
+            "rect": [
+              55,
+              442,
+              1126,
+              264
+            ]
+          },
+          {
+            "label": "Progress by book length",
+            "rect": [
+              55,
+              706,
+              1126,
+              263
+            ]
+          },
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              969,
+              1126,
+              264
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              1233,
+              1126,
+              264
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 2,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [],
+        "roots": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-middle-portrait",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Series badges",
+            "rect": [
+              55,
+              179,
+              1126,
+              263
+            ]
+          },
+          {
+            "label": "Progress style",
+            "rect": [
+              55,
+              442,
+              1126,
+              264
+            ]
+          },
+          {
+            "label": "Progress by book length",
+            "rect": [
+              55,
+              706,
+              1126,
+              263
+            ]
+          },
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              969,
+              1126,
+              264
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              1233,
+              1126,
+              264
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 2,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [],
+        "roots": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-reading-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "reading",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "tap_zones",
+            "label": "Reading controls",
+            "note": null,
+            "rect": {
+              "h": 170,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 170,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "highlights",
+            "label": "Highlight defaults",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 321
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 321
+            },
+            "value": "Highlight"
+          },
+          {
+            "enabled": true,
+            "id": "koreader",
+            "label": "Check KOReader progress",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 492
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 492
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "progress_sync",
+            "label": "Progress sync",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 663
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 663
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "page_numbers",
+            "label": "Page numbers",
+            "note": "Book uses supplied labels, falling back to screen pages. Jumps use screen pages (document pages for PDFs and comics).",
+            "rect": {
+              "h": 170,
+              "w": 1126,
+              "x": 55,
+              "y": 834
+            },
+            "row": {
+              "h": 170,
+              "w": 1126,
+              "x": 55,
+              "y": 834
+            },
+            "value": "Screen"
+          },
+          {
+            "enabled": true,
+            "id": "shaping",
+            "label": "Text shaping",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 1155
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 1155
+            },
+            "value": "Light"
+          },
+          {
+            "enabled": true,
+            "id": "hanging",
+            "label": "Hanging punctuation",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 1326
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 1326
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "next_book",
+            "label": "",
+            "note": "These typography changes apply when you next open a book.",
+            "rect": {
+              "h": 131,
+              "w": 1126,
+              "x": 55,
+              "y": 1507
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1497
+            },
+            "value": null
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-reading-last-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "reading",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "tap_zones",
+            "label": "Reading controls",
+            "note": null,
+            "rect": {
+              "h": 170,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 170,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "highlights",
+            "label": "Highlight defaults",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 321
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 321
+            },
+            "value": "Highlight"
+          },
+          {
+            "enabled": true,
+            "id": "koreader",
+            "label": "Check KOReader progress",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 492
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 492
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "progress_sync",
+            "label": "Progress sync",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 663
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 663
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "page_numbers",
+            "label": "Page numbers",
+            "note": "Book uses supplied labels, falling back to screen pages. Jumps use screen pages (document pages for PDFs and comics).",
+            "rect": {
+              "h": 170,
+              "w": 1126,
+              "x": 55,
+              "y": 834
+            },
+            "row": {
+              "h": 170,
+              "w": 1126,
+              "x": 55,
+              "y": 834
+            },
+            "value": "Screen"
+          },
+          {
+            "enabled": true,
+            "id": "shaping",
+            "label": "Text shaping",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 1155
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 1155
+            },
+            "value": "Light"
+          },
+          {
+            "enabled": true,
+            "id": "hanging",
+            "label": "Hanging punctuation",
+            "note": null,
+            "rect": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 1326
+            },
+            "row": {
+              "h": 171,
+              "w": 1126,
+              "x": 55,
+              "y": 1326
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "next_book",
+            "label": "",
+            "note": "These typography changes apply when you next open a book.",
+            "rect": {
+              "h": 131,
+              "w": 1126,
+              "x": 55,
+              "y": 1507
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1497
+            },
+            "value": null
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-display-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "display",
+        "notice_suspended": false,
+        "overlay": {
+          "dark_mode": {
+            "navigation": {
+              "h": 151,
+              "w": 941,
+              "x": 55,
+              "y": 1024
+            },
+            "on": false,
+            "switch": {
+              "h": 151,
+              "w": 151,
+              "x": 1030,
+              "y": 1024
+            },
+            "switch_visual": {
+              "h": 65,
+              "w": 117,
+              "x": 1064,
+              "y": 1067
+            },
+            "value": "Off"
+          }
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "ui_font",
+            "label": "Interface font",
+            "note": null,
+            "rect": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "value": "Inter"
+          },
+          {
+            "enabled": true,
+            "id": "keyboard",
+            "label": "Keyboard layouts",
+            "note": null,
+            "rect": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 307
+            },
+            "row": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 307
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "top_drawer",
+            "label": "Top Drawer",
+            "note": null,
+            "rect": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 464
+            },
+            "row": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 464
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "pagination_swipe",
+            "label": "Pagination swipe",
+            "note": "Lists and panels only; Reader page turns are unchanged.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 623
+            },
+            "row": {
+              "h": 250,
+              "w": 1126,
+              "x": 55,
+              "y": 620
+            },
+            "value": "Both"
+          },
+          {
+            "enabled": true,
+            "id": "dark_mode",
+            "label": "Dark mode",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1024
+            },
+            "row": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1021
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "orientation",
+            "label": "Orientation",
+            "note": null,
+            "rect": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 1178
+            },
+            "row": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 1178
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "flash",
+            "label": "Screen refresh",
+            "note": null,
+            "rect": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1334
+            },
+            "row": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1334
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "sleep",
+            "label": "Sleep screen",
+            "note": null,
+            "rect": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1491
+            },
+            "row": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1491
+            },
+            "value": null
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-display-last-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "display",
+        "notice_suspended": false,
+        "overlay": {
+          "dark_mode": {
+            "navigation": {
+              "h": 151,
+              "w": 941,
+              "x": 55,
+              "y": 1024
+            },
+            "on": false,
+            "switch": {
+              "h": 151,
+              "w": 151,
+              "x": 1030,
+              "y": 1024
+            },
+            "switch_visual": {
+              "h": 65,
+              "w": 117,
+              "x": 1064,
+              "y": 1067
+            },
+            "value": "Off"
+          }
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "ui_font",
+            "label": "Interface font",
+            "note": null,
+            "rect": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "value": "Inter"
+          },
+          {
+            "enabled": true,
+            "id": "keyboard",
+            "label": "Keyboard layouts",
+            "note": null,
+            "rect": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 307
+            },
+            "row": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 307
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "top_drawer",
+            "label": "Top Drawer",
+            "note": null,
+            "rect": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 464
+            },
+            "row": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 464
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "pagination_swipe",
+            "label": "Pagination swipe",
+            "note": "Lists and panels only; Reader page turns are unchanged.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 623
+            },
+            "row": {
+              "h": 250,
+              "w": 1126,
+              "x": 55,
+              "y": 620
+            },
+            "value": "Both"
+          },
+          {
+            "enabled": true,
+            "id": "dark_mode",
+            "label": "Dark mode",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1024
+            },
+            "row": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1021
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "orientation",
+            "label": "Orientation",
+            "note": null,
+            "rect": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 1178
+            },
+            "row": {
+              "h": 156,
+              "w": 1126,
+              "x": 55,
+              "y": 1178
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "flash",
+            "label": "Screen refresh",
+            "note": null,
+            "rect": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1334
+            },
+            "row": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1334
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "sleep",
+            "label": "Sleep screen",
+            "note": null,
+            "rect": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1491
+            },
+            "row": {
+              "h": 157,
+              "w": 1126,
+              "x": 55,
+              "y": 1491
+            },
+            "value": null
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-orientation-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "orientation",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "orientation",
+            "label": "Orientation",
+            "note": "Choosing an orientation turns Auto-rotate off.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "row": {
+              "h": 244,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Portrait"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-reading-controls-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "tap-zones",
+        "notice_suspended": false,
+        "overlay": {
+          "tap_zones": null
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "zones",
+            "label": "Tap zones",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "value": "Standard"
+          },
+          {
+            "enabled": true,
+            "id": "zones_picture",
+            "label": "",
+            "note": null,
+            "rect": {
+              "h": 659,
+              "w": 1126,
+              "x": 55,
+              "y": 302
+            },
+            "row": {
+              "h": 659,
+              "w": 1126,
+              "x": 55,
+              "y": 302
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "corner",
+            "label": "Bookmark gesture",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 961
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 961
+            },
+            "value": "On"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-reading-controls-last-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "tap-zones",
+        "notice_suspended": false,
+        "overlay": {
+          "tap_zones": null
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "zones",
+            "label": "Tap zones",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 151
+            },
+            "value": "Standard"
+          },
+          {
+            "enabled": true,
+            "id": "zones_picture",
+            "label": "",
+            "note": null,
+            "rect": {
+              "h": 659,
+              "w": 1126,
+              "x": 55,
+              "y": 302
+            },
+            "row": {
+              "h": 659,
+              "w": 1126,
+              "x": 55,
+              "y": 302
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "corner",
+            "label": "Bookmark gesture",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 961
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 961
+            },
+            "value": "On"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-screen-refresh-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "screen-controls",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "flash",
+            "label": "Full page refresh",
+            "note": "Never affects page-counter refresh only; chapters and pictures still flash.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "row": {
+              "h": 296,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Never"
+          },
+          {
+            "enabled": true,
+            "id": "dark_mode",
+            "label": "Dark mode preferences",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 557
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 557
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "page_animation",
+            "label": "Page turn animation",
+            "note": "Full-screen updates only. Rapid turns skip animation.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 859
+            },
+            "row": {
+              "h": 244,
+              "w": 1126,
+              "x": 55,
+              "y": 859
+            },
+            "value": "Off"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-dark-mode-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "dark-mode",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "dark_mode",
+            "label": "Use dark mode",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "preset",
+            "label": "Preset",
+            "note": "Light-mode cadence; changed picture areas. No chapter flash.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 563
+            },
+            "row": {
+              "h": 296,
+              "w": 1126,
+              "x": 55,
+              "y": 563
+            },
+            "value": "Balanced"
+          },
+          {
+            "enabled": true,
+            "id": "page_flash",
+            "label": "Full refresh",
+            "note": "As light follows Screen refresh (Never).",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 859
+            },
+            "row": {
+              "h": 244,
+              "w": 1126,
+              "x": 55,
+              "y": 859
+            },
+            "value": "As light"
+          },
+          {
+            "enabled": true,
+            "id": "chapter_flash",
+            "label": "Flash chapter starts",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1103
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1103
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "pictures",
+            "label": "Pictures and covers",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1254
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1254
+            },
+            "value": "Changed area"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-dark-mode-last-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "dark-mode",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "dark_mode",
+            "label": "Use dark mode",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "preset",
+            "label": "Preset",
+            "note": "Light-mode cadence; changed picture areas. No chapter flash.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 563
+            },
+            "row": {
+              "h": 296,
+              "w": 1126,
+              "x": 55,
+              "y": 563
+            },
+            "value": "Balanced"
+          },
+          {
+            "enabled": true,
+            "id": "page_flash",
+            "label": "Full refresh",
+            "note": "As light follows Screen refresh (Never).",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 859
+            },
+            "row": {
+              "h": 244,
+              "w": 1126,
+              "x": 55,
+              "y": 859
+            },
+            "value": "As light"
+          },
+          {
+            "enabled": true,
+            "id": "chapter_flash",
+            "label": "Flash chapter starts",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1103
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1103
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "pictures",
+            "label": "Pictures and covers",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1254
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1254
+            },
+            "value": "Changed area"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-connections-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "wifi",
+        "notice_suspended": false,
+        "overlay": {
+          "active_requests": 0,
+          "automatic_available": true,
+          "demands": 0,
+          "failure": null,
+          "saved_wifi_auto": true,
+          "services": [
+            {
+              "confirmed": true,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "Wi-Fi"
+            },
+            {
+              "confirmed": false,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "Bluetooth"
+            },
+            {
+              "confirmed": false,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "SSH"
+            }
+          ],
+          "wifi_auto": true,
+          "wifi_joined": true,
+          "wifi_operation": 0,
+          "wifi_pending": null,
+          "wifi_radio": true
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "wifi",
+            "label": "Wi-Fi",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1030,
+              "y": 261
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "bluetooth",
+            "label": "Bluetooth",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1030,
+              "y": 412
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 412
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "ssh",
+            "label": "SSH",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1030,
+              "y": 563
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 563
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "transfer",
+            "label": "File transfer",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 714
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 714
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "wifi_auto",
+            "label": "Automatic Wi-Fi",
+            "note": "Turns Wi-Fi on when something needs it and off 3 minutes later.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1016
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1016
+            },
+            "value": "On"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-connections-last-portrait",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "wifi",
+        "notice_suspended": false,
+        "overlay": {
+          "active_requests": 0,
+          "automatic_available": true,
+          "demands": 0,
+          "failure": null,
+          "saved_wifi_auto": true,
+          "services": [
+            {
+              "confirmed": true,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "Wi-Fi"
+            },
+            {
+              "confirmed": false,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "Bluetooth"
+            },
+            {
+              "confirmed": false,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "SSH"
+            }
+          ],
+          "wifi_auto": true,
+          "wifi_joined": true,
+          "wifi_operation": 0,
+          "wifi_pending": null,
+          "wifi_radio": true
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1497,
+            "w": 1126,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "wifi",
+            "label": "Wi-Fi",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1030,
+              "y": 261
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 261
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "bluetooth",
+            "label": "Bluetooth",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1030,
+              "y": 412
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 412
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "ssh",
+            "label": "SSH",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1030,
+              "y": 563
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 563
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "transfer",
+            "label": "File transfer",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 714
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 714
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "wifi_auto",
+            "label": "Automatic Wi-Fi",
+            "note": "Turns Wi-Fi on when something needs it and off 3 minutes later.",
+            "rect": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1016
+            },
+            "row": {
+              "h": 151,
+              "w": 1126,
+              "x": 55,
+              "y": 1016
+            },
+            "value": "On"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-turning-portrait",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Turning",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-your-page-portrait",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Layout",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-koreader-portrait",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Koreader",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-ready-portrait",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Ready",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-koreader-preview-portrait",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Koreader",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-landscape",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "/private/tmp/ppw5-b3-correction/storage/documents",
+            "rect": [
+              55,
+              179,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Add Library folder",
+            "rect": [
+              55,
+              360,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Text files",
+            "rect": [
+              55,
+              541,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Import KOReader reading progress",
+            "rect": [
+              55,
+              722,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Show empty folders",
+            "rect": [
+              55,
+              903,
+              1538,
+              182
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 1,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [
+          {
+            "enabled": false,
+            "path": "/private/tmp/ppw5-b3-correction/storage/documents",
+            "rect": [
+              1442,
+              193,
+              151,
+              151
+            ]
+          }
+        ],
+        "roots": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-last-landscape",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Series badges",
+            "rect": [
+              55,
+              179,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Progress style",
+            "rect": [
+              55,
+              360,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Progress by book length",
+            "rect": [
+              55,
+              541,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              722,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              903,
+              1538,
+              182
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 2,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [],
+        "roots": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-middle-landscape",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Series badges",
+            "rect": [
+              55,
+              179,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Progress style",
+            "rect": [
+              55,
+              360,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Progress by book length",
+            "rect": [
+              55,
+              541,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              722,
+              1538,
+              181
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              903,
+              1538,
+              182
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 2,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [],
+        "roots": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-reading-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "reading",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 2,
+        "pagination": {
+          "counter": {
+            "h": 151,
+            "w": 165,
+            "x": 1305,
+            "y": 1085
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 934,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 151,
+            "w": 124,
+            "x": 1469,
+            "y": 1085
+          },
+          "page": 1,
+          "pages": 2,
+          "previous": {
+            "h": 151,
+            "w": 124,
+            "x": 1181,
+            "y": 1085
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "tap_zones",
+            "label": "Reading controls",
+            "note": null,
+            "rect": {
+              "h": 186,
+              "w": 1538,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 186,
+              "w": 1538,
+              "x": 55,
+              "y": 151
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "highlights",
+            "label": "Highlight defaults",
+            "note": null,
+            "rect": {
+              "h": 187,
+              "w": 1538,
+              "x": 55,
+              "y": 337
+            },
+            "row": {
+              "h": 187,
+              "w": 1538,
+              "x": 55,
+              "y": 337
+            },
+            "value": "Highlight"
+          },
+          {
+            "enabled": true,
+            "id": "koreader",
+            "label": "Check KOReader progress",
+            "note": null,
+            "rect": {
+              "h": 187,
+              "w": 1538,
+              "x": 55,
+              "y": 524
+            },
+            "row": {
+              "h": 187,
+              "w": 1538,
+              "x": 55,
+              "y": 524
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "progress_sync",
+            "label": "Progress sync",
+            "note": null,
+            "rect": {
+              "h": 187,
+              "w": 1538,
+              "x": 55,
+              "y": 711
+            },
+            "row": {
+              "h": 187,
+              "w": 1538,
+              "x": 55,
+              "y": 711
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "page_numbers",
+            "label": "Page numbers",
+            "note": "Book uses supplied labels, falling back to screen pages. Jumps use screen pages (document pages for PDFs and comics).",
+            "rect": {
+              "h": 187,
+              "w": 1538,
+              "x": 55,
+              "y": 898
+            },
+            "row": {
+              "h": 187,
+              "w": 1538,
+              "x": 55,
+              "y": 898
+            },
+            "value": "Screen"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-reading-last-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "reading",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 2,
+        "pages": 2,
+        "pagination": {
+          "counter": {
+            "h": 151,
+            "w": 165,
+            "x": 1305,
+            "y": 1085
+          },
+          "expanded": false,
+          "first": 1,
+          "fit_error": null,
+          "list": {
+            "h": 934,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 151,
+            "w": 124,
+            "x": 1469,
+            "y": 1085
+          },
+          "page": 2,
+          "pages": 2,
+          "previous": {
+            "h": 151,
+            "w": 124,
+            "x": 1181,
+            "y": 1085
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "shaping",
+            "label": "Text shaping",
+            "note": null,
+            "rect": {
+              "h": 298,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "row": {
+              "h": 298,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Light"
+          },
+          {
+            "enabled": true,
+            "id": "hanging",
+            "label": "Hanging punctuation",
+            "note": null,
+            "rect": {
+              "h": 299,
+              "w": 1538,
+              "x": 55,
+              "y": 559
+            },
+            "row": {
+              "h": 299,
+              "w": 1538,
+              "x": 55,
+              "y": 559
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "next_book",
+            "label": "",
+            "note": "These typography changes apply when you next open a book.",
+            "rect": {
+              "h": 79,
+              "w": 1538,
+              "x": 55,
+              "y": 932
+            },
+            "row": {
+              "h": 227,
+              "w": 1538,
+              "x": 55,
+              "y": 858
+            },
+            "value": null
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-display-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "display",
+        "notice_suspended": false,
+        "overlay": {
+          "dark_mode": {
+            "navigation": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "on": false,
+            "switch": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "switch_visual": {
+              "h": 0,
+              "w": 0,
+              "x": 0,
+              "y": 0
+            },
+            "value": "Off"
+          }
+        },
+        "page": 1,
+        "pages": 2,
+        "pagination": {
+          "counter": {
+            "h": 151,
+            "w": 165,
+            "x": 1305,
+            "y": 1085
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 934,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 151,
+            "w": 124,
+            "x": 1469,
+            "y": 1085
+          },
+          "page": 1,
+          "pages": 2,
+          "previous": {
+            "h": 151,
+            "w": 124,
+            "x": 1181,
+            "y": 1085
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "ui_font",
+            "label": "Interface font",
+            "note": null,
+            "rect": {
+              "h": 210,
+              "w": 1538,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 210,
+              "w": 1538,
+              "x": 55,
+              "y": 151
+            },
+            "value": "Inter"
+          },
+          {
+            "enabled": true,
+            "id": "keyboard",
+            "label": "Keyboard layouts",
+            "note": null,
+            "rect": {
+              "h": 210,
+              "w": 1538,
+              "x": 55,
+              "y": 361
+            },
+            "row": {
+              "h": 210,
+              "w": 1538,
+              "x": 55,
+              "y": 361
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "top_drawer",
+            "label": "Top Drawer",
+            "note": null,
+            "rect": {
+              "h": 210,
+              "w": 1538,
+              "x": 55,
+              "y": 571
+            },
+            "row": {
+              "h": 210,
+              "w": 1538,
+              "x": 55,
+              "y": 571
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "pagination_swipe",
+            "label": "Pagination swipe",
+            "note": "Lists and panels only; Reader page turns are unchanged.",
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 811
+            },
+            "row": {
+              "h": 304,
+              "w": 1538,
+              "x": 55,
+              "y": 781
+            },
+            "value": "Both"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-display-last-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "display",
+        "notice_suspended": false,
+        "overlay": {
+          "dark_mode": {
+            "navigation": {
+              "h": 151,
+              "w": 1353,
+              "x": 55,
+              "y": 288
+            },
+            "on": false,
+            "switch": {
+              "h": 151,
+              "w": 151,
+              "x": 1442,
+              "y": 288
+            },
+            "switch_visual": {
+              "h": 65,
+              "w": 117,
+              "x": 1476,
+              "y": 331
+            },
+            "value": "Off"
+          }
+        },
+        "page": 2,
+        "pages": 2,
+        "pagination": {
+          "counter": {
+            "h": 151,
+            "w": 165,
+            "x": 1305,
+            "y": 1085
+          },
+          "expanded": false,
+          "first": 1,
+          "fit_error": null,
+          "list": {
+            "h": 934,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 151,
+            "w": 124,
+            "x": 1469,
+            "y": 1085
+          },
+          "page": 2,
+          "pages": 2,
+          "previous": {
+            "h": 151,
+            "w": 124,
+            "x": 1181,
+            "y": 1085
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "dark_mode",
+            "label": "Dark mode",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 288
+            },
+            "row": {
+              "h": 206,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "orientation",
+            "label": "Orientation",
+            "note": null,
+            "rect": {
+              "h": 206,
+              "w": 1538,
+              "x": 55,
+              "y": 467
+            },
+            "row": {
+              "h": 206,
+              "w": 1538,
+              "x": 55,
+              "y": 467
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "flash",
+            "label": "Screen refresh",
+            "note": null,
+            "rect": {
+              "h": 206,
+              "w": 1538,
+              "x": 55,
+              "y": 673
+            },
+            "row": {
+              "h": 206,
+              "w": 1538,
+              "x": 55,
+              "y": 673
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "sleep",
+            "label": "Sleep screen",
+            "note": null,
+            "rect": {
+              "h": 206,
+              "w": 1538,
+              "x": 55,
+              "y": 879
+            },
+            "row": {
+              "h": 206,
+              "w": 1538,
+              "x": 55,
+              "y": 879
+            },
+            "value": null
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-orientation-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "orientation",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1085,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "orientation",
+            "label": "Orientation",
+            "note": "Choosing an orientation turns Auto-rotate off.",
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "row": {
+              "h": 244,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Portrait"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-reading-controls-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "tap-zones",
+        "notice_suspended": false,
+        "overlay": {
+          "tap_zones": null
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1085,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "zones",
+            "label": "Tap zones",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 151
+            },
+            "value": "Standard"
+          },
+          {
+            "enabled": true,
+            "id": "zones_picture",
+            "label": "",
+            "note": null,
+            "rect": {
+              "h": 481,
+              "w": 1538,
+              "x": 55,
+              "y": 302
+            },
+            "row": {
+              "h": 481,
+              "w": 1538,
+              "x": 55,
+              "y": 302
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "corner",
+            "label": "Bookmark gesture",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 783
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 783
+            },
+            "value": "On"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-reading-controls-last-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "tap-zones",
+        "notice_suspended": false,
+        "overlay": {
+          "tap_zones": null
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1085,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "zones",
+            "label": "Tap zones",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 151
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 151
+            },
+            "value": "Standard"
+          },
+          {
+            "enabled": true,
+            "id": "zones_picture",
+            "label": "",
+            "note": null,
+            "rect": {
+              "h": 481,
+              "w": 1538,
+              "x": 55,
+              "y": 302
+            },
+            "row": {
+              "h": 481,
+              "w": 1538,
+              "x": 55,
+              "y": 302
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "corner",
+            "label": "Bookmark gesture",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 783
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 783
+            },
+            "value": "On"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-screen-refresh-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "screen-controls",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1085,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "flash",
+            "label": "Full page refresh",
+            "note": "Never affects page-counter refresh only; chapters and pictures still flash.",
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "row": {
+              "h": 244,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Never"
+          },
+          {
+            "enabled": true,
+            "id": "dark_mode",
+            "label": "Dark mode preferences",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 505
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 505
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "page_animation",
+            "label": "Page turn animation",
+            "note": "Full-screen updates only. Rapid turns skip animation.",
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 807
+            },
+            "row": {
+              "h": 244,
+              "w": 1538,
+              "x": 55,
+              "y": 807
+            },
+            "value": "Off"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-dark-mode-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "dark-mode",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 1,
+        "pages": 2,
+        "pagination": {
+          "counter": {
+            "h": 151,
+            "w": 165,
+            "x": 1305,
+            "y": 1085
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 934,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 151,
+            "w": 124,
+            "x": 1469,
+            "y": 1085
+          },
+          "page": 1,
+          "pages": 2,
+          "previous": {
+            "h": 151,
+            "w": 124,
+            "x": 1181,
+            "y": 1085
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "dark_mode",
+            "label": "Use dark mode",
+            "note": null,
+            "rect": {
+              "h": 824,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "row": {
+              "h": 824,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Off"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-dark-mode-last-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "dark-mode",
+        "notice_suspended": false,
+        "overlay": null,
+        "page": 2,
+        "pages": 2,
+        "pagination": {
+          "counter": {
+            "h": 151,
+            "w": 165,
+            "x": 1305,
+            "y": 1085
+          },
+          "expanded": false,
+          "first": 1,
+          "fit_error": null,
+          "list": {
+            "h": 934,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 151,
+            "w": 124,
+            "x": 1469,
+            "y": 1085
+          },
+          "page": 2,
+          "pages": 2,
+          "previous": {
+            "h": 151,
+            "w": 124,
+            "x": 1181,
+            "y": 1085
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "preset",
+            "label": "Preset",
+            "note": "Light-mode cadence; changed picture areas. No chapter flash.",
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 265
+            },
+            "row": {
+              "h": 252,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "value": "Balanced"
+          },
+          {
+            "enabled": true,
+            "id": "page_flash",
+            "label": "Full refresh",
+            "note": "As light follows Screen refresh (Never).",
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 517
+            },
+            "row": {
+              "h": 253,
+              "w": 1538,
+              "x": 55,
+              "y": 513
+            },
+            "value": "As light"
+          },
+          {
+            "enabled": true,
+            "id": "chapter_flash",
+            "label": "Flash chapter starts",
+            "note": null,
+            "rect": {
+              "h": 159,
+              "w": 1538,
+              "x": 55,
+              "y": 766
+            },
+            "row": {
+              "h": 159,
+              "w": 1538,
+              "x": 55,
+              "y": 766
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "pictures",
+            "label": "Pictures and covers",
+            "note": null,
+            "rect": {
+              "h": 160,
+              "w": 1538,
+              "x": 55,
+              "y": 925
+            },
+            "row": {
+              "h": 160,
+              "w": 1538,
+              "x": 55,
+              "y": 925
+            },
+            "value": "Changed area"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-connections-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "wifi",
+        "notice_suspended": false,
+        "overlay": {
+          "active_requests": 0,
+          "automatic_available": true,
+          "demands": 0,
+          "failure": null,
+          "saved_wifi_auto": true,
+          "services": [
+            {
+              "confirmed": true,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "Wi-Fi"
+            },
+            {
+              "confirmed": false,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "Bluetooth"
+            },
+            {
+              "confirmed": false,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "SSH"
+            }
+          ],
+          "wifi_auto": true,
+          "wifi_joined": true,
+          "wifi_operation": 0,
+          "wifi_pending": null,
+          "wifi_radio": true
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1085,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "wifi",
+            "label": "Wi-Fi",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1442,
+              "y": 261
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "bluetooth",
+            "label": "Bluetooth",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1442,
+              "y": 412
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 412
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "ssh",
+            "label": "SSH",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1442,
+              "y": 563
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 563
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "transfer",
+            "label": "File transfer",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 714
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 714
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "wifi_auto",
+            "label": "Automatic Wi-Fi",
+            "note": "Turns Wi-Fi on when something needs it and off 3 minutes later.",
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 1016
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 1016
+            },
+            "value": "On"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-connections-last-landscape",
+      "state": {
+        "connection_recovery": null,
+        "drawer": null,
+        "focus": null,
+        "id": "wifi",
+        "notice_suspended": false,
+        "overlay": {
+          "active_requests": 0,
+          "automatic_available": true,
+          "demands": 0,
+          "failure": null,
+          "saved_wifi_auto": true,
+          "services": [
+            {
+              "confirmed": true,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "Wi-Fi"
+            },
+            {
+              "confirmed": false,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "Bluetooth"
+            },
+            {
+              "confirmed": false,
+              "detail": "",
+              "enabled": true,
+              "pending": null,
+              "service": "SSH"
+            }
+          ],
+          "wifi_auto": true,
+          "wifi_joined": true,
+          "wifi_operation": 0,
+          "wifi_pending": null,
+          "wifi_radio": true
+        },
+        "page": 1,
+        "pages": 1,
+        "pagination": {
+          "counter": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "expanded": false,
+          "first": 0,
+          "fit_error": null,
+          "list": {
+            "h": 1085,
+            "w": 1538,
+            "x": 55,
+            "y": 151
+          },
+          "next": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "page": 1,
+          "pages": 1,
+          "previous": {
+            "h": 0,
+            "w": 0,
+            "x": 0,
+            "y": 0
+          },
+          "row_fit_error": false
+        },
+        "picker": null,
+        "rows": [
+          {
+            "enabled": true,
+            "id": "wifi",
+            "label": "Wi-Fi",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1442,
+              "y": 261
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 261
+            },
+            "value": "On"
+          },
+          {
+            "enabled": true,
+            "id": "bluetooth",
+            "label": "Bluetooth",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1442,
+              "y": 412
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 412
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "ssh",
+            "label": "SSH",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 151,
+              "x": 1442,
+              "y": 563
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 563
+            },
+            "value": "Off"
+          },
+          {
+            "enabled": true,
+            "id": "transfer",
+            "label": "File transfer",
+            "note": null,
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 714
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 714
+            },
+            "value": null
+          },
+          {
+            "enabled": true,
+            "id": "wifi_auto",
+            "label": "Automatic Wi-Fi",
+            "note": "Turns Wi-Fi on when something needs it and off 3 minutes later.",
+            "rect": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 1016
+            },
+            "row": {
+              "h": 151,
+              "w": 1538,
+              "x": 55,
+              "y": 1016
+            },
+            "value": "On"
+          }
+        ],
+        "screen": "settings-page",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-turning-landscape",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Turning",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-your-page-landscape",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Layout",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-koreader-landscape",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Koreader",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-ready-landscape",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Ready",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "setup-koreader-preview-landscape",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Koreader",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/ppw5-b3-correction/storage/documents"
+        ]
+      }
+    }
+  ]
+}

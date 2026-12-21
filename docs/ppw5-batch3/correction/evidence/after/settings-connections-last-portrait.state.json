@@ -1,0 +1,197 @@
+{
+  "connection_recovery": null,
+  "drawer": null,
+  "focus": null,
+  "id": "wifi",
+  "notice_suspended": false,
+  "overlay": {
+    "active_requests": 0,
+    "automatic_available": true,
+    "demands": 0,
+    "failure": null,
+    "saved_wifi_auto": true,
+    "services": [
+      {
+        "confirmed": true,
+        "detail": "",
+        "enabled": true,
+        "pending": null,
+        "service": "Wi-Fi"
+      },
+      {
+        "confirmed": false,
+        "detail": "",
+        "enabled": true,
+        "pending": null,
+        "service": "Bluetooth"
+      },
+      {
+        "confirmed": false,
+        "detail": "",
+        "enabled": true,
+        "pending": null,
+        "service": "SSH"
+      }
+    ],
+    "wifi_auto": true,
+    "wifi_joined": true,
+    "wifi_operation": 0,
+    "wifi_pending": null,
+    "wifi_radio": true
+  },
+  "page": 1,
+  "pages": 1,
+  "pagination": {
+    "counter": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "expanded": false,
+    "first": 0,
+    "fit_error": null,
+    "list": {
+      "h": 1497,
+      "w": 1126,
+      "x": 55,
+      "y": 151
+    },
+    "next": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "page": 1,
+    "pages": 1,
+    "previous": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "row_fit_error": false
+  },
+  "picker": null,
+  "rows": [
+    {
+      "enabled": true,
+      "id": "wifi",
+      "label": "Wi-Fi",
+      "note": null,
+      "rect": {
+        "h": 151,
+        "w": 151,
+        "x": 1030,
+        "y": 233
+      },
+      "row": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 233
+      },
+      "value": "On"
+    },
+    {
+      "enabled": true,
+      "id": "bluetooth",
+      "label": "Bluetooth",
+      "note": null,
+      "rect": {
+        "h": 151,
+        "w": 151,
+        "x": 1030,
+        "y": 384
+      },
+      "row": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 384
+      },
+      "value": "Off"
+    },
+    {
+      "enabled": true,
+      "id": "ssh",
+      "label": "SSH",
+      "note": null,
+      "rect": {
+        "h": 151,
+        "w": 151,
+        "x": 1030,
+        "y": 535
+      },
+      "row": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 535
+      },
+      "value": "Off"
+    },
+    {
+      "enabled": true,
+      "id": "transfer",
+      "label": "File transfer",
+      "note": null,
+      "rect": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 686
+      },
+      "row": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 686
+      },
+      "value": null
+    },
+    {
+      "enabled": true,
+      "id": "progress_sync",
+      "label": "Progress sync",
+      "note": null,
+      "rect": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 837
+      },
+      "row": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 837
+      },
+      "value": "Off"
+    },
+    {
+      "enabled": true,
+      "id": "wifi_auto",
+      "label": "Automatic Wi-Fi",
+      "note": "Turns Wi-Fi on when something needs it and off 3 minutes later.",
+      "rect": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 1125
+      },
+      "row": {
+        "h": 151,
+        "w": 1126,
+        "x": 55,
+        "y": 1125
+      },
+      "value": "On"
+    }
+  ],
+  "screen": "settings-page",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

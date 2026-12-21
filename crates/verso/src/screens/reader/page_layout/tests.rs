@@ -10,7 +10,7 @@ fn host() -> ReaderLayout {
     ReaderLayout::new(&Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648), &PageLayout::default(), &Default::default())
 }
 #[test]
-fn onboarding_controls_fit_with_comfortable_targets_and_no_trailing_chapter_gap() {
+fn onboarding_controls_form_one_bounded_group_with_comfortable_targets() {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
         let base = Theme::for_dpi(300);
         let frame = crate::screens::setup::body_rect(&base, screen);
@@ -28,7 +28,10 @@ fn onboarding_controls_fit_with_comfortable_targets_and_no_trailing_chapter_gap(
             assert!(frame.contains_rect(&r));
             assert!(r.h >= s.theme.px(44.));
         }
-        assert!((frame.bottom() - s.marks.cell.bottom()).abs() <= 2);
+        assert!((frame.bottom() - s.marks.cell.bottom()).abs() <= s.theme.px(24.));
+        assert_eq!(s.progress.cell.y - s.navigation.rect().bottom(), s.theme.px(12.));
+        assert_eq!(s.positions[0].rect().y - s.progress.cell.bottom(), s.theme.px(4.));
+        assert_eq!(s.marks.cell.y - s.positions[0].rect().bottom(), s.theme.px(4.));
         assert!(frame.contains_rect(&s.preview));
         assert!(s.preview.intersect(&s.progress.cell).is_none());
         let r = s.progress.cell;

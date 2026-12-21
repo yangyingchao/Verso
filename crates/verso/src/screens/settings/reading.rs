@@ -70,10 +70,6 @@ impl Page for ReadingPage {
                         "opening book",
                         "local",
                     ]),
-                    Row::link("progress_sync", PageId::ProgressSync.title())
-                        .value(if s.progress_sync.on { "On" } else { "Off" })
-                        .keywords(&["bookorbit", "server", "position", "sync"])
-                        .opens(PageId::ProgressSync),
                     Row::picker(
                         "page_numbers",
                         "Page numbers",
@@ -122,9 +118,6 @@ impl Page for ReadingPage {
             ("tap_zones", RowEvent::Tap) => return Action::Push(PageId::TapZones.open(cx.theme, cx.screen, &self.env)),
             ("highlights", RowEvent::Tap) => {
                 return Action::Push(PageId::Highlights.open(cx.theme, cx.screen, &self.env));
-            }
-            ("progress_sync", RowEvent::Tap) => {
-                return Action::Push(PageId::ProgressSync.open(cx.theme, cx.screen, &self.env));
             }
             ("koreader", RowEvent::Switch(on)) => {
                 save(&self.env.store, cx, "KOReader progress", |s| s.koreader_progress = on);
@@ -268,6 +261,7 @@ impl Page for TapZonesPage {
     fn sections(&self) -> Vec<Section> {
         let s = self.store.settings();
         let mut rows = vec![
+            Row::custom("zones_picture", ""),
             Row::link("zones", "Tap zones").value(tap_zones_summary(&s)).keywords(&[
                 "touch",
                 "turn pages",
@@ -275,7 +269,6 @@ impl Page for TapZonesPage {
                 "left-handed",
                 "halves",
             ]),
-            Row::custom("zones_picture", ""),
             Row::switch("corner", "Bookmark gesture", s.bookmark_corner)
                 .keywords(&["top right corner tap", "bookmark"]),
         ];
@@ -285,6 +278,18 @@ impl Page for TapZonesPage {
                     .keywords(&["reverse", "hardware", "keys"]),
             );
             rows.push(Row::text("swap_note", "Each page button turns the other way."));
+        }
+        if self.store.has_page_animation() {
+            let note = if s.dark_mode {
+                "Experimental. Dark mode requires engaged driver night mode; software-flipped dark pages cannot animate. Rapid turns skip animation."
+            } else {
+                "Full-screen updates only. Rapid turns skip animation."
+            };
+            rows.push(Row::switch("page_animation", "Page turn animation", s.page_animation).note(note).keywords(&[
+                "animation",
+                "swipe",
+                "page turn",
+            ]));
         }
         vec![Section::new(rows)]
     }
@@ -301,6 +306,9 @@ impl Page for TapZonesPage {
             }
             ("swap", RowEvent::Switch(on)) if self.store.has_page_buttons() => {
                 save(&self.store, cx, "the page buttons", |s| s.swap_page_buttons = on);
+            }
+            ("page_animation", RowEvent::Switch(on)) if self.store.has_page_animation() => {
+                save(&self.store, cx, "page turn animation", |s| s.page_animation = on);
             }
             _ => {}
         }
@@ -523,6 +531,39 @@ impl Page for HighlightsPage {
 mod tests {
     use super::super::screen::tests::{env, with_cx};
     use super::*;
+
+    #[test]
+    fn controls_place_the_choice_below_its_diagram_and_own_capability_gated_animation() {
+        use super::super::display::DisplayPage;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("state")).with_page_animation(true);
+        let screen = Rect::new(0, 0, 1236, 1648);
+        let t = Theme::for_dpi(300);
+        let mut controls = TapZonesPage::new(screen, store.clone());
+        let rows = controls.sections().remove(0).rows;
+        let ids: Vec<_> = rows.iter().map(|r| r.id).collect();
+        assert_eq!(&ids[..2], &["zones_picture", "zones"]);
+        assert!(ids.contains(&"page_animation"));
+        let refresh = DisplayPage::new(env(&store)).sections();
+        let refresh_ids: Vec<_> = refresh.iter().flat_map(|s| &s.rows).map(|r| r.id).collect();
+        assert_eq!(refresh_ids, ["flash"]);
+        let before = store.settings();
+        let mut redraw = false;
+        with_cx(&t, screen, &mut redraw, |cx| {
+            controls.on_row("page_animation", RowEvent::Switch(true), cx);
+        });
+        let mut expected = before;
+        expected.page_animation = true;
+        assert_eq!(serde_json::to_value(store.settings()).unwrap(), serde_json::to_value(expected).unwrap());
+        let unsupported = store.with_page_animation(false);
+        assert!(
+            !TapZonesPage::new(screen, unsupported)
+                .sections()
+                .iter()
+                .flat_map(|s| &s.rows)
+                .any(|r| r.id == "page_animation")
+        );
+    }
 
     #[test]
     fn reading_controls_use_native_owners_and_preserve_hidden_preferences() {

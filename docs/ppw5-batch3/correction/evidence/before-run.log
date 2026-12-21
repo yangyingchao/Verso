@@ -1,0 +1,41 @@
+before settings-library-portrait Library & Home
+before settings-library-last-portrait Library & Home
+before settings-library-middle-portrait Library & Home
+before settings-reading-portrait settings-page
+before settings-reading-last-portrait settings-page
+before settings-display-portrait settings-page
+before settings-display-last-portrait settings-page
+before settings-orientation-portrait settings-page
+before settings-reading-controls-portrait settings-page
+before settings-reading-controls-last-portrait settings-page
+before settings-screen-refresh-portrait settings-page
+before settings-dark-mode-portrait settings-page
+before settings-dark-mode-last-portrait settings-page
+before settings-connections-portrait settings-page
+before settings-connections-last-portrait settings-page
+before setup-turning-portrait SetupScreen Turning
+before setup-your-page-portrait SetupScreen Layout
+before setup-koreader-portrait SetupScreen Koreader
+before setup-ready-portrait SetupScreen Ready
+before setup-koreader-preview-portrait SetupScreen Koreader
+before settings-library-landscape Library & Home
+before settings-library-last-landscape Library & Home
+before settings-library-middle-landscape Library & Home
+before settings-reading-landscape settings-page
+before settings-reading-last-landscape settings-page
+before settings-display-landscape settings-page
+before settings-display-last-landscape settings-page
+before settings-orientation-landscape settings-page
+before settings-reading-controls-landscape settings-page
+before settings-reading-controls-last-landscape settings-page
+before settings-screen-refresh-landscape settings-page
+before settings-dark-mode-landscape settings-page
+before settings-dark-mode-last-landscape settings-page
+before settings-connections-landscape settings-page
+before settings-connections-last-landscape settings-page
+before setup-turning-landscape SetupScreen Turning
+before setup-your-page-landscape SetupScreen Layout
+before setup-koreader-landscape SetupScreen Koreader
+before setup-ready-landscape SetupScreen Ready
+before setup-koreader-preview-landscape SetupScreen Koreader
+PASS 40 representative host frames /private/tmp/ppw5-b3-correction/before

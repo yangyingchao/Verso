@@ -415,18 +415,15 @@ impl<P: Page> Screen for SettingsPage<P> {
             let mut visible: Vec<_> = (0..layout.rows.len()).collect();
             if self.header.is_some() {
                 let page = &self.page;
-                let mut all = layout::editorial(
+                let all = layout::editorial(
                     t,
                     cx.text,
                     &sections,
                     self.content,
                     self.page.id().inline_guidance(),
+                    self.page.id().compact_groups(),
                     &mut |id, w, text| page.custom_height(id, w, t, text),
                 );
-                if all.len() == 1 && matches!(id, PageId::Reading | PageId::Display) {
-                    let (visible, layout) = &mut all[0];
-                    layout::distribute_editorial(t, &sections, self.content.bottom(), visible, layout);
-                }
                 self.pages.count_keep_page(self.content, all.len(), self.store.settings_saves(), t);
                 if self.reveal_focus
                     && let Some(mark) = self.mark
@@ -786,6 +783,57 @@ pub(super) mod tests {
             (Canvas::new(screen.w as u32, screen.h as u32), TextRenderer::new(), IconRenderer::default());
         s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
         canvas
+    }
+
+    #[test]
+    fn b3_short_groups_keep_intrinsic_rows_and_the_pager_at_the_bottom() {
+        fn check<P: Page>(mut page: SettingsPage<P>, t: &Theme, screen: Rect) {
+            draw(&mut page, t, screen);
+            let count = page.pages.collection.bounds.available();
+            let reference = shell::theme(t, screen);
+            for n in 1..=count {
+                page.restore_page(n);
+                draw(&mut page, t, screen);
+                let laid = page.laid.as_ref().unwrap();
+                let rows: Vec<_> = laid.sections.iter().flat_map(|s| &s.rows).collect();
+                for &i in &laid.visible {
+                    let placed = laid.layout.rows[i];
+                    if matches!(rows[i].kind, Kind::Switch { .. } | Kind::Picker { .. } | Kind::Link { .. }) {
+                        assert_eq!(placed.control.h, reference.px(44.), "{} stays intrinsic", rows[i].id);
+                    }
+                    assert!(
+                        placed.rect.bottom() <= page.content.bottom() - if count > 1 { reference.px(44.) } else { 0 }
+                    );
+                }
+                for pair in laid.visible.windows(2) {
+                    let gap = laid.layout.rows[pair[1]].rect.y - laid.layout.rows[pair[0]].rect.bottom();
+                    assert!((0..=reference.px(40.)).contains(&gap), "bounded group/heading gap: {gap}");
+                }
+                if count > 1 {
+                    assert_eq!(page.pages.list.bottom() + reference.px(44.), screen.bottom());
+                }
+            }
+        }
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("state"));
+            let t = Theme::for_dpi(300);
+            check(
+                SettingsPage::new(&t, screen, store.clone(), super::super::reading::ReadingPage::new(env(&store))),
+                &t,
+                screen,
+            );
+            check(
+                SettingsPage::new(
+                    &t,
+                    screen,
+                    store.clone(),
+                    super::super::display_index::DisplayIndex::new(env(&store)),
+                ),
+                &t,
+                screen,
+            );
+        }
     }
 
     #[test]
@@ -1168,6 +1216,7 @@ pub(super) mod tests {
                     &sections,
                     self.content,
                     self.page.id().inline_guidance(),
+                    self.page.id().compact_groups(),
                     &mut |id, w, text| self.page.custom_height(id, w, &t, text),
                 );
                 let paged = pages.len() > 1;

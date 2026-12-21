@@ -191,10 +191,22 @@ impl LibraryManagement {
         let controls = controls(&self.env.store);
         let top = self.screen.y + t.px(52.);
         let available = self.screen.bottom() - top;
-        let pages = controls.len() as i32 * t.px(44.) > available;
-        let capacity = ((available - if pages { t.px(44.) } else { 0 }) / t.px(44.)).max(1) as usize;
-        // Balance existing collection pages after removing redundant rows.
-        let capacity = if pages { controls.len().div_ceil(controls.len().div_ceil(capacity)) } else { capacity };
+        let row_h = t.px(44.);
+        let gap = t.px(12.);
+        let height = |rows: &[Control]| {
+            rows.len() as i32 * row_h + rows.windows(2).filter(|p| p[0].group() != p[1].group()).count() as i32 * gap
+        };
+        let pages = height(&controls) > available;
+        let budget = available - if pages { t.px(44.) } else { 0 };
+        // Four related Library preferences stay together in the standard narrow body.
+        // Collection keeps its existing fixed-capacity page/navigation ownership.
+        let mut capacity = (budget / row_h).max(1) as usize;
+        if pages {
+            capacity = capacity.min(if self.screen.w > self.screen.h { 4 } else { 8 });
+            while capacity > 1 && controls.chunks(capacity).any(|rows| height(rows) > budget) {
+                capacity -= 1;
+            }
+        }
         self.capacity = capacity;
         let page = self.collection.displayed;
         self.collection.reconfigure(
@@ -220,14 +232,16 @@ impl LibraryManagement {
             .collect();
         self.remove.clear();
         let start = (self.collection.displayed - 1) * capacity;
-        // Capacity still uses the minimum row; layout shares the remaining body height.
-        let shown = (self.controls.len() - start).min(capacity).max(1) as i32;
         self.body.h = available - self.slot.h;
-        for (i, (control, button)) in self.controls.iter_mut().enumerate().skip(start).take(capacity) {
-            let slot = (i - start) as i32;
-            let y = self.body.y + self.body.h * slot / shown;
-            let bottom = self.body.y + self.body.h * (slot + 1) / shown;
-            let rect = Rect::new(self.body.x, y, self.body.w, bottom - y);
+        let mut y = self.body.y;
+        let mut previous = None;
+        for (control, button) in self.controls.iter_mut().skip(start).take(capacity) {
+            if previous.is_some_and(|group| group != control.group()) {
+                y += gap;
+            }
+            let rect = Rect::new(self.body.x, y, self.body.w, row_h);
+            previous = Some(control.group());
+            y = rect.bottom();
             button.place(rect, &t);
             if let Control::Root(path) = control {
                 button.enabled = false;
@@ -522,7 +536,7 @@ mod tests {
     use crate::screens::settings::screen::tests::{env, tap};
 
     #[test]
-    fn correction_keeps_settings_arrows_at_bottom_and_distributes_the_last_page() {
+    fn correction_keeps_settings_arrows_at_bottom_and_intrinsic_last_page_rows() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::at(temp.path().join("state"));
         store
@@ -541,7 +555,12 @@ mod tests {
             let start = (page.collection.displayed - 1) * page.capacity;
             let buttons: Vec<_> = page.controls.iter().skip(start).take(page.capacity).map(|(_, b)| b.rect()).collect();
             assert!(buttons.iter().all(|r| screen.contains_rect(r)));
-            assert!(buttons.last().unwrap().bottom() >= page.body.bottom() - page.theme(&t).px(4.));
+            assert!(buttons.iter().all(|r| r.h == page.theme(&t).px(44.)));
+            assert!(buttons.last().unwrap().bottom() <= page.body.bottom());
+            assert!(
+                buttons.last().unwrap().bottom() < page.slot.y - page.theme(&t).px(24.),
+                "short pages retain intentional whitespace"
+            );
         }
     }
 

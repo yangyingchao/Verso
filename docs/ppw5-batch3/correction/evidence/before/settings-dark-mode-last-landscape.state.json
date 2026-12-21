@@ -1,0 +1,125 @@
+{
+  "connection_recovery": null,
+  "drawer": null,
+  "focus": null,
+  "id": "dark-mode",
+  "notice_suspended": false,
+  "overlay": null,
+  "page": 2,
+  "pages": 2,
+  "pagination": {
+    "counter": {
+      "h": 151,
+      "w": 165,
+      "x": 1305,
+      "y": 1085
+    },
+    "expanded": false,
+    "first": 1,
+    "fit_error": null,
+    "list": {
+      "h": 934,
+      "w": 1538,
+      "x": 55,
+      "y": 151
+    },
+    "next": {
+      "h": 151,
+      "w": 124,
+      "x": 1469,
+      "y": 1085
+    },
+    "page": 2,
+    "pages": 2,
+    "previous": {
+      "h": 151,
+      "w": 124,
+      "x": 1181,
+      "y": 1085
+    },
+    "row_fit_error": false
+  },
+  "picker": null,
+  "rows": [
+    {
+      "enabled": true,
+      "id": "preset",
+      "label": "Preset",
+      "note": "Light-mode cadence; changed picture areas. No chapter flash.",
+      "rect": {
+        "h": 151,
+        "w": 1538,
+        "x": 55,
+        "y": 265
+      },
+      "row": {
+        "h": 252,
+        "w": 1538,
+        "x": 55,
+        "y": 261
+      },
+      "value": "Balanced"
+    },
+    {
+      "enabled": true,
+      "id": "page_flash",
+      "label": "Full refresh",
+      "note": "As light follows Screen refresh (Never).",
+      "rect": {
+        "h": 151,
+        "w": 1538,
+        "x": 55,
+        "y": 517
+      },
+      "row": {
+        "h": 253,
+        "w": 1538,
+        "x": 55,
+        "y": 513
+      },
+      "value": "As light"
+    },
+    {
+      "enabled": true,
+      "id": "chapter_flash",
+      "label": "Flash chapter starts",
+      "note": null,
+      "rect": {
+        "h": 159,
+        "w": 1538,
+        "x": 55,
+        "y": 766
+      },
+      "row": {
+        "h": 159,
+        "w": 1538,
+        "x": 55,
+        "y": 766
+      },
+      "value": "Off"
+    },
+    {
+      "enabled": true,
+      "id": "pictures",
+      "label": "Pictures and covers",
+      "note": null,
+      "rect": {
+        "h": 160,
+        "w": 1538,
+        "x": 55,
+        "y": 925
+      },
+      "row": {
+        "h": 160,
+        "w": 1538,
+        "x": 55,
+        "y": 925
+      },
+      "value": "Changed area"
+    }
+  ],
+  "screen": "settings-page",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}
