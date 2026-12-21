@@ -695,6 +695,82 @@ if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
             sed -i "s/^COMPACT_ARM=.*/COMPACT_ARM=$compact_hash/" "$R/verso-redesign/verso-redesign.sh"
         }
 
+        # Hold Home in the fake SH_Integration process until the private
+        # copy is complete. No UI, app, lock fd or data access may get ahead.
+        waiting_copy() {
+            compact_fixture
+            mkdir -p "$U"
+            echo 0.1.0 >"$U/seen-version"
+            : >"$W/sh-active"
+            launch_scriptlet || fail "Library entry refused"
+            n=0
+            while ! grep -q 'stage=library-copy-ready ' "$timing_log" 2>/dev/null && [ "$n" -lt 70 ]; do
+                n=$((n+1))
+                sleep 0.04
+            done
+            grep -q 'stage=library-copy-ready ' "$timing_log" || fail "did not overlap Home"
+            ! grep -Eq 'stage=(handoff-complete|admission-preflight-enter|app-spawn) ' "$timing_log" || fail "early admission"
+            [ ! -s "$W/calls" ] || fail "early UI"
+            absent "$R/verso-redesign/data/.writer.lock"
+            runs_are ""
+        }
+
+        begin "one private copy while waiting, fresh verification after handoff"
+        waiting_copy
+        rm "$W/sh-active"
+        wait_scriptlet 1 || fail "prepared launch did not complete"
+        runs_are "0.1.0"
+        ui_restored_once
+        awk '
+          /stage=library-copy-ready / { ready++ }
+          /stage=handoff-complete / { if (!ready) bad=1; handoff++ }
+          /stage=parallel-pin-ready / { if (!handoff) bad=1; verified++ }
+          /stage=admission-preflight-enter / { if (!verified) bad=1; checked++ }
+          /stage=live-compare-ready / { if (!checked) bad=1; matched++ }
+          /stage=app-spawn / { if (!matched) bad=1; launched++ }
+          END { exit bad || ready!=1 || verified!=1 || checked!=1 || matched!=1 || launched!=1 }' "$timing_log" || fail "prepared launch order"
+        [ -z "$(ls -d "$W/tmp"/writer.* 2>/dev/null)" ] || fail "leaked prepared image"
+
+        for change in source helper private pending; do
+            begin "Library rejects changed $change during Home wait"
+            waiting_copy
+            case "$change" in
+                source) cp "$image" "$image.copy"; mv "$image.copy" "$image" ;;
+                helper) printf x >>"$tool" ;;
+                private) for file in "$W/tmp"/writer.*/new; do chmod 700 "$file"; printf x >>"$file"; done ;;
+                pending) : >"$U/journal-install" ;;
+            esac
+            rm "$W/sh-active"
+            wait_scriptlet 0 || fail "refused entry did not finish"
+            runs_are ""
+            ui_restored_once
+            grep -q 'Writer admission refused' "$timing_log" || fail "no refusal"
+            ! grep -Eq 'stage=(admission-preflight-enter|app-spawn) ' "$timing_log" || fail "reached preflight"
+            [ "$change" != pending ] || present "$U/journal-install"
+            [ -z "$(ls -d "$W/tmp"/writer.* 2>/dev/null)" ] || fail "leaked refused copy"
+        done
+
+        begin "unconfirmed Home cannot pause UI even after a successful copy"
+        waiting_copy
+        wait_scriptlet 0 || fail "Home timeout left a running launcher"
+        rm -f "$W/sh-active"
+        runs_are ""
+        [ ! -s "$W/calls" ] || fail "changed UI during timeout"
+        grep -q 'Home not confirmed' "$timing_log" || fail "missing timeout"
+        absent "$R/verso-redesign/data/.writer.lock" "$W/tmp/verso-launcher.lock"
+        [ -z "$(ls -d "$W/tmp"/writer.* 2>/dev/null)" ] || fail "leaked timed out copy"
+
+        begin "Library hand install retains original recovery"
+        compact_fixture
+        mkdir -p "$U"
+        : >"$U/hand-install"
+        launch_scriptlet || fail "hand install failed"
+        wait_scriptlet 1 || fail "hand install stalled"
+        runs_are "0.1.0"
+        ui_restored_once
+        ! grep -q 'stage=library-copy-enter ' "$timing_log" || fail "early copy during install"
+        absent "$U/hand-install"
+
         begin "compact admission overlaps identity collection without lending fd 9"
         compact_fixture
         cat >"$R/verso-redesign/tools/collect-diagnostics.sh" <<'EOF'

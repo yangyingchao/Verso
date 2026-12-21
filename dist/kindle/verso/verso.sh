@@ -93,9 +93,86 @@ if [ "${POWER_STATE}" != "active" ]; then
     log "the Kindle isn't awake (power state: ${POWER_STATE}); not starting"
     exit 1
 fi
-echo $$ >"${PIDFILE}"
+# verso-library-home-gate-v1
+# This worker reads UI state only. If SH_Integration still owns the screen
+# there is no need for a synchronous LIPC query on that iteration.
+home_returned() {
+    ! pidof sh_integration_launcher >/dev/null 2>&1 || return 1
+    active="$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)" || return 1
+    [ -n "$active" ] && [ "$active" != com.notmarek.shell_integration.launcher ] &&
+        ! pidof sh_integration_launcher >/dev/null 2>&1
+}
+
+wait_for_home() {
+    i=0
+    while [ "$i" -lt 50 ]; do
+        if home_returned; then
+            if [ "$i" -gt 0 ]; then
+                usleep 200000 2>/dev/null || sleep 0.2 2>/dev/null || sleep 1
+            fi
+            ready=na
+            if [ -r /proc/uptime ]; then read -r ready unused </proc/uptime || ready=na; fi
+            printf '%s %s\n' "$i" "$ready"
+            return 0
+        fi
+        usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    return 1
+}
+
+can_prepare_copy() {
+    [ ! -e "$RUNNING" ] && [ ! -L "$RUNNING" ] && idle_installation &&
+        activation_layout && no_links "$APP_IMAGE" && [ -f "$APP_IMAGE" ] &&
+        [ -x "$APP_IMAGE" ] && [ -f "$PIN_TOOL" ] && no_links "$PIN_TOOL" || return 1
+    # Reserve the framebuffer, helper and existing 16 MiB safety margin.
+    bytes="$(stat -c %s "$APP_IMAGE" 2>/dev/null)" || return 1
+    free="$(df -Pk "$TMP" 2>/dev/null | awk 'NR > 1 { a = $4 } END { print a }')"
+    case "$bytes:$free" in *[!0-9:]*|:*|*:) return 1 ;; esac
+    [ "$bytes" -gt 0 ] && [ "$bytes" -le 33554432 ] &&
+        [ "$free" -ge $(( (bytes + 1023) / 1024 + 21504 )) ]
+}
 
 rotate_log
+if [ "${1:-}" = library-wait ]; then
+    PRIVATE_DIR="$(mktemp -d "$TMP/writer.XXXXXXXX")" || exit 1
+    # Only the wait status gates Home. The private file holds diagnostics.
+    startup_mark home-wait-enter
+    (trap - EXIT; wait_for_home) >"$PRIVATE_DIR/home" 9>&- &
+    home_worker=$!
+    result=skip
+    if can_prepare_copy; then
+        startup_mark library-copy-enter
+        if authenticate_pin_tool &&
+            PREPARED_STAMP="$(cd "$PRIVATE_DIR" && ./pin "$APP_IMAGE" --prepare 9>&- 2>>"$LOG")" &&
+            [ -n "$PREPARED_STAMP" ]; then
+            result=prepared
+            startup_mark library-copy-ready
+        else
+            result=failed
+        fi
+    fi
+    if ! wait "$home_worker"; then
+        log "Library: Home not confirmed, leaving UI untouched"
+        exit 1
+    fi
+    read -r count ready <"$PRIVATE_DIR/home" || exit 1
+    joined=na
+    if [ -r /proc/uptime ]; then read -r joined unused </proc/uptime || joined=na; fi
+    startup_mark home-wait-joined
+    # Recheck after the join, including if copying outlasted the wait.
+    if ! home_returned || pidof verso >/dev/null 2>&1 || pidof verso-redesign >/dev/null 2>&1 ||
+        pidof reader.lua >/dev/null 2>&1 || [ "$(lipc-get-prop com.lab126.powerd state 2>/dev/null)" != active ]; then
+        log "Library: foreground or power changed during Home handoff"
+        exit 1
+    fi
+    if [ "$result" = failed ]; then
+        refuse_writer "Library private copy failed"
+        exit 1
+    fi
+    set -- library "$count" "$result" "${2:-na}" "$ready" "$joined"
+fi
+echo $$ >"${PIDFILE}"
 
 AWESOME_STOPPED=no
 STATUS_STOPPED=no
@@ -421,7 +498,7 @@ startup_mark handoff-complete
 # Detached Library timings are diagnostics only. Keep caller text out of logs.
 if [ "${1:-}" = library ]; then
     case "${3:-}" in
-        read|skip)
+        read|skip|prepared)
             case "${4:-}:${5:-}:${6:-}" in
                 *[!0-9.:]*|:*|*::*|*:) ;;
                 *) { printf 'launcher-library: prefetch=%s begin_s=%s ready_s=%s joined_s=%s\n' \

@@ -123,13 +123,14 @@ PPW5_REFINED_ARM=b7ebc214d936de8f3092bb82bf681bad302435ca749ee9dc263810b5ef13b48
 BUFFERED_ARM=d15e7a46f8d17a9128b29f4d166c30f9b59261696f7e589872d8c0a7913f28be
 # Same application sources, size-optimized application crate, 12c0d4d6.
 COMPACT_ARM=539ac12acafb1f464e1701d3bbff09e4a69ae8075dfb96b934dd71261f74caa2
-# Separate trusted bootstrap tool (verso-pin 1b8539a6), never an app identity.
-PIN_TOOL_SHA256=6e2f2bf6eea7dd8a8c71cd0ea847c6e97138e7b3db9ac0796386b6bcc2179857
+# Separate trusted bootstrap tool (verso-pin b9f1875e), never an app identity.
+PIN_TOOL_SHA256=9e0b96caaa95c0490d3b4cba4fb64742ae15a4b9cd6e613918abba12b3d29a81
 PIN_TOOL="$APP_DIR/tools/vrd-pin"
 APP_IMAGE="$APP_DIR/verso-redesign"
 BACKUP_IMAGE="$PREVIOUS/files/verso-redesign/verso-redesign"
 STAGE_IMAGE="$STAGED/app/verso-redesign"
 PRIVATE_DIR=
+PREPARED_STAMP=
 VERIFIED=
 PINNED_DIGEST=
 WRITER_OPEN=
@@ -180,16 +181,27 @@ live_image_matches() {
 # The helper is outside the application slots. Authenticate its private
 # copy before execution. It produces only a candidate digest, never authority.
 # A failed helper or mismatched comparison must not retry on another path.
+authenticate_pin_tool() {
+    [ -f "$PIN_TOOL" ] && [ -x "$PIN_TOOL" ] && no_links "$PIN_TOOL" &&
+        no_links "$PRIVATE_DIR/pin" && no_links "$PRIVATE_DIR/new" || return 1
+    if [ -z "$PREPARED_STAMP" ]; then
+        cp "$PIN_TOOL" "$PRIVATE_DIR/pin" && chmod 500 "$PRIVATE_DIR/pin" || return 1
+    fi
+    [ "$(image_hash "$PRIVATE_DIR/pin")" = "$PIN_TOOL_SHA256" ] &&
+        [ "$(image_hash "$PIN_TOOL")" = "$PIN_TOOL_SHA256" ]
+}
+
 parallel_pin() {
     startup_mark pin-tool-enter
-    [ -f "$PIN_TOOL" ] && [ -x "$PIN_TOOL" ] && no_links "$PIN_TOOL" &&
-        no_links "$PRIVATE_DIR/pin" && no_links "$PRIVATE_DIR/new" &&
-        cp "$PIN_TOOL" "$PRIVATE_DIR/pin" && chmod 500 "$PRIVATE_DIR/pin" &&
-        [ "$(image_hash "$PRIVATE_DIR/pin")" = "$PIN_TOOL_SHA256" ] &&
-        [ "$(image_hash "$PIN_TOOL")" = "$PIN_TOOL_SHA256" ] || return 1
+    authenticate_pin_tool || return 1
     startup_mark pin-tool-ready
     startup_mark parallel-pin-enter
-    digest="$(cd "$PRIVATE_DIR" && ./pin "$APP_IMAGE" 9>&- 2>>"$LOG")" || return 1
+    if [ -n "$PREPARED_STAMP" ]; then
+        digest="$(cd "$PRIVATE_DIR" && ./pin "$APP_IMAGE" --finish "$PREPARED_STAMP" 9>&- 2>>"$LOG")" || return 1
+        PREPARED_STAMP=
+    else
+        digest="$(cd "$PRIVATE_DIR" && ./pin "$APP_IMAGE" 9>&- 2>>"$LOG")" || return 1
+    fi
     [ -f "$PRIVATE_DIR/new" ] && [ -x "$PRIVATE_DIR/new" ] && no_links "$PRIVATE_DIR/new" &&
         [ -f "$APP_IMAGE" ] && [ -x "$APP_IMAGE" ] && no_links "$APP_IMAGE" || return 1
     startup_mark parallel-pin-ready
@@ -209,10 +221,11 @@ pin_image() {
     compared=
     if [ "$DEVICE" = Kindle ] && [ "$DEFERRED_ADMISSION" = yes ] &&
         [ "$1" = "$APP_IMAGE" ] && [ -z "$WRITER_OPEN" ] &&
-        { [ -e "$PIN_TOOL" ] || [ -L "$PIN_TOOL" ]; }; then
+        { [ -n "$PREPARED_STAMP" ] || [ -e "$PIN_TOOL" ] || [ -L "$PIN_TOOL" ]; }; then
         parallel_pin || return 1
         compared=yes
     else
+        [ -z "$PREPARED_STAMP" ] || return 1
         startup_mark pin-copy-enter
         cp "$1" "$PRIVATE_DIR/new" && chmod 500 "$PRIVATE_DIR/new" || return 1
         startup_mark pin-copy-ready
@@ -897,6 +910,12 @@ prepare() {
         DEFERRED_ADMISSION=yes
         startup_mark admission-deferred
         return 0
+    fi
+    # A new journal or trial during the Library copy must never reuse the
+    # private image for update work. A fresh launch owns that recovery.
+    if [ -n "$PREPARED_STAMP" ]; then
+        refuse_writer "update state changed during Home handoff"
+        return 1
     fi
     # An explicit recovery decision owns the target. An installed legacy
     # reader may already be unable to open the namespace at this point.

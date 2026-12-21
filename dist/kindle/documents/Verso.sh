@@ -11,8 +11,8 @@
 # SH_Integration keeps itself as appmgrd's active app while this script runs,
 # then pops back to Home after we exit (and kill -9's our PID if unloaded
 # while still running). Detach and exit immediately, then wait for
-# sh_integration_launcher to finish returning to Home before starting verso-redesign.sh
-# so verso-redesign.sh never races popAppHistory or pauses awesome mid-transition.
+# sh_integration_launcher to return to Home before any UI handoff. The new
+# bootstrap overlaps this wait with a private copy, never an app launch.
 #
 # For scripts/test-launcher.sh only: VERSO_STORAGE_ROOT replaces /mnt/us,
 # VERSO_LAUNCHER_BIN adds fake Kindle commands to PATH and
@@ -36,70 +36,26 @@ setsid ${SH} -c '
     if [ -n "${VERSO_LAUNCHER_BIN:-}" ] && [ -x "${VERSO_LAUNCHER_BIN}/pidof" ]; then
         pidof() { "${VERSO_LAUNCHER_BIN}/pidof" "$@"; }
     fi
-    # Warm only the page cache. Do not run a slot, create a launch image,
-    # write a marker or claim any lock while Home is returning. All bytes
-    # are discarded. The launcher still reads and authenticates both files.
-    warm_prefix() {
-        app=${1%/*}
-        image=$app/verso-redesign
-        update=$app/update
-        tmp=${VERSO_TMP:-/tmp/verso-redesign}
-        case "$image" in /*) ;; *) return 1 ;; esac
-        case "$image" in *"/../"*|*"/./"*|*"//"*) return 1 ;; esac
-        path=$image
-        while [ -n "$path" ]; do
-            [ ! -L "$path" ] || return 1
-            path=${path%/*}
-        done
-        [ -f "$image" ] && [ -x "$image" ] && [ -r "$image" ] || return 1
-        [ ! -L "$update" ] && [ -d "$update" ] && [ -r "$update" ] && [ -x "$update" ] || return 1
-        for marker in "$tmp/verso-launcher.lock" "$tmp/verso-launcher.pid" "$app/running" \
-            "$update/hand-install" "$update/trial" "$update/trial.tmp" "$update/staged" \
-            "$update/previous" "$update/rollback.json" "$update/rollback.json.new" "$update"/journal-*; do
-            [ ! -e "$marker" ] && [ ! -L "$marker" ] || return 1
-        done
-        # Check the opened descriptor too. Only an 8 MiB prefix, once per
-        # real wait. Missing head -c or descriptor support simply skips it.
-        exec 8<"$image"
-        [ -f /dev/fd/8 ] && [ /dev/fd/8 -ef "$image" ] ||
-            { [ -f /proc/self/fd/8 ] && [ /proc/self/fd/8 -ef "$image" ]; } || return 1
-        [ ! -L "$image" ] || return 1
-        if command -v timeout >/dev/null 2>&1; then
-            timeout 1 head -c 8388608 <&8 >/dev/null
-        else
-            head -c 8388608 <&8 >/dev/null
-        fi
-    }
-    warm_pid=
-    warm=skip
     begin=na
-    ready=na
-    joined=na
     if [ -r /proc/uptime ]; then read -r begin unused </proc/uptime || begin=na; fi
-    waited=0
+    # Older launchers must still be called only after the original wait.
+    if grep -qx "# verso-library-home-gate-v1" "$1" 2>/dev/null; then
+        exec ${VERSO_LAUNCHER_SHELL:-/bin/sh} "$1" library-wait "$begin"
+    fi
     i=0
-    while [ "${i}" -lt 50 ]; do
+    while [ "$i" -lt 50 ]; do
         active="$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null || true)"
         if ! pidof sh_integration_launcher >/dev/null 2>&1 &&
-            [ "${active}" != "com.notmarek.shell_integration.launcher" ]; then
+            [ -n "$active" ] && [ "$active" != "com.notmarek.shell_integration.launcher" ]; then
             break
         fi
-        if [ "$i" = 0 ]; then
-            warm_prefix "$1" &
-            warm_pid=$!
-        fi
-        waited=1
         usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
         i=$((i + 1))
     done
-    if [ "${waited}" = 1 ]; then
+    [ "$i" -lt 50 ] || exit 1
+    if [ "$i" -gt 0 ]; then
         usleep 200000 2>/dev/null || sleep 0.2 2>/dev/null || sleep 1
     fi
-    # Reap the reader before handing storage to the launcher. A miss or
-    # unsupported hint has no authority over the normal launch path.
-    if [ -r /proc/uptime ]; then read -r ready unused </proc/uptime || ready=na; fi
-    if [ -n "$warm_pid" ] && wait "$warm_pid"; then warm=read; fi
-    if [ -r /proc/uptime ]; then read -r joined unused </proc/uptime || joined=na; fi
-    exec ${VERSO_LAUNCHER_SHELL:-/bin/sh} "$1" library "${i}" "$warm" "$begin" "$ready" "$joined"
+    exec ${VERSO_LAUNCHER_SHELL:-/bin/sh} "$1" library "$i"
 ' verso-launch "${LAUNCHER}" </dev/null >/dev/null 2>&1 &
 exit 0
