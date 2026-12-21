@@ -57,18 +57,20 @@ assert device.split('startup_mark handoff-complete')[1].replace('read|skip|prepa
 name = 'dist/launcher/shared.sh'
 installed = installed_source(name)
 current = (ROOT / name).read_text()
-# No new app identities or admission authority. The pre-copy is always
-# followed by the authenticated tool reading the complete image again.
+# Only the reviewed PPW5 UI image joins the existing Kindle identities.
+# Keep the same admission authority and full private verification.
 for fn in ['image_hash', 'live_image_matches', 'admit_image', 'release_lock', 'idle_installation', 'run_verso']:
     pattern = rf'^{fn}\(\) \{{.*?^\}}'
     assert re.search(pattern, current, re.M | re.S)[0] == re.search(pattern, installed, re.M | re.S)[0], fn
-assert current.split('case "$DEVICE:$digest" in')[1].split('esac')[0] == installed.split('case "$DEVICE:$digest" in')[1].split('esac')[0]
+old_gate = installed.split('case "$DEVICE:$digest" in')[1].split('esac')[0]
+assert current.split('case "$DEVICE:$digest" in')[1].split('esac')[0] == old_gate.replace(
+    '"Kindle:$COMPACT_ARM")', '"Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM")')
 assert current.index('authenticate_pin_tool || return 1') < current.index('--finish "$PREPARED_STAMP"') < current.index('case "$DEVICE:$digest"')
 assert current.index('refuse_writer "update state changed during Home handoff"') < current.index('    # An explicit recovery decision')
-assert '[ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ]' in current
+assert '[ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ]' in current
 literals = re.findall(r'^\w+_ARM=.*$', current, re.M)
-assert literals == re.findall(r'^\w+_ARM=.*$', installed, re.M)
-assert literals[-1].startswith('COMPACT_ARM=')
+assert literals == re.findall(r'^\w+_ARM=.*$', installed, re.M) + [
+    'PPW5_UI_ARM=28efe7988ca7dd87fc56ba1954ed81ee93b46cec1d24f8ae68f88506693273db']
 assert all(re.fullmatch(r'\w+_ARM=[0-9a-f]{64}', line) for line in literals)
 assert len(set(line.split('=')[1] for line in literals)) == len(literals)
 assert current.count('live_image_matches "$1" "$PRIVATE_DIR/new"') == 1

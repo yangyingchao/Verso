@@ -118,11 +118,13 @@ SHARED_BOOKS_ARM=7c8f951210a74723251b97b05e01fd8e06019f845c05625f98d63d33f43b707
 WEB_BOOKS_ARM=4d525a19136695507c9aabb5bbde032906927ab96972fc088567e7f3dca58312
 # Owner-authorized fresh PPW5 B1–B4 + scoped Web Books, source a6d08838.
 PPW5_REFINED_ARM=b7ebc214d936de8f3092bb82bf681bad302435ca749ee9dc263810b5ef13b48f
-# These two reviewed builds implement the read-only self comparison.
+# The following reviewed builds implement the read-only self comparison.
 # PPW5 source 286f21a5.
 BUFFERED_ARM=d15e7a46f8d17a9128b29f4d166c30f9b59261696f7e589872d8c0a7913f28be
 # Same application sources, size-optimized application crate, 12c0d4d6.
 COMPACT_ARM=539ac12acafb1f464e1701d3bbff09e4a69ae8075dfb96b934dd71261f74caa2
+# PPW5 physical UI refinements including Library & Home density, aa8b87b5.
+PPW5_UI_ARM=28efe7988ca7dd87fc56ba1954ed81ee93b46cec1d24f8ae68f88506693273db
 # Separate trusted bootstrap tool (verso-pin b9f1875e), never an app identity.
 PIN_TOOL_SHA256=9e0b96caaa95c0490d3b4cba4fb64742ae15a4b9cd6e613918abba12b3d29a81
 PIN_TOOL="$APP_DIR/tools/vrd-pin"
@@ -158,7 +160,7 @@ image_hash() {
 }
 
 supports_live_compare() {
-    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ]
+    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ]
 }
 
 # Called only after hashing the private copy and matching a literal above.
@@ -233,7 +235,7 @@ pin_image() {
         startup_mark pin-private-hash-ready
     fi
     case "$DEVICE:$digest" in
-        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM") ;;
+        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM") ;;
         *) return 1 ;;
     esac
     # Only the first live comparison for the buffered app was performed
