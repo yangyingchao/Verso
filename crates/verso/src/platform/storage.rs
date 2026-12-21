@@ -3,11 +3,13 @@
 //! development overrides stay with the code that reads each path.
 
 mod admission;
+mod launch_image;
 pub use admission::WriterAdmission;
 pub(crate) use admission::{
     protect_library_namespace, protect_namespace_destination, protect_namespace_source, relative_namespace,
     resolved_destination,
 };
+pub(crate) use launch_image::check_launch_image;
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

@@ -89,6 +89,15 @@ fn main() {
         println!("Verso Redesign {} ({}, {})", env!("CARGO_PKG_VERSION"), env!("VERSO_GIT_COMMIT"), build_abi());
         return;
     }
+    // The launcher has already authenticated this private executable. The
+    // comparison must not open a Store or acquire its own writer descriptor.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-launch-image")) {
+        if std::env::args_os().len() != 2 || platform::storage::check_launch_image().is_err() {
+            std::process::exit(1);
+        }
+        println!("image-matches");
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some(document::prelayout::ARG) {
         if let Err(e) = platform::storage::validate_session() {
             eprintln!("Verso Redesign refused startup: {e:#}");
