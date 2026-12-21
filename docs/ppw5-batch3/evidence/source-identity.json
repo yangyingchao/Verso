@@ -1,0 +1,27 @@
+{
+  "baseline_commit": "04585ecd9a44e2332cbd56a19384efad42e66106",
+  "status": "Batch 3 host implementation pending owner review; no device acceptance",
+  "source_sha256": {
+    "crates/verso/src/screens/reader/page_layout.rs": "231ad5acbf6bd8db6fb608dbde9a27c80982a6a3dd804cd2feed58ef1a70b401",
+    "crates/verso/src/screens/reader/page_layout/tests.rs": "e242ecd1a67c6d588d96d762e70c404d12384e5c93bb9c482b6bb31d38c8cf73",
+    "crates/verso/src/screens/settings/display_index.rs": "e1e8385c45280e4576aefbe90b0bf3409908df2f086865533cc7970ba902a8fd",
+    "crates/verso/src/screens/settings/layout.rs": "120dc84b7df9f8481c9c32c6e52b2a9d41d4c126d7b89a472fca9905d2384622",
+    "crates/verso/src/screens/settings/library_management.rs": "a9b81e7d20094b8e05448b916f99fb41fc0f9c1eeba6d3a363a45cf3db49014d",
+    "crates/verso/src/screens/settings/reading.rs": "97b3bbb657369a3f0af1c13d3e823d3e6c8a5773543b3e090de00f88f08bad68",
+    "crates/verso/src/screens/settings/screen.rs": "ec4ac3f25eb1a90d3f60cc897da2d3cc28d237701ffc933d1060ac1700b53092",
+    "crates/verso/src/screens/settings/search.rs": "a9d1c657af749d2222aef5667624794cf7be5d4a4c95b79311bf92520e82cef5",
+    "crates/verso/src/screens/setup.rs": "b8a4c4e0250e8d73a4583f09fbf41b76f0bee3c3fbed0e6d6d5d8517b330c0d0",
+    "scripts/verify-ppw5-batch3.py": "5aa09c1f7586c6c7deab031ddf3a23acf63a9e54d2cb26005d5c20eefba5b159",
+    "scripts/compare-ppw5-batch3.py": "ba10982c027e92e3228aae782cb4e640a002c3f4ceb86e7b92b4febdec9ed6bd"
+  },
+  "baseline_binary_sha256": "c8cbae07b7210f9781b46817256772e9e497953f67aee11365498742c19e24d9",
+  "candidate_binary_sha256": "585e7377e183242450e36987154edf64886526fc4de6eec77e4947f9c3f64b59",
+  "unique_focused_tests": 69,
+  "additional_font_feedback_fit_repeat": 1,
+  "baseline_frames": 20,
+  "candidate_frames": 20,
+  "kindle_build": false,
+  "device_install": false,
+  "batch4": false,
+  "retained_binary_matches_receipts": true
+}

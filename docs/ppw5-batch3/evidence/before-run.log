@@ -1,0 +1,21 @@
+before settings-library-portrait Library & Home
+before settings-library-last-portrait Library & Home
+before settings-reading-portrait settings-page
+before settings-display-portrait settings-page
+before settings-display-last-portrait settings-page
+before setup-turning-portrait SetupScreen Turning
+before setup-your-page-portrait SetupScreen Layout
+before setup-koreader-portrait SetupScreen Koreader
+before setup-ready-portrait SetupScreen Ready
+before setup-koreader-preview-portrait SetupScreen Koreader
+before settings-library-landscape Library & Home
+before settings-library-last-landscape Library & Home
+before settings-reading-landscape settings-page
+before settings-display-landscape settings-page
+before settings-display-last-landscape settings-page
+before setup-turning-landscape SetupScreen Turning
+before setup-your-page-landscape SetupScreen Layout
+before setup-koreader-landscape SetupScreen Koreader
+before setup-ready-landscape SetupScreen Ready
+before setup-koreader-preview-landscape SetupScreen Koreader
+PASS 20 representative host frames /private/tmp/ppw5-b3-review/before

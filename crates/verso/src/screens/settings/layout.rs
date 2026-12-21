@@ -397,56 +397,68 @@ pub(super) fn editorial(
     }
     pages.push((visible, layout));
     if pages.len() > 1 {
-        let rows: Vec<_> = sections.iter().flat_map(|s| &s.rows).collect();
         for (visible, layout) in &mut pages {
-            let last = *visible.last().expect("a content page has a row");
-            let bottom_action = sections[measured[last].0].bottom;
-            let bottom = area.y + budget - if bottom_action { t.px(12.) } else { 0 };
-            let spare = (bottom - layout.rows[last].rect.bottom()).max(0);
-            let stretch = visible.iter().filter(|i| !sections[measured[**i].0].bottom).count().max(1) as i32;
-            let (mut used, mut slots) = (0, 0);
-            let mut bands = Vec::new();
-            for &i in visible.iter() {
-                let extra = if sections[measured[i].0].bottom {
-                    0
-                } else {
-                    slots += 1;
-                    spare * slots / stretch - used
-                };
-                bands.push((i, used, extra));
-                used += extra;
+            distribute_editorial(t, sections, area.y + budget, visible, layout);
+        }
+    }
+    pages
+}
+
+/// Reuse the accepted whole-row spacing; footer allocation remains with Pages.
+pub(super) fn distribute_editorial(
+    t: &Theme,
+    sections: &[Section],
+    bottom: i32,
+    visible: &[usize],
+    layout: &mut PageLayout,
+) {
+    let rows: Vec<_> =
+        sections.iter().enumerate().flat_map(|(section, s)| s.rows.iter().map(move |row| (section, row))).collect();
+    let last = *visible.last().expect("a content page has a row");
+    let bottom_action = sections[rows[last].0].bottom;
+    let bottom = bottom - if bottom_action { t.px(12.) } else { 0 };
+    let spare = (bottom - layout.rows[last].rect.bottom()).max(0);
+    let stretch = visible.iter().filter(|i| !sections[rows[**i].0].bottom).count().max(1) as i32;
+    let (mut used, mut slots) = (0, 0);
+    let mut bands = Vec::new();
+    for &i in visible.iter() {
+        let extra = if sections[rows[i].0].bottom {
+            0
+        } else {
+            slots += 1;
+            spare * slots / stretch - used
+        };
+        bands.push((i, used, extra));
+        used += extra;
+    }
+    for (_, heading) in &mut layout.labels {
+        heading.y += bands
+            .iter()
+            .filter(|(i, _, _)| layout.rows[*i].rect.bottom() <= heading.y)
+            .map(|(_, _, extra)| extra)
+            .sum::<i32>();
+    }
+    for (i, offset, extra) in bands {
+        let p = &mut layout.rows[i];
+        *p = p.moved(0, offset);
+        let full_row = matches!(rows[i].1.kind, Kind::Switch { .. } | Kind::Link { .. } | Kind::Picker { .. })
+            && rows[i].1.service_icon.is_none()
+            && p.control.h == p.rect.h;
+        p.rect.h += extra;
+        if full_row {
+            p.control.h += extra;
+            if p.label.h > 0 {
+                p.label.h += extra;
             }
-            for (_, heading) in &mut layout.labels {
-                heading.y += bands
-                    .iter()
-                    .filter(|(i, _, _)| layout.rows[*i].rect.bottom() <= heading.y)
-                    .map(|(_, _, extra)| extra)
-                    .sum::<i32>();
-            }
-            for (i, offset, extra) in bands {
-                let p = &mut layout.rows[i];
-                *p = p.moved(0, offset);
-                let full_row = matches!(rows[i].kind, Kind::Switch { .. } | Kind::Link { .. } | Kind::Picker { .. })
-                    && rows[i].service_icon.is_none()
-                    && p.control.h == p.rect.h;
-                p.rect.h += extra;
-                if full_row {
-                    p.control.h += extra;
-                    if p.label.h > 0 {
-                        p.label.h += extra;
-                    }
-                } else {
-                    // Intrinsic diagrams, notes and explicit action buttons retain their size.
-                    for part in [&mut p.control, &mut p.label, &mut p.note] {
-                        if part.h > 0 {
-                            part.y += extra / 2;
-                        }
-                    }
+        } else {
+            // Intrinsic diagrams, notes and explicit action buttons retain their size.
+            for part in [&mut p.control, &mut p.label, &mut p.note] {
+                if part.h > 0 {
+                    part.y += extra / 2;
                 }
             }
         }
     }
-    pages
 }
 
 #[cfg(test)]

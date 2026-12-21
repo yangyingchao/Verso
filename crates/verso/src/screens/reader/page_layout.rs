@@ -265,26 +265,29 @@ impl ReaderLayout {
         }
         let t = &self.theme;
         let wide = self.screen.w > self.screen.h;
+        let gap = if wide { (frame.h - t.px(176.)) / 3 } else { t.px(8.) };
+        let group_h = t.px(176.) + gap * 3;
         let (x, y, w) = if wide {
-            (frame.x + frame.w / 2 + t.px(10.), frame.y + t.px(28.), frame.w / 2 - t.px(10.))
+            (frame.x + frame.w / 2 + t.px(10.), frame.y, frame.w / 2 - t.px(10.))
         } else {
-            (frame.x, frame.y + t.px(192.), frame.w)
+            (frame.x, frame.bottom() - group_h, frame.w)
         };
         self.preview = Rect::new(
             frame.x,
-            frame.y + t.px(28.),
+            frame.y,
             if wide { frame.w / 2 - t.px(10.) } else { frame.w },
-            if wide { frame.h - t.px(40.) } else { t.px(140.) },
+            if wide { frame.h } else { y - frame.y - t.px(16.) },
         );
         let r = Rect::new(x, y, w - t.px(50.), t.px(44.));
         self.navigation.place_with_hit(r, r);
         self.master = ToggleCell::control("", false, Rect::new(x + w - t.px(42.), y, t.px(42.), t.px(44.)), t);
-        self.progress = ToggleCell::control("Progress line", false, Rect::new(x, y + t.px(46.), w, t.px(28.)), t);
+        let step = t.px(44.) + gap;
+        self.progress = ToggleCell::control("Progress line", false, Rect::new(x, y + step, w, t.px(44.)), t);
         for (i, position) in self.positions.iter_mut().enumerate() {
-            let r = Rect::new(x + i as i32 * (w + t.px(8.)) / 2, y + t.px(74.), (w - t.px(8.)) / 2, t.px(36.));
+            let r = Rect::new(x + i as i32 * (w + t.px(8.)) / 2, y + 2 * step, (w - t.px(8.)) / 2, t.px(44.));
             position.place_with_hit(r, r);
         }
-        self.marks = ToggleCell::control("Chapter marks", false, Rect::new(x, y + t.px(110.), w, t.px(32.)), t);
+        self.marks = ToggleCell::control("Chapter marks", false, Rect::new(x, y + 3 * step, w, t.px(44.)), t);
         self.sync();
     }
     pub fn picker_open(&self) -> bool {
@@ -520,9 +523,6 @@ impl ReaderLayout {
             self.state.rtl,
             self.embedded.is_some() && !self.state.child,
         );
-        if let Some(frame) = self.embedded.filter(|_| !self.state.child) {
-            label(&mut c, "Make the page feel like yours.", Rect { h: t.px(20.), ..frame }, 13., INK);
-        }
         if self.state.child {
             if wide {
                 c.canvas.fill_rect(at(183., 36., 1., 324.), RULE);

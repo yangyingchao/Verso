@@ -10,6 +10,39 @@ fn host() -> ReaderLayout {
     ReaderLayout::new(&Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648), &PageLayout::default(), &Default::default())
 }
 #[test]
+fn onboarding_controls_fit_with_comfortable_targets_and_no_trailing_chapter_gap() {
+    for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+        let base = Theme::for_dpi(300);
+        let frame = crate::screens::setup::body_rect(&base, screen);
+        let initial = PageLayout::default();
+        let mut s = ReaderLayout::embedded(&base, screen, frame, &initial, &Default::default());
+        assert_eq!(s.layout, initial, "opening the embedded layout must not change defaults");
+        for r in [
+            s.navigation.hit_rect(),
+            s.master.cell,
+            s.progress.cell,
+            s.positions[0].hit_rect(),
+            s.positions[1].hit_rect(),
+            s.marks.cell,
+        ] {
+            assert!(frame.contains_rect(&r));
+            assert!(r.h >= s.theme.px(44.));
+        }
+        assert!((frame.bottom() - s.marks.cell.bottom()).abs() <= 2);
+        assert!(frame.contains_rect(&s.preview));
+        assert!(s.preview.intersect(&s.progress.cell).is_none());
+        let r = s.progress.cell;
+        tap(&mut s, r);
+        assert_eq!(s.layout.progress, ProgressLine::Off);
+        let r = s.progress.cell;
+        tap(&mut s, r);
+        let old = s.layout.chapter_marks;
+        let r = s.marks.cell;
+        tap(&mut s, r);
+        assert_eq!(s.layout.chapter_marks, !old);
+    }
+}
+#[test]
 fn defaults_reset_and_cancel_keep_draft_independent_of_publisher_settings() {
     let mut s = host();
     assert_eq!(s.state.margin, 2);

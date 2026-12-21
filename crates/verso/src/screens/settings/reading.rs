@@ -58,8 +58,7 @@ impl Page for ReadingPage {
         let store = &self.env.store;
         let s = store.settings();
         vec![
-            Section::labelled(
-                "Reading behavior",
+            Section::new(
                 vec![
                     Row::link("tap_zones", PageId::TapZones.title()).opens(PageId::TapZones),
                     Row::link("highlights", PageId::Highlights.title())
@@ -81,7 +80,7 @@ impl Page for ReadingPage {
                         PAGE_NUMBER_NAMES.to_vec(),
                         Some(index(&crate::page_layout::PageNumbers::ALL, &s.page_numbers())),
                     )
-                    .note("Book uses supplied book labels. Missing labels fall back to screen pages. Jumps use screen pages, or document pages for PDFs and comics.")
+                    .note("Book uses supplied labels, falling back to screen pages. Jumps use screen pages (document pages for PDFs and comics).")
                     .keywords(&[
                         "publisher",
                         "book pages",
@@ -93,7 +92,7 @@ impl Page for ReadingPage {
                 ],
             ),
             Section::labelled(
-                "Advanced typography",
+                "Typography",
                 vec![
                     Row::picker(
                         "shaping",
@@ -112,7 +111,7 @@ impl Page for ReadingPage {
                         "margin",
                         "line ends",
                     ]),
-                    Row::text("next_book", "Text shaping and Hanging punctuation apply from the next book you open."),
+                    Row::text("next_book", "These typography changes apply when you next open a book."),
                 ],
             ),
         ]
@@ -164,7 +163,7 @@ impl Page for PagesPage {
     fn sections(&self) -> Vec<Section> {
         vec![Section::new(vec![Row::picker("page_numbers", "Page numbers", PAGE_NUMBER_NAMES.to_vec(),
             Some(index(&crate::page_layout::PageNumbers::ALL, &self.store.settings().page_numbers())))
-            .note("Book uses supplied book labels. Missing labels fall back to screen pages. Jumps use screen pages, or document pages for PDFs and comics.")])]
+            .note("Book uses supplied labels, falling back to screen pages. Jumps use screen pages (document pages for PDFs and comics).")])]
     }
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {
         if let ("page_numbers", RowEvent::Choose(i)) = (id, event)

@@ -5,7 +5,7 @@ use crate::gfx::{HAlign, Icon};
 use crate::screens::folders::FolderPicker;
 use crate::screens::{Action, RelayoutState};
 use crate::ui::layout::ReferenceViewport;
-use crate::ui::theme::{DIVIDER, INK, INK2, TypeRole};
+use crate::ui::theme::{DIVIDER, INK, TypeRole};
 use crate::ui::widgets::pager::{
     collection::{Bounds, Collection},
     gesture::{Outcome, PaginationGesture},
@@ -24,8 +24,6 @@ enum Control {
     Length,
     Recent,
     Progress,
-    Rescan,
-    Discovery,
     TextFiles,
     ProgressImport,
 }
@@ -41,10 +39,17 @@ impl Control {
             Self::Length => "length",
             Self::Recent => "recent",
             Self::Progress => "progress",
-            Self::Rescan => "rescan",
-            Self::Discovery => "discovery",
             Self::TextFiles => "text_files",
             Self::ProgressImport => "progress_import",
+        }
+    }
+
+    fn group(&self) -> u8 {
+        match self {
+            Self::Root(_) | Self::Add => 0,
+            Self::TextFiles | Self::ProgressImport => 1,
+            Self::Empty | Self::Series | Self::Style | Self::Length => 2,
+            Self::Recent | Self::Progress => 3,
         }
     }
 
@@ -58,8 +63,6 @@ impl Control {
             Self::Length => "Progress by book length".into(),
             Self::Recent => "Show recent books on Home".into(),
             Self::Progress => "Home progress".into(),
-            Self::Rescan => "Rescan Library".into(),
-            Self::Discovery => "Discovery & import".into(),
             Self::TextFiles => "Text files".into(),
             Self::ProgressImport => "Import KOReader reading progress".into(),
         }
@@ -70,16 +73,14 @@ fn controls(store: &Store) -> Vec<Control> {
     let mut controls: Vec<_> = store.library_folders().into_iter().map(Control::Root).collect();
     controls.extend([
         Control::Add,
+        Control::TextFiles,
+        Control::ProgressImport,
         Control::Empty,
         Control::Series,
         Control::Style,
         Control::Length,
         Control::Recent,
         Control::Progress,
-        Control::Rescan,
-        Control::Discovery,
-        Control::TextFiles,
-        Control::ProgressImport,
     ]);
     controls
 }
@@ -90,7 +91,7 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
     let s = store.settings();
     let rows = controls(store)
         .into_iter()
-        .filter(|c| !matches!(c, Control::Root(_) | Control::Discovery))
+        .filter(|c| !matches!(c, Control::Root(_)))
         .map(|c| {
             let label = c.label();
             match c {
@@ -116,7 +117,6 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
 }
 pub(super) struct LibraryManagement {
     env: Env,
-    worker: crate::library::worker::Worker,
     screen: Rect,
     top: TopBar,
     back: IconButton,
@@ -131,7 +131,6 @@ pub(super) struct LibraryManagement {
     remove: Vec<(std::path::PathBuf, IconButton)>,
     progress: Option<crate::ui::widgets::PopupMenu>,
     focus: Option<RowId>,
-    rescan_ticket: Option<u64>,
 }
 impl LibraryManagement {
     #[cfg(test)]
@@ -148,10 +147,8 @@ impl LibraryManagement {
         top.place(screen, &reference);
         let mut back = IconButton::new(Icon::ArrowLeft);
         back.place(Rect::new(screen.right() - reference.px(50.), screen.y, reference.px(44.), reference.px(44.)));
-        let worker = env.store.library_worker(env.waker.clone());
         let mut this = Self {
             env,
-            worker,
             screen,
             top,
             back,
@@ -166,7 +163,6 @@ impl LibraryManagement {
             remove: Vec::new(),
             progress: None,
             focus,
-            rescan_ticket: None,
         };
         this.reload(t);
         let destination = focus
@@ -193,10 +189,12 @@ impl LibraryManagement {
         let t = self.theme(base);
         self.roots = self.env.store.library_folders();
         let controls = controls(&self.env.store);
-        let top = self.screen.y + t.px(70.);
+        let top = self.screen.y + t.px(52.);
         let available = self.screen.bottom() - top;
         let pages = controls.len() as i32 * t.px(44.) > available;
         let capacity = ((available - if pages { t.px(44.) } else { 0 }) / t.px(44.)).max(1) as usize;
+        // Balance existing collection pages after removing redundant rows.
+        let capacity = if pages { controls.len().div_ceil(controls.len().div_ceil(capacity)) } else { capacity };
         self.capacity = capacity;
         let page = self.collection.displayed;
         self.collection.reconfigure(
@@ -231,13 +229,6 @@ impl LibraryManagement {
             let bottom = self.body.y + self.body.h * (slot + 1) / shown;
             let rect = Rect::new(self.body.x, y, self.body.w, bottom - y);
             button.place(rect, &t);
-            if matches!(control, Control::Discovery) {
-                button.enabled = false;
-            }
-            if matches!(control, Control::Rescan) {
-                button.kind = ButtonKind::Secondary;
-                button.place_with_hit(Rect::new(rect.x, rect.center().y - t.px(18.), t.px(122.), t.px(36.)), rect);
-            }
             if let Control::Root(path) = control {
                 button.enabled = false;
                 let mut remove = IconButton::new(Icon::Close);
@@ -258,19 +249,6 @@ impl Screen for LibraryManagement {
             self.collection.expanded,
             self.collection.bounds.available(),
         ))
-    }
-
-    fn on_background(&mut self, cx: &mut EventCx) {
-        if let Some(ticket) = self.rescan_ticket {
-            let status = self.worker.status_snapshot();
-            if status.rescan >= ticket && !status.scanning {
-                self.rescan_ticket = None;
-                cx.redraw();
-                if !status.errors.is_empty() {
-                    cx.toast(status.errors.join("\n"), None);
-                }
-            }
-        }
     }
 
     fn name(&self) -> &'static str {
@@ -297,21 +275,18 @@ impl Screen for LibraryManagement {
         self.top.draw(&mut cx);
         self.back.draw(&mut cx);
         cx.hline(self.screen.y + t.px(44.), self.screen.x, self.screen.right(), t.hairline, DIVIDER);
-        cx.line(
-            "Library folders",
-            t.body.gray(INK2),
-            Rect::new(self.body.x, self.screen.y + t.px(49.), self.body.w, t.px(20.)),
-            HAlign::Left,
-        );
         let s = self.env.store.settings();
         let capacity = self.capacity;
         let start = (self.collection.displayed - 1) * capacity;
-        for (control, button) in self.controls.iter().skip(start).take(capacity) {
+        for (slot, (control, button)) in self.controls.iter().skip(start).take(capacity).enumerate() {
             let r = button.rect();
             if self.focus == Some(control.id()) {
                 cx.fill(Rect::new(r.x - t.px(6.), r.y + t.px(8.), t.px(2.), r.h - t.px(16.)), INK);
             }
-            if !matches!(control, Control::Rescan) {
+            if slot + 1 < capacity
+                && let Some((next, _)) = self.controls.get(start + slot + 1)
+                && (control.group() != next.group() || matches!((control, next), (Control::Root(_), Control::Root(_))))
+            {
                 cx.hline(r.bottom(), r.x, r.right(), t.hairline, DIVIDER);
             }
             match control {
@@ -372,17 +347,9 @@ impl Screen for LibraryManagement {
                         HAlign::Right,
                     );
                 }
-                Control::Discovery => cx.line(&button.label, t.section, r, HAlign::Left),
                 Control::TextFiles | Control::ProgressImport => {
                     cx.line(&button.label, t.body, Rect { w: r.w - t.px(20.), ..r }, HAlign::Left);
                     cx.icon(Icon::ChevronRight, Rect::new(r.right() - t.px(16.), r.y, t.px(16.), r.h), t.px(12.), INK);
-                }
-                Control::Rescan => {
-                    if self.rescan_ticket.is_some() {
-                        crate::ui::widgets::feedback::processing(&mut cx, "Rescanning Library…", r, false);
-                    } else {
-                        button.draw_with_style(&mut cx, t.body.weight(crate::gfx::Weight::Medium));
-                    }
                 }
             }
         }
@@ -511,7 +478,6 @@ impl Screen for LibraryManagement {
                         if matches!(control, Control::TextFiles) { PageId::TextFiles } else { PageId::ProgressImport };
                     return Action::Push(page.open(cx.theme, cx.screen, &self.env));
                 }
-                Control::Discovery => {}
                 Control::Progress => {
                     self.progress = Some(crate::ui::widgets::PopupMenu::reference(
                         ["Page position", "Pages left", "Time left", "Chapter scope", "Book scope"]
@@ -522,10 +488,6 @@ impl Screen for LibraryManagement {
                         self.screen,
                         &t,
                     ));
-                }
-                Control::Rescan => {
-                    self.rescan_ticket = Some(self.worker.rescan());
-                    cx.redraw();
                 }
                 Control::Root(_) => {}
                 _ => {
@@ -604,12 +566,8 @@ mod tests {
         assert_eq!(wide.collection.displayed, index / wide.capacity + 1);
         let registry = sections(&store);
         let registered: Vec<_> = registry.iter().flat_map(|s| &s.rows).map(|r| r.id).collect();
-        let actual: Vec<_> = page
-            .controls
-            .iter()
-            .filter(|(c, _)| !matches!(c, Control::Root(_) | Control::Discovery))
-            .map(|(c, _)| c.id())
-            .collect();
+        let actual: Vec<_> =
+            page.controls.iter().filter(|(c, _)| !matches!(c, Control::Root(_))).map(|(c, _)| c.id()).collect();
         assert_eq!(registered, actual);
         let button = page.controls.iter().find(|(c, _)| c.id() == "progress").unwrap().1.rect();
         tap(&mut page, &t, portrait, button);

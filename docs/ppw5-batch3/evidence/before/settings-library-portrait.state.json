@@ -1,0 +1,101 @@
+{
+  "connection_recovery": null,
+  "controls": [
+    {
+      "label": "/private/tmp/ppw5-b3-review/storage/documents",
+      "rect": [
+        55,
+        240,
+        1126,
+        157
+      ]
+    },
+    {
+      "label": "Add Library folder",
+      "rect": [
+        55,
+        397,
+        1126,
+        157
+      ]
+    },
+    {
+      "label": "Show empty folders",
+      "rect": [
+        55,
+        554,
+        1126,
+        157
+      ]
+    },
+    {
+      "label": "Series badges",
+      "rect": [
+        55,
+        711,
+        1126,
+        157
+      ]
+    },
+    {
+      "label": "Progress style",
+      "rect": [
+        55,
+        868,
+        1126,
+        157
+      ]
+    },
+    {
+      "label": "Progress by book length",
+      "rect": [
+        55,
+        1025,
+        1126,
+        157
+      ]
+    },
+    {
+      "label": "Show recent books on Home",
+      "rect": [
+        55,
+        1182,
+        1126,
+        157
+      ]
+    },
+    {
+      "label": "Home progress",
+      "rect": [
+        55,
+        1339,
+        1126,
+        158
+      ]
+    }
+  ],
+  "drawer": null,
+  "notice_suspended": false,
+  "page": 1,
+  "pages": 2,
+  "progress_picker": null,
+  "removal": [
+    {
+      "enabled": false,
+      "path": "/private/tmp/ppw5-b3-review/storage/documents",
+      "rect": [
+        1030,
+        242,
+        151,
+        151
+      ]
+    }
+  ],
+  "roots": [
+    "/private/tmp/ppw5-b3-review/storage/documents"
+  ],
+  "screen": "Library & Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

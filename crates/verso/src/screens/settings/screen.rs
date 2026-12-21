@@ -415,7 +415,7 @@ impl<P: Page> Screen for SettingsPage<P> {
             let mut visible: Vec<_> = (0..layout.rows.len()).collect();
             if self.header.is_some() {
                 let page = &self.page;
-                let all = layout::editorial(
+                let mut all = layout::editorial(
                     t,
                     cx.text,
                     &sections,
@@ -423,6 +423,10 @@ impl<P: Page> Screen for SettingsPage<P> {
                     self.page.id().inline_guidance(),
                     &mut |id, w, text| page.custom_height(id, w, t, text),
                 );
+                if all.len() == 1 && matches!(id, PageId::Reading | PageId::Display) {
+                    let (visible, layout) = &mut all[0];
+                    layout::distribute_editorial(t, &sections, self.content.bottom(), visible, layout);
+                }
                 self.pages.count_keep_page(self.content, all.len(), self.store.settings_saves(), t);
                 if self.reveal_focus
                     && let Some(mark) = self.mark
@@ -460,6 +464,11 @@ impl<P: Page> Screen for SettingsPage<P> {
                 cx.section_label(label, *rect);
             }
         }
+        let rule = if matches!(id, PageId::Reading | PageId::Display) {
+            crate::ui::theme::PAPER
+        } else {
+            crate::ui::theme::RULE
+        };
         for (i, (row, placed)) in laid.sections.iter().flat_map(|s| &s.rows).zip(&laid.layout.rows).enumerate() {
             if !laid.visible.contains(&i) {
                 continue;
@@ -497,17 +506,11 @@ impl<P: Page> Screen for SettingsPage<P> {
                         toggle.draw(cx);
                     }
                     if self.header.is_some() {
-                        cx.hline(
-                            placed.rect.bottom(),
-                            placed.rect.x,
-                            placed.rect.right(),
-                            t.hairline,
-                            crate::ui::theme::RULE,
-                        );
+                        cx.hline(placed.rect.bottom(), placed.rect.x, placed.rect.right(), t.hairline, rule);
                     }
                 }
                 Some(Widget::Button(button)) => button.draw(cx),
-                Some(Widget::Link(link)) if self.header.is_some() => link.draw_with_rule(cx, crate::ui::theme::RULE),
+                Some(Widget::Link(link)) if self.header.is_some() => link.draw_with_rule(cx, rule),
                 Some(Widget::Link(link)) => link.draw(cx),
                 None => {}
             }

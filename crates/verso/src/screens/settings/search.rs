@@ -498,9 +498,10 @@ mod tests {
         {
             assert!(!index.iter().any(|e| e.page == id), "legacy page {id:?} must not reappear through a fallback");
         }
-        for name in ["Reading controls", "Highlight defaults", "Page numbers", "Text shaping", "Rescan Library"] {
+        for name in ["Reading controls", "Highlight defaults", "Page numbers", "Text shaping", "Show empty folders"] {
             assert!(index.iter().any(|e| e.name == name), "{name}");
         }
+        assert!(!index.iter().any(|e| e.name == "Rescan Library"));
     }
     #[test]
     fn keywords_find_rows_after_names_and_text_is_folded() {

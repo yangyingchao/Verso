@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 4 tests
+test screens::settings::shell::batch2_tests::long_picker_reaches_every_option_at_full_height_in_both_orientations ... ok
+test ui::widgets::popup_menu::batch2_tests::floating_reference_dropdowns_keep_all_rows_above_the_footer ... ok
+test ui::widgets::popup_menu::batch2_tests::long_legacy_dropdown_retains_targets_instead_of_compressing_rows ... ok
+test ui::widgets::popup_menu::dismissal_tests::outside_swipes_and_cancellation_never_choose_or_dismiss ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 2028 filtered out; finished in 0.06s

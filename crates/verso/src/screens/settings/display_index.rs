@@ -5,7 +5,7 @@ use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon, TextRenderer};
 use crate::screens::{Action, EventCx};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK2, PAPER, RULE, Theme};
+use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, Toggle};
 pub(super) struct DisplayIndex {
@@ -29,27 +29,22 @@ impl Page for DisplayIndex {
     fn sections(&self) -> Vec<Section> {
         let store = &self.env.store;
         vec![
-            Section::labelled(
-                "Interface",
-                vec![
-                    super::interface::link(store, "ui_font", PageId::InterfaceFont),
-                    Row::link("keyboard", "Keyboard layouts").opens(PageId::KeyboardLayouts),
-                    Row::link("top_drawer", "Top Drawer")
-                        .keywords(PageId::TopDrawer.keywords())
-                        .opens(PageId::TopDrawer),
-                    Row::picker(
-                        "pagination_swipe",
-                        "Pagination swipe",
-                        vec!["Horizontal", "Vertical", "Both"],
-                        Some(match store.settings().pagination_swipe {
-                            crate::store::PaginationSwipe::Horizontal => 0,
-                            crate::store::PaginationSwipe::Vertical => 1,
-                            crate::store::PaginationSwipe::Both => 2,
-                        }),
-                    )
-                    .note("For paginated lists and panels. Reading page turns are unchanged."),
-                ],
-            ),
+            Section::new(vec![
+                super::interface::link(store, "ui_font", PageId::InterfaceFont),
+                Row::link("keyboard", "Keyboard layouts").opens(PageId::KeyboardLayouts),
+                Row::link("top_drawer", "Top Drawer").keywords(PageId::TopDrawer.keywords()).opens(PageId::TopDrawer),
+                Row::picker(
+                    "pagination_swipe",
+                    "Pagination swipe",
+                    vec!["Horizontal", "Vertical", "Both"],
+                    Some(match store.settings().pagination_swipe {
+                        crate::store::PaginationSwipe::Horizontal => 0,
+                        crate::store::PaginationSwipe::Vertical => 1,
+                        crate::store::PaginationSwipe::Both => 2,
+                    }),
+                )
+                .note("Lists and panels only; Reader page turns are unchanged."),
+            ]),
             Section::labelled(
                 "Screen & sleep",
                 vec![
@@ -119,7 +114,6 @@ impl Page for DisplayIndex {
         cx.line(&PageId::DarkMode.summary(&self.env.store), t.body.gray(muted), value, HAlign::Right);
         cx.icon(Icon::ChevronRight, arrow, t.px(15.), muted);
         self.dark_switch.draw(cx);
-        cx.hline(rect.bottom(), rect.x, rect.right(), t.hairline, RULE);
     }
     fn custom_pressed(&self) -> u32 {
         u32::from(self.dark_navigation.is_pressed())

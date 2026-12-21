@@ -1,0 +1,33 @@
+Working directory: native Verso repository. All scans, settings writes and captures use disposable roots.
+
+# Baseline rebuilt from 04585ecd9a44e2332cbd56a19384efad42e66106 before candidate edits were built.
+TMPDIR=/private/tmp cargo build --locked -p verso
+cp target/debug/verso /private/tmp/ppw5-b3-baseline
+
+# Final candidate host build (no Kindle target).
+TMPDIR=/private/tmp cargo build --locked -p verso
+
+# Affected owners and retained B2 behavior, 65 tests.
+TMPDIR=/private/tmp cargo test --locked -p verso -- --test-threads=1 screens::setup::tests screens::reader::page_layout::tests screens::settings::layout::tests screens::settings::screen::tests screens::settings::library_management::tests screens::settings::reading::tests screens::settings::display_index::tests screens::settings::interface::tests screens::settings::search::tests screens::settings::shell::tests screens::settings::pagination::tests screens::koreader_import::tests ui::widgets::pager::universal::tests ui::widgets::popup_menu::tests correction_restores_passive_bottom_docks changing_library_folders_shows_scanning a_text_files_change_rescans folder_browser_arrows frozen_editor_returns_newlines
+
+# Four additional non-overlapping B2 picker/dropdown/contact guards: 69 unique tests total.
+TMPDIR=/private/tmp cargo test --locked -p verso -- --test-threads=1 screens::settings::shell::batch2_tests ui::widgets::popup_menu::batch2_tests ui::widgets::popup_menu::dismissal_tests
+
+# Added five dynamic diagram feedback fit assertions; rechecked this one existing test after adding them.
+TMPDIR=/private/tmp cargo test --locked -p verso supported_fonts_fit_setup_actions_and_turning_guidance -- --test-threads=1
+
+TMPDIR=/private/tmp cargo clippy --locked -p verso --all-targets -- -D warnings
+cargo fmt --all --check
+git diff --check
+
+# Sequential phases: they intentionally share only disposable fixture storage.
+python3.14 scripts/verify-ppw5-batch3.py --phase before --binary /private/tmp/ppw5-b3-baseline
+python3.14 scripts/verify-ppw5-batch3.py --phase after
+python3.14 scripts/compare-ppw5-batch3.py
+
+# Reassemble sheets later directly from the retained unmodified frames (Pillow required).
+python3.14 scripts/compare-ppw5-batch3.py --frames docs/ppw5-batch3/evidence --out docs/ppw5-batch3
+
+No full workspace suite, Kindle build, installation, release, push, PR or deployment.
+Source/binary SHA-256 values: source-identity.json and before/after receipts.json.
+Canonical catalog and feedback-index counts/hashes: preservation.json.
