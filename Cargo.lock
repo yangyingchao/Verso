@@ -2789,6 +2789,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "verso-pin"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "ring",
+ "tempfile",
+]
+
+[[package]]
 name = "verso-titlebar"
 version = "0.1.0"
 
