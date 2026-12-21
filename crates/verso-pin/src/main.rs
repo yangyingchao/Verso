@@ -85,11 +85,45 @@ fn compare(sealed: &File, source: &Path, initial: &Metadata) -> io::Result<()> {
     unchanged(initial, live.metadata()?)
 }
 
-fn pin(source: &Path, private: &Path) -> io::Result<ring::digest::Digest> {
-    let start = Instant::now();
+fn executable(source: &Path) -> io::Result<Metadata> {
     let initial = fs::symlink_metadata(source)?;
     require(initial.is_file() && initial.len() != 0 && initial.mode() & 0o111 != 0)?;
+    Ok(initial)
+}
+
+// A stamp can only reject an operation. Both inputs are read in full after
+// Home returns, including when neither identity appears to have changed.
+fn stamp(m: &Metadata) -> String {
+    format!("{}:{}:{}:{}:{}:{}:{}", m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+}
+
+fn prepare(source: &Path, private: &Path) -> io::Result<String> {
+    let start = Instant::now();
+    let initial = executable(source)?;
     let sealed = copy(source, private, &initial)?;
+    unchanged(&initial, fs::symlink_metadata(source)?)?;
+    let token = format!("{}:{}", stamp(&initial), stamp(&sealed.metadata()?));
+    let _ = writeln!(io::stderr(), "launcher-prepare: copy_ms={}", start.elapsed().as_millis());
+    Ok(token)
+}
+
+fn pin(source: &Path, private: &Path) -> io::Result<ring::digest::Digest> {
+    verify(source, private, None)
+}
+
+fn verify(source: &Path, private: &Path, prepared: Option<&str>) -> io::Result<ring::digest::Digest> {
+    let start = Instant::now();
+    let initial = executable(source)?;
+    let sealed = if let Some(token) = prepared {
+        let file = open(private)?;
+        let m = file.metadata()?;
+        require(m.is_file() && m.nlink() == 1 && m.mode() & 0o777 == 0o500 && m.len() == initial.len())?;
+        require((initial.dev(), initial.ino()) != (m.dev(), m.ino()))?;
+        require(token == format!("{}:{}", stamp(&initial), stamp(&m)))?;
+        file
+    } else {
+        copy(source, private, &initial)?
+    };
     let copied = start.elapsed();
     let stamp = sealed.metadata()?;
     // Both readers start only after the last write, chmod and close. Nothing
@@ -124,9 +158,21 @@ fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let arg = args.next().ok_or_else(|| io::Error::other("missing installed image"))?;
     let source = Path::new(&arg);
-    require(args.next().is_none() && source.is_absolute() && source.file_name() == Some("verso-redesign".as_ref()))?;
-    let digest = pin(source, Path::new("new"))?;
+    require(source.is_absolute() && source.file_name() == Some("verso-redesign".as_ref()))?;
+    let private = Path::new("new");
     let mut out = io::stdout().lock();
+    let digest = match args.next() {
+        None => pin(source, private)?,
+        Some(flag) if flag == "--prepare" && args.next().is_none() => {
+            return writeln!(out, "{}", prepare(source, private)?);
+        }
+        Some(flag) if flag == "--finish" => {
+            let token = args.next().ok_or_else(|| io::Error::other("missing preparation stamp"))?;
+            require(args.next().is_none())?;
+            verify(source, private, Some(token.to_str().unwrap_or_default()))?
+        }
+        _ => return Err(io::Error::other("invalid pin mode")),
+    };
     for byte in digest.as_ref() {
         write!(out, "{byte:02x}")?;
     }
@@ -141,6 +187,41 @@ mod tests {
     fn image(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::write(path, bytes)?;
         fs::set_permissions(path, Permissions::from_mode(0o700))
+    }
+
+    #[test]
+    fn prepared_image_needs_fresh_hash_and_full_comparison() -> io::Result<()> {
+        let d = tempfile::tempdir()?;
+        let (src, dst) = (d.path().join("app"), d.path().join("new"));
+        image(&src, b"abc")?;
+        let token = prepare(&src, &dst)?;
+        assert!(prepare(&src, &dst).is_err());
+        assert!(verify(&src, &dst, Some("untrusted")).is_err());
+        assert_eq!(verify(&src, &dst, Some(&token))?.as_ref(), ring::digest::digest(&SHA256, b"abc").as_ref());
+        fs::rename(&src, d.path().join("old"))?;
+        image(&src, b"abc")?;
+        assert!(verify(&src, &dst, Some(&token)).is_err());
+        image(&src, b"xyz")?;
+        // Even a matching pair of stamps never authenticates different bytes.
+        let current = format!("{}:{}", stamp(&src.metadata()?), stamp(&dst.metadata()?));
+        assert!(verify(&src, &dst, Some(&current)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn prepared_private_replacement_and_redirect_are_rejected() -> io::Result<()> {
+        let d = tempfile::tempdir()?;
+        let (src, dst) = (d.path().join("app"), d.path().join("new"));
+        image(&src, b"abc")?;
+        let token = prepare(&src, &dst)?;
+        fs::rename(&dst, d.path().join("old"))?;
+        symlink(d.path().join("old"), &dst)?;
+        assert!(verify(&src, &dst, Some(&token)).is_err());
+        fs::remove_file(&dst)?;
+        image(&dst, b"abc")?;
+        fs::set_permissions(&dst, Permissions::from_mode(0o500))?;
+        assert!(verify(&src, &dst, Some(&token)).is_err());
+        Ok(())
     }
 
     #[test]
