@@ -49,6 +49,7 @@ pub struct PopupMenu {
     browse_picker: bool,
     scope_name: Option<String>,
     adaptive: Option<book::BookLayout>,
+    home_progress: bool,
 }
 
 impl PopupMenu {
@@ -128,6 +129,7 @@ impl PopupMenu {
             browse_picker: false,
             scope_name: None,
             adaptive: None,
+            home_progress: false,
         }
     }
 
@@ -144,6 +146,55 @@ impl PopupMenu {
         menu.row_h = theme.px(44.);
         menu.reference = true;
         menu.fit_reference(screen, theme);
+        menu.place_adjacent(anchor, screen, theme);
+        menu
+    }
+
+    fn place_adjacent(&mut self, anchor: Rect, screen: Rect, t: &Theme) {
+        let top = screen.y + t.px(44.);
+        let bottom = screen.bottom() - t.px(44.);
+        let gap = t.px(3.);
+        self.rect.y = if anchor.bottom() + gap + self.rect.h <= bottom {
+            anchor.bottom() + gap
+        } else if anchor.y - gap - self.rect.h >= top {
+            anchor.y - gap - self.rect.h
+        } else {
+            let right = anchor.right() + gap;
+            let left = anchor.x - gap - self.rect.w;
+            if right + self.rect.w <= screen.right() - t.px(8.) {
+                self.rect.x = right;
+            } else if left >= screen.x + t.px(8.) {
+                self.rect.x = left;
+            }
+            anchor.y.clamp(top, (bottom - self.rect.h).max(top))
+        };
+    }
+
+    /// The existing independent Home values, grouped without changing storage.
+    pub fn home_progress(anchor: Rect, screen: Rect, t: &Theme, mode: usize, chapter: bool) -> Self {
+        let mut menu = Self::reference(
+            ["Page position", "Pages left", "Time left"].map(|s| (None, s.into())).into(),
+            anchor,
+            screen,
+            t,
+        );
+        menu.home_progress = true;
+        menu.checked = Some(mode.min(2));
+        menu.rows = 3;
+        menu.rect.h = t.px(232.);
+        let gap = t.px(3.);
+        let fits_below = anchor.bottom() + gap + menu.rect.h <= screen.bottom() - t.px(44.);
+        let fits_above = anchor.y - gap - menu.rect.h >= screen.y + t.px(44.);
+        let side = (anchor.x - screen.x - t.px(8.) - gap).max(screen.right() - t.px(8.) - anchor.right() - gap);
+        if !fits_below && !fits_above && side >= t.px(160.) {
+            menu.rect.w = menu.rect.w.min(side);
+        }
+        menu.place_adjacent(anchor, screen, t);
+        let mut control = Segmented::control(&["Chapter", "Book"], usize::from(!chapter));
+        let rect =
+            Rect::new(menu.rect.x + t.px(8.), menu.rect.bottom() - t.px(48.), menu.rect.w - t.px(16.), t.px(44.));
+        control.place(rect);
+        menu.choice = Some(Choice { label: "Scope".into(), control, rect, touched: false });
         menu
     }
 
@@ -270,7 +321,15 @@ impl PopupMenu {
             let width = (self.rect.w - 2 * inset) / columns as i32;
             return Rect::new(
                 self.rect.x + inset + (k / self.rows) as i32 * width,
-                self.rect.y + theme.px(if self.library_sort { 51. } else { 1. }) + (k % self.rows) as i32 * self.row_h,
+                self.rect.y
+                    + theme.px(if self.library_sort {
+                        51.
+                    } else if self.home_progress {
+                        26.
+                    } else {
+                        1.
+                    })
+                    + (k % self.rows) as i32 * self.row_h,
                 width,
                 self.row_h,
             );
@@ -311,6 +370,12 @@ impl PopupMenu {
         }
         if let Some(choice) = self.choice.as_mut().filter(|c| c.touched) {
             choice.touched = !g.ends_touch();
+            if self.home_progress {
+                return choice.control.tapped(g).map(|i| {
+                    choice.control.selected = i;
+                    MenuEvent::Switched(i)
+                });
+            }
             return choice.control.on_gesture(g).map(MenuEvent::Switched);
         }
         let i = self.pressed?;
@@ -352,6 +417,21 @@ impl PopupMenu {
                     "Sort & view",
                     t.text(crate::ui::theme::TypeRole::ScreenTitle).size(t.px_f32(19.)),
                     Rect::new(self.rect.x + t.px(16.), self.rect.y + t.px(18.), self.rect.w - t.px(32.), t.px(23.)),
+                    HAlign::Left,
+                );
+            }
+            if self.home_progress {
+                let role = t.text(crate::ui::theme::TypeRole::Metadata);
+                cx.line(
+                    "Display",
+                    role,
+                    Rect::new(self.rect.x + t.px(12.), self.rect.y + t.px(3.), self.rect.w - t.px(24.), t.px(23.)),
+                    HAlign::Left,
+                );
+                cx.line(
+                    "Scope",
+                    role,
+                    Rect::new(self.rect.x + t.px(12.), self.rect.y + t.px(160.), self.rect.w - t.px(24.), t.px(23.)),
                     HAlign::Left,
                 );
             }
@@ -432,10 +512,10 @@ impl PopupMenu {
             if let Some(choice) = &self.choice {
                 choice.control.draw_joined(cx);
             }
-            // Only Library quick actions opt into this presentation. Keep the
-            // container boundary above selected/pressed row fills.
-            if self.reference_icons {
-                cx.canvas.stroke_rounded_rect(self.rect, 0., t.px_f32(1.5), INK);
+            // Draw last so selected and pressed rows cannot cover an edge.
+            // Sort & view is a docked sheet and keeps its existing treatment.
+            if !self.library_sort {
+                cx.popup_border(self.rect, if self.browse_picker { t.px_f32(3.) } else { 0. });
             }
             return;
         }
@@ -488,12 +568,84 @@ impl PopupMenu {
             cx.line(&choice.label, t.body, label, HAlign::Left);
             choice.control.draw(cx);
         }
+        cx.popup_border(r, t.radius_sheet);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physical_qa_grouped_progress_preserves_six_combinations_targets_and_dismissal() {
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            for mode in 0..3 {
+                for chapter in [false, true] {
+                    let anchor = Rect::new(screen.w / 2, t.px(60.), t.px(120.), t.px(44.));
+                    let mut menu = PopupMenu::home_progress(anchor, screen, &t, mode, chapter);
+                    assert_eq!(menu.checked, Some(mode));
+                    assert_eq!(menu.choice.as_ref().unwrap().control.selected, usize::from(!chapter));
+                    assert_eq!(menu.items.len(), 3);
+                    assert!(screen.contains_rect(&menu.rect()));
+                    assert!(menu.rect().intersect(&anchor).is_none(), "prefer an adjacent placement when it fits");
+                    for (i, r) in menu.item_rects(&t).into_iter().enumerate() {
+                        assert!(r.h >= t.px(44.) && menu.rect().contains_rect(&r));
+                        menu.on_gesture(&Gesture::Down(r.center()), &t);
+                        assert_eq!(menu.on_gesture(&Gesture::Tap(r.center()), &t), Some(MenuEvent::Chosen(i)));
+                    }
+                    let scope = menu.choice_rect().unwrap();
+                    assert!(scope.h >= t.px(44.) && menu.rect().contains_rect(&scope));
+                    let opposite = 1 - usize::from(!chapter);
+                    let p = Point::new(scope.x + (2 * opposite as i32 + 1) * scope.w / 4, scope.center().y);
+                    menu.on_gesture(&Gesture::Down(p), &t);
+                    assert_eq!(menu.on_gesture(&Gesture::Tap(p), &t), Some(MenuEvent::Switched(opposite)));
+                    let p = Point::new(screen.x + 1, screen.y + 1);
+                    menu.on_gesture(&Gesture::Down(p), &t);
+                    assert_eq!(menu.on_gesture(&Gesture::Tap(p), &t), Some(MenuEvent::Dismissed));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn physical_qa_all_floating_menu_edges_stay_black_inside_viewport() {
+        use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            for anchor in [Rect::new(0, 0, 151, 151), Rect::new(screen.w - 151, screen.h - 151, 151, 151)] {
+                let items = vec![(None, "Option".into()); 3];
+                let mut plain = PopupMenu::reference(items.clone(), anchor, screen, &t);
+                plain.set_checked(Some(0));
+                let menus = [
+                    PopupMenu::open(items, anchor.center(), screen, &t),
+                    PopupMenu::home_progress(anchor, screen, &t, 2, true),
+                    PopupMenu::reference(vec![(None, "Action".into()); 6], anchor, screen, &t)
+                        .with_reference_icons(screen, &t),
+                    plain,
+                ];
+                for menu in menus {
+                    assert!(screen.contains_rect(&menu.rect()));
+                    let (mut canvas, mut text, mut icons, mut hints) = (
+                        Canvas::new(screen.w as u32, screen.h as u32),
+                        TextRenderer::new(),
+                        IconRenderer::default(),
+                        vec![],
+                    );
+                    menu.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+                    let r = menu.rect();
+                    for p in [
+                        Point::new(r.x + 1, r.center().y),
+                        Point::new(r.right() - 2, r.center().y),
+                        Point::new(r.center().x, r.y + 1),
+                        Point::new(r.center().x, r.bottom() - 2),
+                    ] {
+                        assert_eq!(canvas.gray_data()[(p.y * screen.w + p.x) as usize], INK, "edge at {p:?}");
+                    }
+                }
+            }
+        }
+    }
 
     fn menu(theme: &Theme) -> PopupMenu {
         let items = vec![(Some(Icon::BookOpen), "Open".into()), (None, "Details".into())];
@@ -636,7 +788,7 @@ mod batch4_tests {
     use crate::gfx::{Canvas, IconRenderer, TextRenderer};
 
     #[test]
-    fn library_container_outline_does_not_change_other_reference_menus() {
+    fn floating_containers_share_the_library_outline_without_changing_geometry() {
         let screen = Rect::new(0, 0, 1236, 1648);
         let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
         for library in [false, true] {
@@ -653,11 +805,7 @@ mod batch4_tests {
             menu.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
             let panel = menu.rect();
             let pixel = canvas.gray_data()[(panel.center().y * 1236 + panel.x) as usize];
-            if library {
-                assert_eq!(pixel, INK);
-            } else {
-                assert!(pixel > INK, "other reference menus retain their boundary treatment");
-            }
+            assert_eq!(pixel, INK);
             assert_eq!((menu.rect(), menu.item_rects(&t)), before);
         }
     }

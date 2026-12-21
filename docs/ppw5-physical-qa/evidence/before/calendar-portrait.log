@@ -1,0 +1,2 @@
+[2026-12-21T20:38:17.891Z WARN  verso::stats::health] reading history: missing relevant journal year 2026
+[2026-12-21T20:38:17.891Z WARN  verso::stats::health] reading history: no verified yearly journal

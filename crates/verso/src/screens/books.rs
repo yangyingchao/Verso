@@ -164,7 +164,6 @@ enum Overlay {
     Browse(PopupMenu),
     SearchScope(PopupMenu),
     LibraryOptions(PopupMenu),
-    TransferPrompt(ConfirmDelete<()>),
     Details(Details),
     /// A book's synopsis, opened from its menu.
     Synopsis(Synopsis),

@@ -1,0 +1,41 @@
+{
+  "add": [
+    1181,
+    1071,
+    412,
+    130
+  ],
+  "confirmation": null,
+  "connection_recovery": null,
+  "drawer": null,
+  "eligible": true,
+  "entries": [],
+  "list": [
+    0,
+    432,
+    1648,
+    598
+  ],
+  "note": "Books in this folder and its subfolders will appear in your library.",
+  "notice_suspended": false,
+  "page": 1,
+  "path": "/private/tmp/verso-physical-qa/storage/Folder 00",
+  "path_rect": [
+    55,
+    302,
+    1538,
+    130
+  ],
+  "screen": "FolderPicker",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "up": true,
+  "up_label": "Up to device storage",
+  "up_rect": [
+    55,
+    151,
+    1538,
+    151
+  ]
+}

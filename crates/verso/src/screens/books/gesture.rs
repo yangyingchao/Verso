@@ -64,8 +64,7 @@ impl Books {
         }
         if self.selection.is_none() && self.transfer_action.on_gesture(g) {
             self.flush_navigation();
-            self.overlay = Some(Overlay::TransferPrompt(ConfirmDelete::transfer(cx.theme, self.screen)));
-            return Action::None;
+            return Action::OpenTransfer;
         }
         if self.selection.is_none() && self.search_action.on_gesture(g) {
             self.toggle_search(cx);
@@ -152,12 +151,7 @@ impl Books {
         self.home_view.folders.enabled = choose && !Store::library_folders_overridden();
         if self.home_view.transfer.on_gesture(g) {
             self.flush_navigation();
-            return Action::Push(Box::new(crate::screens::transfer::TransferScreen::new(
-                cx.theme,
-                self.screen,
-                self.store.clone(),
-                self.worker.waker(),
-            )));
+            return Action::OpenTransfer;
         }
         if self.home_view.folders.on_gesture(g) {
             self.flush_navigation();
@@ -450,16 +444,6 @@ impl Books {
             } else if synopsis.visual_state() != before {
                 cx.redraw();
             }
-        } else if let Some(Overlay::TransferPrompt(prompt)) = &mut self.overlay {
-            if let Some(start) = prompt.on_gesture(&g) {
-                self.overlay = None;
-                cx.redraw();
-                if start {
-                    return Action::OpenTransfer;
-                }
-            } else {
-                cx.redraw();
-            }
         } else if let Some(Overlay::Details(details)) = &mut self.overlay {
             let before = (details.sheet.is_pressed(), details.pager.visual_state());
             if let Some(book) = &mut details.book {
@@ -560,13 +544,10 @@ impl Books {
             }
         } else if let Some(Overlay::HomeProgress(menu)) = &mut self.overlay {
             if let Some(event) = menu.on_gesture(&g, cx.theme) {
-                if let MenuEvent::Chosen(i) = event
-                    && i <= 4
-                {
-                    match self.store.update_settings(|s| match i {
-                        0..=2 => s.home_progress_mode = i,
-                        3 => s.home_chapter_scope = true,
-                        4 => s.home_chapter_scope = false,
+                if matches!(event, MenuEvent::Chosen(0..=2) | MenuEvent::Switched(0..=1)) {
+                    match self.store.update_settings(|s| match event {
+                        MenuEvent::Chosen(i) => s.home_progress_mode = i,
+                        MenuEvent::Switched(i) => s.home_chapter_scope = i == 0,
                         _ => {}
                     }) {
                         Ok(_) => {

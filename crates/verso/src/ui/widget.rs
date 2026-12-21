@@ -23,6 +23,13 @@ pub struct DrawCx<'a> {
 }
 
 impl<'a> DrawCx<'a> {
+    /// Floating menu containers share the Library overflow's black outline.
+    /// Canvas strokes stay inside the allocation, including at screen edges.
+    pub fn popup_border(&mut self, rect: Rect, radius: f32) {
+        let t = self.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.bounds()));
+        self.canvas.stroke_rounded_rect(rect, radius, t.px_f32(1.5), crate::ui::theme::INK);
+    }
+
     pub fn new(
         canvas: &'a mut Canvas,
         text: &'a mut TextRenderer,

@@ -14,6 +14,8 @@ use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row, TopBar};
 
+const PARENT_OVERLAP: &str = "This parent contains folders already watched. Choose a separate folder.";
+
 /// A folder as people know it: relative to the device's storage
 /// ("documents/Tolkien"), or with `~` for the desktop home folder.
 pub fn display_folder(path: &Path) -> String {
@@ -122,7 +124,7 @@ impl FolderTarget for LibraryFolders {
             return (false, "Choose an accessible physical folder.".into());
         }
         if self.folders.iter().any(|f| f != folder && f.starts_with(folder)) {
-            return (false, "This parent contains folders already watched. Choose a separate folder.".into());
+            return (false, PARENT_OVERLAP.into());
         }
         match self.change(folder) {
             _ if Store::library_folders_overridden() => (false, "Library folders are set by VERSO_BOOKS.".into()),
@@ -332,8 +334,8 @@ impl FolderPicker {
             );
             self.note = Rect::new(self.path.x, bottom - theme.px(94.), self.path.w, theme.px(34.));
             let mut end = bottom - theme.px(60.);
-            let eligible = self.target.check(&self.current).0 && self.error.is_none();
-            if !eligible {
+            let (eligible, reason) = self.target.check(&self.current);
+            if (!eligible || self.error.is_some()) && reason != PARENT_OVERLAP {
                 end = self.note.y;
             }
             let need_pager = self.entries.len() as i32 * theme.px(44.) > end - self.path.bottom();
@@ -363,16 +365,6 @@ impl FolderPicker {
         self.list = List::new(rows);
         self.list.place(self.list_rect, t.row, t.margin);
         let pages = self.list.paging().pages();
-        if let Some(theme) = &self.reference {
-            // Keep the pager adjacent to whole rows with stable page-to-page placement.
-            let rows = self.list.paging().range(0).len() as i32;
-            if pages > 1 {
-                self.pager.place(
-                    Rect::new(self.path.x, self.list_rect.y + rows * theme.row, self.path.w, theme.px(44.)),
-                    theme,
-                );
-            }
-        }
         self.pager.set(0, pages);
         self.collection.reconfigure(
             0x623B,
@@ -477,7 +469,7 @@ impl Screen for FolderPicker {
         } else {
             self.pager.draw(cx);
         }
-        if self.reference.is_none() || !self.add.enabled {
+        if self.reference.is_none() || (!self.add.enabled && self.note_text != PARENT_OVERLAP) {
             cx.paragraph(&self.note_text, t.small.gray(INK2), self.note, HAlign::Left);
         }
         if self.reference.is_some() {
@@ -498,7 +490,7 @@ impl Screen for FolderPicker {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":"FolderPicker","path":self.current,"up":self.up,"up_label":self.up_button.label,"up_rect":rect(self.up_button.rect()),"path_rect":rect(self.path),"eligible":self.add.enabled,"note":self.note_text,"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
+        serde_json::json!({"screen":"FolderPicker","path":self.current,"up":self.up,"up_label":self.up_button.label,"up_rect":rect(self.up_button.rect()),"path_rect":rect(self.path),"eligible":self.add.enabled,"note":self.note_text,"note_visible":self.reference.is_none()||(!self.add.enabled&&self.note_text!=PARENT_OVERLAP),"capacity":self.list.paging().per_page,"footer":rect(self.pager.rect()),"pages":self.list.paging().pages(),"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if let Some(v) = &mut self.confirmation {
@@ -663,6 +655,44 @@ impl Screen for FolderPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physical_qa_folder_capacity_uses_suppressed_note_space_with_fixed_footer() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?.join("storage");
+        std::fs::create_dir(&root)?;
+        let documents = root.join("documents");
+        std::fs::create_dir(&documents)?;
+        for i in 0..25 {
+            std::fs::create_dir(root.join(format!("Folder {i:02}")))?;
+        }
+        let store = Store::at(root.join("state"));
+        store.save_library_folders(vec![documents])?;
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            let base = Theme::for_dpi(300);
+            let mut picker = FolderPicker::at(
+                &base,
+                screen,
+                Box::new(LibraryFolders { store: store.clone(), folders: store.library_folders() }),
+                root.clone(),
+                root.clone(),
+            );
+            let t = picker.reference.clone().unwrap();
+            assert_eq!(picker.note_text, PARENT_OVERLAP);
+            assert!(!picker.add.enabled);
+            assert_eq!(picker.pager.rect().bottom(), screen.bottom() - t.px(60.));
+            let capacity = picker.list.paging().per_page;
+            assert!(capacity == if screen.w < screen.h { 6 } else { 3 });
+            assert!(picker.list_rect.h >= capacity as i32 * t.px(44.));
+            let short = root.join("Folder 00");
+            picker.open(short, &t);
+            assert_eq!(picker.list.paging().pages(), 1);
+            assert!(picker.entries.is_empty());
+            assert!(picker.up_button.hit_rect().h >= t.px(44.));
+            assert!(picker.add.enabled);
+        }
+        Ok(())
+    }
 
     #[test]
     fn folder_browser_arrows_parent_targets_and_page_ownership_fit_both_orientations() -> anyhow::Result<()> {

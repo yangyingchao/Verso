@@ -1,0 +1,102 @@
+{
+  "connection_recovery": null,
+  "controls": [
+    {
+      "label": "/private/tmp/verso-physical-qa/storage/documents",
+      "rect": [
+        55,
+        179,
+        1126,
+        151
+      ]
+    },
+    {
+      "label": "Add Library folder",
+      "rect": [
+        55,
+        330,
+        1126,
+        151
+      ]
+    },
+    {
+      "label": "Text files",
+      "rect": [
+        55,
+        522,
+        1126,
+        151
+      ]
+    },
+    {
+      "label": "Import KOReader reading progress",
+      "rect": [
+        55,
+        673,
+        1126,
+        151
+      ]
+    },
+    {
+      "label": "Show empty folders",
+      "rect": [
+        55,
+        865,
+        1126,
+        151
+      ]
+    },
+    {
+      "label": "Series badges",
+      "rect": [
+        55,
+        1016,
+        1126,
+        151
+      ]
+    },
+    {
+      "label": "Progress style",
+      "rect": [
+        55,
+        1167,
+        1126,
+        151
+      ]
+    },
+    {
+      "label": "Progress by book length",
+      "rect": [
+        55,
+        1318,
+        1126,
+        151
+      ]
+    }
+  ],
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "page": 1,
+  "pages": 2,
+  "progress_picker": null,
+  "removal": [
+    {
+      "enabled": false,
+      "path": "/private/tmp/verso-physical-qa/storage/documents",
+      "rect": [
+        1030,
+        178,
+        151,
+        151
+      ]
+    }
+  ],
+  "roots": [
+    "/private/tmp/verso-physical-qa/storage/documents"
+  ],
+  "screen": "Library & Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

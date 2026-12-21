@@ -1,0 +1,10 @@
+{
+  "connection_recovery": null,
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "screen": "TransferScreen",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

@@ -563,39 +563,6 @@ impl<T> ConfirmDelete<T> {
         self.delete.on_gesture(g).then_some(true)
     }
 }
-impl ConfirmDelete<()> {
-    /// Transfer-only content fit; destructive and explicit-save hosts retain
-    /// their own existing sheet layouts and gesture ownership.
-    pub(super) fn transfer(base: &Theme, screen: Rect) -> Self {
-        let t = base.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-        let mut prompt = Self::with_action(&t, screen, (), "File transfer",
-            "Start a Wi-Fi file-transfer session? This may turn on Wi-Fi and make Verso available on your local network.".into(),
-            "Start transfer", Icon::Transfer);
-        prompt.fit_transfer(screen, &t, &mut crate::gfx::TextRenderer::new());
-        prompt
-    }
-
-    /// Refit with the host's actual interface font before presenting it.
-    pub(super) fn fit_transfer(&mut self, screen: Rect, base: &Theme, text: &mut crate::gfx::TextRenderer) {
-        let t = base.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-        let width = screen.w - 2 * t.margin;
-        let text_h = text.measure(&self.message, t.body, Some(width as f32)).1.ceil() as i32;
-        let h = t.mm(13.) + t.px(8.) + text_h + t.px(12. + 44. + 16.);
-        let h = h.min(screen.h - t.px(44.));
-        if self.sheet.rect().h != h {
-            self.sheet = Sheet::open("File transfer", h, screen, &t);
-        }
-        let c = self.sheet.content(&t);
-        self.text = Rect::new(c.x, c.y + t.px(8.), c.w, text_h);
-        let y = self.text.bottom() + t.px(12.);
-        let w = (c.w - t.px(8.)) / 2;
-        let r = Rect::new(c.x, y, w, t.px(44.));
-        self.cancel.place_with_hit(r, r);
-        let r = Rect::new(c.right() - w, y, w, t.px(44.));
-        self.delete.place_with_hit(r, r);
-    }
-}
-
 impl ConfirmDelete<ConfirmRequest> {
     pub(super) fn start_counting(&mut self) {
         self.message = match &self.target {

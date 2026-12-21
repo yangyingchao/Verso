@@ -1,0 +1,33 @@
+{
+  "parent_commit": "7fc8da110f751906a66ba5b084b9fdd56c928565",
+  "host_binary_sha256": "9d4a83aae30c4f21ea4640e5e5bfad031943454b62b5b4918f1550f67c90efb1",
+  "before_binary_sha256": "295308d2c2b994eb8481ca43c58b28f9b796bec4a69acb1e9cb7357dd9f955be",
+  "before_case_states": 38,
+  "after_case_states": 38,
+  "rust_sources": {
+    "crates/verso/src/app.rs": "1af469fc591a51e6f4315b6adcb08451d8b086007574236c924297cf0cef7b78",
+    "crates/verso/src/app/tests/exit_usb.rs": "e91dc6f88a3a2add108553b747f88dfecd9e391ee99b7777bacc694095469ba9",
+    "crates/verso/src/screens/books.rs": "2f03c7bb00461e0404637a8f2b2906947e58ec76df01a5a8bfde6b588bdc38c4",
+    "crates/verso/src/screens/books/gesture.rs": "ac9d272a540606d90e86e1daaeceec1fd68afec2ea82e1a4a7fb963738100c68",
+    "crates/verso/src/screens/books/home.rs": "5c31aac8a13798f5555c2780d459ec8547112d63bdda568cacab3a7179e84b06",
+    "crates/verso/src/screens/books/screen.rs": "ec33588634d11c3c9e73e2c7a47119a2a318b6638e644c035c0557b00f97a6b9",
+    "crates/verso/src/screens/books/sheets.rs": "f26f8cab5bac0d5e9baece5c82fc09c6f4b85c1c7821dea08b3ef1a44f9b66ad",
+    "crates/verso/src/screens/books/tests/batch4.rs": "3308b42f443a799b85a37a668113e69c540758522288ef3897668cd382452e65",
+    "crates/verso/src/screens/folders.rs": "031fc846eb31b32a2a624ac0739119a16a2a503bab570bceb9389ea528d27388",
+    "crates/verso/src/screens/reader_menu.rs": "17cd661d08078dc9d002ffa84c73754891554157b45cf81878e8cfca261683de",
+    "crates/verso/src/screens/settings/library_management.rs": "7d62b438d79cba85359cdc0be9f0ac0ce576b639f1219e5478e5be1f3c7675d1",
+    "crates/verso/src/screens/setup.rs": "99c68e5349d60163a60dcd2103106b2338e0d26b325971cef4fea394d8852f1c",
+    "crates/verso/src/screens/stats/calendar.rs": "1375f167a15c80f14cf30663ac3f38a459e8284902bc2b2644038e76cf31ed68",
+    "crates/verso/src/ui/widget.rs": "85ae4a7e7d98511c8fa69d626cb884d9b9122bed88ba8c82489cd6ff83eaf993",
+    "crates/verso/src/ui/widgets/popup_menu.rs": "edcf735606440b98c9deea57935e90e4141f3f833c92ce5749f12583c11d28db"
+  },
+  "last_verified_device": {
+    "app_source": "12c0d4d66871a5eec0398957ceeceb1224acc32f",
+    "helper_source": "b9f1875eecbaabb7f3d56d3b044defaf42d1ae34",
+    "launcher_source": "7fc8da110f751906a66ba5b084b9fdd56c928565"
+  },
+  "device_rechecked_this_round": false,
+  "arm_built": false,
+  "kindle_installed": false,
+  "network_updates": false
+}

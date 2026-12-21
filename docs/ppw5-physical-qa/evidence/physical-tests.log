@@ -1,0 +1,13 @@
+   Compiling verso v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 33.10s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 6 tests
+test ui::widgets::popup_menu::tests::physical_qa_grouped_progress_preserves_six_combinations_targets_and_dismissal ... ok
+test app::tests::exit_usb::physical_qa_exit_feedback_presents_before_preflight_and_refusal_restores_input ... ok
+test screens::folders::tests::physical_qa_folder_capacity_uses_suppressed_note_space_with_fixed_footer ... ok
+test ui::widgets::popup_menu::tests::physical_qa_all_floating_menu_edges_stay_black_inside_viewport ... ok
+test screens::books::tests::batch4::physical_qa_home_primary_recovers_after_library_and_toolbar_transfer_is_direct ... ok
+test screens::settings::library_management::tests::physical_qa_progress_groups_save_independently_and_outside_tap_stays_owned ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 2051 filtered out; finished in 1.22s

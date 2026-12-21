@@ -1,0 +1,18 @@
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked physical_qa
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked ui::widgets::popup_menu::tests
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked screens::folders::tests
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked screens::books::tests::batch4
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked app::tests::exit_usb
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked screens::settings::library_management::tests
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked screens::reader::layout::tests
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked screens::setup::tests
+TMPDIR=/private/tmp cargo test -p verso --bin verso --locked screens::stats::tests
+cargo clippy -p verso --all-targets --locked -- -D warnings
+cargo build -p verso --locked
+cargo fmt --all --check
+git diff --check
+python3 -B scripts/verify-ppw5-physical-qa.py --phase before --binary /private/tmp/verso-physical-qa/before-verso
+python3 -B scripts/verify-ppw5-physical-qa.py --phase after
+python3 -B scripts/check-ppw5-physical-qa.py
+# Use a Python environment with Pillow for arranging the comparison sheets.
+python scripts/compare-ppw5-physical-qa.py

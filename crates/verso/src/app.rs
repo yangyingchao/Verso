@@ -107,6 +107,7 @@ pub struct App {
     needs_redraw: bool,
     asleep: bool,
     exit: bool,
+    exit_feedback: bool,
     exit_prompt: Option<ExitPrompt>,
     /// The exit code a screen asked for (`Action::ExitWith`).
     exit_code: Option<i32>,
@@ -200,6 +201,7 @@ impl App {
             needs_redraw: true,
             asleep: false,
             exit: false,
+            exit_feedback: false,
             exit_prompt: None,
             exit_code: None,
             notices: Default::default(),
@@ -633,7 +635,7 @@ impl App {
     /// `asked`: the reader already chose to exit (the USB prompt), so only a
     /// running SSH server is asked about.
     fn ask_exit(&mut self, asked: bool) {
-        if self.exit_prompt.is_some() {
+        if self.exit || self.exit_prompt.is_some() {
             return;
         }
         let services = self.services.as_ref();
@@ -643,6 +645,8 @@ impl App {
             self.show_exit_prompt(ssh);
         } else {
             self.exit = true;
+            self.exit_feedback = true;
+            self.needs_redraw = true;
         }
     }
 
@@ -682,7 +686,8 @@ impl App {
         let presented =
             self.stack.iter().rposition(|s| s.owns_save_recovery()).unwrap_or(self.stack.len().saturating_sub(1));
         let keeps = self.stack.get(presented).is_some_and(|s| s.keeps_canvas());
-        let overlays = self.drawer.is_some()
+        let overlays = self.exit_feedback
+            || self.drawer.is_some()
             || !self.notices.is_empty()
             || self.sync_confirmation.is_some()
             || self.usb_prompt.is_some()
@@ -752,6 +757,19 @@ impl App {
                 }
                 if let Some(prompt) = &self.exit_prompt {
                     prompt.draw(&mut cx);
+                }
+                if self.exit_feedback {
+                    let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(bounds));
+                    let panel = bounds.center_box(t.px(232.), t.px(64.));
+                    cx.fill(panel, PAPER);
+                    cx.canvas.stroke_rounded_rect(panel, t.control_radius(), t.hairline as f32, crate::ui::theme::INK);
+                    cx.line(
+                        "Exiting Verso…",
+                        t.text(crate::ui::theme::TypeRole::Label),
+                        panel,
+                        crate::gfx::HAlign::Center,
+                    );
+                    cx.hint(panel, RefreshMode::Ui);
                 }
                 if let Some((id, view)) = &mut self.connection_recovery {
                     let adapted = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(bounds));
@@ -876,7 +894,7 @@ impl App {
     }
 
     pub fn on_gesture(&mut self, g: Gesture) {
-        if self.asleep {
+        if self.asleep || self.exit_feedback {
             return;
         }
         if matches!(g, Gesture::Down(_)) {
@@ -904,9 +922,13 @@ impl App {
             self.needs_redraw = true;
             match choice {
                 Some(ExitChoice::Cancel) => {}
-                Some(ExitChoice::Exit) => self.exit = true,
+                Some(ExitChoice::Exit) => {
+                    self.exit = true;
+                    self.exit_feedback = true;
+                }
                 Some(ExitChoice::StopSsh) => {
                     self.exit = true;
+                    self.exit_feedback = true;
                     self.stop_ssh_on_exit = true;
                     prompt.set_stopping(true);
                     self.exit_prompt = Some(prompt);
@@ -1276,6 +1298,7 @@ impl App {
                 "sync_confirmation".into(),
                 serde_json::json!(self.sync_confirmation.as_ref().map(|s| s.capture())),
             );
+            object.insert("exit_feedback".into(), serde_json::json!(self.exit_feedback));
             object.insert("drawer".into(), serde_json::json!(self.drawer.as_ref().map(TopDrawer::capture_state)));
             object.insert(
                 "settings_drawer_origin".into(),
@@ -1348,6 +1371,7 @@ impl App {
             self.toast = Some(Toast::new(message, None, Instant::now()));
         }
         self.exit = false;
+        self.exit_feedback = false;
         // A launcher code left behind would turn a later plain exit into it.
         self.exit_code = None;
         self.stop_ssh_on_exit = false;

@@ -234,16 +234,13 @@ impl SetupScreen {
         let landscape = screen.w > screen.h;
         let selected = TapZones::ALL.iter().position(|&z| z == settings.tap_zones).unwrap_or(0);
         let mut zones = Segmented::texts(&["Standard", "Left-handed", "Halves"], selected);
-        let group_top = 62. + (height - 126. - if landscape { 218.5 } else { 290. }) / 2.;
-        zones.place(at(16., group_top + if landscape { 142.5 } else { 162. }, width - 32., 44.));
-        let sketch = if landscape { at(16., group_top, 174., 130.5) } else { at(124., group_top, 112., 150.) };
-        // The compact gap also hosts existing tap-result feedback; it never moves controls.
-        let caption = at(16., group_top + if landscape { 190.5 } else { 262. }, width - 32., 28.);
-        let switches = if landscape {
-            at(210., group_top + 43.25, width - 226., 44.)
-        } else {
-            at(16., group_top + 214., width - 32., 44.)
-        };
+        let (sketch, options_y) =
+            if landscape { (at(16., 66., 224., 168.), 248.) } else { (at(102., 68., 156., 208.), 294.) };
+        zones.place(at(16., options_y, width - 32., 44.));
+        let switches =
+            if landscape { at(260., 190., width - 276., 44.) } else { at(16., options_y + 52., width - 32., 44.) };
+        let caption =
+            if landscape { at(260., 66., width - 276., 44.) } else { at(16., options_y + 96., width - 32., 22.) };
         let mut corner = Toggle::control(settings.bookmark_corner);
         corner.place_with_hit(
             switches.right(),

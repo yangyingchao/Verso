@@ -1,0 +1,127 @@
+{
+  "connection_recovery": null,
+  "crash_notice": null,
+  "drawer": null,
+  "home": {
+    "body": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "browsing_ready": false,
+    "candidates": [],
+    "capacity": 4,
+    "complete": true,
+    "dots": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "featured": {
+      "author": "Verso contributors",
+      "cover": [
+        361,
+        314,
+        515,
+        772
+      ],
+      "full_metadata": false,
+      "id": "5ec9bb9c71878890",
+      "subtitle": "",
+      "title": "Verso reader test"
+    },
+    "first_use_body": [
+      0,
+      155,
+      1236,
+      1339
+    ],
+    "first_use_text": [
+      138,
+      687,
+      961,
+      82
+    ],
+    "index_books": 0,
+    "metadata_snapshot_books": null,
+    "page": 1,
+    "pages": 0,
+    "progress_hit": [
+      82,
+      1279,
+      941,
+      151
+    ],
+    "prompt": null,
+    "reader_context": null,
+    "visible": []
+  },
+  "library_page": 1,
+  "navigation": {
+    "clock": [
+      52,
+      3,
+      233,
+      152
+    ],
+    "home": [
+      374,
+      1494,
+      241,
+      151
+    ],
+    "library": [
+      621,
+      1494,
+      241,
+      151
+    ],
+    "open_library": [
+      138,
+      811,
+      961,
+      151
+    ],
+    "quit": [
+      1064,
+      3,
+      151,
+      152
+    ],
+    "refresh": [
+      913,
+      3,
+      151,
+      152
+    ],
+    "search": [
+      611,
+      3,
+      151,
+      152
+    ],
+    "stats": [
+      762,
+      3,
+      151,
+      152
+    ],
+    "transfer": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "notice_suspended": false,
+  "screen": "Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "viewport": [
+    1236,
+    1648
+  ]
+}

@@ -1,0 +1,17 @@
+   Compiling verso v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.67s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 10 tests
+test screens::setup::tests::supported_fonts_fit_setup_actions_and_turning_guidance_in_both_orientations ... ok
+test screens::setup::tests::welcome_takes_the_untested_notice_and_marks_it_seen ... ok
+test screens::setup::tests::conditional_steps_and_reference_progress_survive_rotation ... ok
+test screens::setup::tests::welcome_defers_discovery_and_add_uses_effective_store_snapshot ... ok
+test screens::setup::tests::run_again_shows_current_values_and_stays_done ... ok
+test screens::setup::tests::completion_failure_stays_open_retries_and_restart_keeps_saved_choices ... ok
+test screens::setup::tests::your_page_saves_each_change_and_its_picker_takes_every_tap ... ok
+test screens::setup::tests::refined_pages_preserve_values_and_ready_toggle_saves_in_both_orientations ... ok
+test screens::setup::tests::choices_save_at_once_and_only_finishing_ends_setup ... ok
+test screens::setup::tests::from_koreader_shows_with_koreader_and_waits_for_the_chosen_folders ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 2047 filtered out; finished in 0.51s

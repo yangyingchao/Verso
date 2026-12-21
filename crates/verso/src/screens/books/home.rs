@@ -300,8 +300,8 @@ impl Books {
         self.battery_rect = v.rect(15., 1., 68., 44.);
         self.search_action.place(if landscape { v.rect(298., 1., 44., 44.) } else { v.rect(178., 1., 44., 44.) });
         let adjacent = if landscape { v.rect(386., 1., 44., 44.) } else { v.rect(266., 1., 44., 44.) };
-        self.rescan_action.place(if self.is_home() { adjacent } else { Rect::default() });
-        self.transfer_action.place(if self.is_home() { Rect::default() } else { adjacent });
+        self.rescan_action.place(Rect::default());
+        self.transfer_action.place(adjacent);
         self.exit.place(if landscape { v.rect(430., 1., 44., 44.) } else { v.rect(310., 1., 44., 44.) });
         self.settings_action.place(Rect::default());
     }
@@ -345,16 +345,14 @@ impl Books {
         }
         if self.home_view.progress_press.on_gesture(g, self.home_view.progress_hit) == Some(PressEvent::Tap) {
             let t = cx.theme.with_reference(ReferenceViewport::new(self.screen));
-            let items = ["Page position", "Pages left", "Time left", "Chapter scope", "Book scope"]
-                .into_iter()
-                .map(|s| (None, s.into()))
-                .collect();
-            let hit = self.home_view.progress_hit;
-            let menu_h = t.px(228.);
-            let top = if hit.bottom() + menu_h > self.screen.bottom() { hit.y - menu_h } else { hit.bottom() };
-            let anchor = Rect { y: top - hit.h, ..hit };
-            let mut menu = PopupMenu::reference(items, anchor, self.screen, &t);
-            menu.set_checked(Some(self.home_view.progress_mode));
+            let settings = self.store.settings();
+            let menu = PopupMenu::home_progress(
+                self.home_view.progress_hit,
+                self.screen,
+                &t,
+                settings.home_progress_mode,
+                settings.home_chapter_scope,
+            );
             self.overlay = Some(Overlay::HomeProgress(menu));
             self.home_view.gesture.cancel();
             self.home_view.continue_press = Press::default();
@@ -459,10 +457,7 @@ impl Books {
         for (icon, rect) in [
             (self.search_action.icon, self.search_action.rect()),
             (Icon::BarChart, self.home_view.stats_card),
-            (
-                if self.is_home() { Icon::Refresh } else { Icon::Transfer },
-                if self.is_home() { self.rescan_action.rect() } else { self.transfer_action.rect() },
-            ),
+            (Icon::Transfer, self.transfer_action.rect()),
             (Icon::Exit, self.exit.rect()),
         ] {
             cx.icon(
@@ -627,6 +622,7 @@ impl Books {
                 self.home_view.transfer.draw(cx);
             }
             if message == HomeMessage::OpenLibrary {
+                self.home_view.open_library.enabled = true;
                 self.home_view.open_library.draw(cx);
             }
             if matches!(message, HomeMessage::NoBooks | HomeMessage::FolderMissing) {

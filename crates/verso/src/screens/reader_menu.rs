@@ -237,7 +237,7 @@ impl ReaderMenu {
     #[cfg(feature = "desktop")]
     pub fn capture_header(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"search":self.capabilities[0].then(||rect(self.search.rect())),"bookmark":rect(self.bookmark.rect()),"title":rect(self.heading),"scale":self.theme.px_f32(1.),"navigation":self.navigation_rects().map(rect)})
+        serde_json::json!({"search":self.capabilities[0].then(||rect(self.search.rect())),"bookmark":rect(self.bookmark.rect()),"title":rect(self.heading),"scale":self.theme.px_f32(1.),"navigation":self.navigation_rects().map(rect),"tools":self.tools.iter().map(|t|serde_json::json!({"label":t.label,"rect":rect(t.rect)})).collect::<Vec<_>>()})
     }
     #[cfg(feature = "desktop")]
     pub fn capture_actions(&self) -> Vec<&'static str> {

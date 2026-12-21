@@ -254,3 +254,38 @@ fn passcode_exit_flushes_every_screen_and_keeps_exit_code_on_save_error() {
     assert!(app.wants_exit());
     assert_eq!(app.exit_code(), verso_update::launcher::EXIT_PASSCODE);
 }
+
+#[test]
+fn physical_qa_exit_feedback_presents_before_preflight_and_refusal_restores_input() {
+    struct Pending(std::rc::Rc<std::cell::Cell<usize>>);
+    impl Screen for Pending {
+        fn draw(&mut self, _: &mut DrawCx) {}
+        fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
+            Action::None
+        }
+        fn check_quit(&self) -> anyhow::Result<()> {
+            self.0.set(self.0.get() + 1);
+            anyhow::bail!("A transfer is still active");
+        }
+    }
+    let info =
+        DeviceInfo { name: "test".into(), width: 1236, height: 1648, dpi: 300, color: crate::gfx::ColorMode::Gray8 };
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut app = App::new(&info, Theme::for_dpi(300), Box::new(Pending(calls.clone())));
+    app.frame();
+    app.request_exit();
+    app.request_exit();
+    assert!(app.exit_feedback && app.wants_exit());
+    app.on_gesture(Gesture::Down(crate::geom::Point::new(20, 20)));
+    assert!(!app.touch_down, "duplicate input stays outside owners during exit");
+    assert!(!app.frame().is_empty(), "feedback must be presented by the main loop first");
+    assert_eq!(calls.get(), 0, "drawing cannot run shutdown");
+    app.after_present();
+    assert!(!app.on_quit(), "D7 preflight can still refuse");
+    assert_eq!(calls.get(), 1);
+    assert!(!app.exit_feedback && !app.wants_exit());
+    assert!(app.toast.as_ref().unwrap().text.contains("transfer"));
+    assert!(!app.frame().is_empty());
+    app.on_gesture(Gesture::Down(crate::geom::Point::new(20, 20)));
+    assert!(app.touch_down);
+}

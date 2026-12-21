@@ -230,15 +230,8 @@ impl Calendar {
                     if met { PAPER } else { INK },
                 );
             }
-            if partial && *secs == 0 && !future {
-                cx.line(
-                    "—",
-                    sans(t, 9., Weight::Regular),
-                    Rect::new(r.right() - t.px(12.), r.y, t.px(12.), t.px(12.)),
-                    HAlign::Center,
-                );
-            }
         }
+
         // Latest Calendar amendment: one band BELOW all actual date rows.
         self.prev.draw(cx);
         self.next.draw(cx);
@@ -250,10 +243,8 @@ impl Calendar {
             HAlign::Center,
         );
         let sw = t.px(8.);
-        let row_h = if partial || goal > 0 { self.legend.h / 2 } else { self.legend.h };
-        let rows = if partial {
-            vec![("Read".into(), LINE), ("— Unknown".into(), PAPER)]
-        } else if goal > 0 {
+        let row_h = if !partial && goal > 0 { self.legend.h / 2 } else { self.legend.h };
+        let rows = if !partial && goal > 0 {
             vec![("Read".into(), LINE), (format!("{} goal met", overview::goal_label(goal)), INK)]
         } else {
             vec![("Read".into(), LINE)]

@@ -1,0 +1,5812 @@
+{
+  "source": "7fc8da110f751906a66ba5b084b9fdd56c928565",
+  "binary_sha256": "295308d2c2b994eb8481ca43c58b28f9b796bec4a69acb1e9cb7357dd9f955be",
+  "cases": [
+    {
+      "name": "home-empty-portrait",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 4,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": null,
+          "first_use_body": [
+            0,
+            155,
+            1236,
+            1339
+          ],
+          "first_use_text": [
+            138,
+            687,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": 1,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "prompt": "Open Library to find a book.",
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            913,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "library-portrait",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1133,
+            1169
+          ],
+          "browse": "Folders",
+          "capacity": 12,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/verso-physical-qa/storage/documents",
+          "group": null,
+          "header": [
+            52,
+            161,
+            830,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1033,
+            161,
+            152,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            882,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                263,
+                385
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                186,
+                279
+              ],
+              "id": "5ec9bb9c71878890",
+              "name": "Verso reader test",
+              "target": "Some(Book(\"5ec9bb9c71878890\"))"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            913,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "home-return-portrait",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": true,
+          "candidates": [],
+          "capacity": 4,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": null,
+          "first_use_body": [
+            0,
+            155,
+            1236,
+            1339
+          ],
+          "first_use_text": [
+            138,
+            687,
+            961,
+            82
+          ],
+          "index_books": 1,
+          "metadata_snapshot_books": null,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "prompt": "Open Library to find a book.",
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            913,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "transfer-portrait",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1133,
+            1169
+          ],
+          "browse": "Folders",
+          "capacity": 12,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/verso-physical-qa/storage/documents",
+          "group": null,
+          "header": [
+            52,
+            161,
+            830,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1033,
+            161,
+            152,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            882,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                263,
+                385
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                186,
+                279
+              ],
+              "id": "5ec9bb9c71878890",
+              "name": "Verso reader test",
+              "target": "Some(Book(\"5ec9bb9c71878890\"))"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            913,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transfer_prompt": {
+          "cancel": [
+            55,
+            1442,
+            549,
+            151
+          ],
+          "message": [
+            55,
+            1277,
+            1126,
+            124
+          ],
+          "panel": [
+            0,
+            1096,
+            1236,
+            552
+          ],
+          "start": [
+            632,
+            1442,
+            549,
+            151
+          ]
+        },
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "library-overflow-portrait",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1133,
+            1169
+          ],
+          "browse": "Folders",
+          "capacity": 12,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/verso-physical-qa/storage/documents",
+          "group": null,
+          "header": [
+            52,
+            161,
+            830,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1033,
+            161,
+            152,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            882,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                263,
+                385
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                186,
+                279
+              ],
+              "id": "5ec9bb9c71878890",
+              "name": "Verso reader test",
+              "target": "Some(Book(\"5ec9bb9c71878890\"))"
+            }
+          ]
+        },
+        "library_options": {
+          "actions": [
+            {
+              "icon": "Settings",
+              "label": "Library preferences",
+              "rect": [
+                474,
+                315,
+                708,
+                151
+              ]
+            },
+            {
+              "icon": "Folder",
+              "label": "Show empty folders",
+              "rect": [
+                474,
+                466,
+                708,
+                151
+              ]
+            },
+            {
+              "icon": "Refresh",
+              "label": "Rescan library",
+              "rect": [
+                474,
+                617,
+                708,
+                151
+              ]
+            },
+            {
+              "icon": "Folder",
+              "label": "Folder path",
+              "rect": [
+                474,
+                768,
+                708,
+                151
+              ]
+            },
+            {
+              "icon": "FolderPlus",
+              "label": "New folder\u2026",
+              "rect": [
+                474,
+                919,
+                708,
+                151
+              ]
+            }
+          ],
+          "panel": [
+            471,
+            312,
+            714,
+            782
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            913,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "quit-portrait",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 4,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": null,
+          "first_use_body": [
+            0,
+            155,
+            1236,
+            1339
+          ],
+          "first_use_text": [
+            138,
+            687,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": 1,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "prompt": "Open Library to find a book.",
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            913,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-portrait",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "/private/tmp/verso-physical-qa/storage/documents",
+            "rect": [
+              55,
+              179,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Add Library folder",
+            "rect": [
+              55,
+              330,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Text files",
+            "rect": [
+              55,
+              522,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Import KOReader reading progress",
+            "rect": [
+              55,
+              673,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Show empty folders",
+            "rect": [
+              55,
+              865,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Series badges",
+            "rect": [
+              55,
+              1016,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Progress style",
+            "rect": [
+              55,
+              1167,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Progress by book length",
+            "rect": [
+              55,
+              1318,
+              1126,
+              151
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 1,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [
+          {
+            "enabled": false,
+            "path": "/private/tmp/verso-physical-qa/storage/documents",
+            "rect": [
+              1030,
+              178,
+              151,
+              151
+            ]
+          }
+        ],
+        "roots": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "folders-long-portrait",
+      "state": {
+        "add": [
+          769,
+          1483,
+          412,
+          130
+        ],
+        "confirmation": null,
+        "connection_recovery": null,
+        "drawer": null,
+        "eligible": false,
+        "entries": [
+          "/private/tmp/verso-physical-qa/storage/documents",
+          "/private/tmp/verso-physical-qa/storage/Folder 00",
+          "/private/tmp/verso-physical-qa/storage/Folder 01",
+          "/private/tmp/verso-physical-qa/storage/Folder 02",
+          "/private/tmp/verso-physical-qa/storage/Folder 03",
+          "/private/tmp/verso-physical-qa/storage/Folder 04",
+          "/private/tmp/verso-physical-qa/storage/Folder 05",
+          "/private/tmp/verso-physical-qa/storage/Folder 06",
+          "/private/tmp/verso-physical-qa/storage/Folder 07",
+          "/private/tmp/verso-physical-qa/storage/Folder 08",
+          "/private/tmp/verso-physical-qa/storage/Folder 09",
+          "/private/tmp/verso-physical-qa/storage/Folder 10",
+          "/private/tmp/verso-physical-qa/storage/Folder 11",
+          "/private/tmp/verso-physical-qa/storage/Folder 12",
+          "/private/tmp/verso-physical-qa/storage/Folder 13",
+          "/private/tmp/verso-physical-qa/storage/Folder 14",
+          "/private/tmp/verso-physical-qa/storage/Folder 15",
+          "/private/tmp/verso-physical-qa/storage/Folder 16",
+          "/private/tmp/verso-physical-qa/storage/Folder 17",
+          "/private/tmp/verso-physical-qa/storage/Folder 18",
+          "/private/tmp/verso-physical-qa/storage/Folder 19",
+          "/private/tmp/verso-physical-qa/storage/Folder 20",
+          "/private/tmp/verso-physical-qa/storage/Folder 21"
+        ],
+        "list": [
+          0,
+          281,
+          1236,
+          893
+        ],
+        "note": "This parent contains folders already watched. Choose a separate folder.",
+        "notice_suspended": false,
+        "page": 1,
+        "path": "/private/tmp/verso-physical-qa/storage",
+        "path_rect": [
+          55,
+          151,
+          1126,
+          130
+        ],
+        "screen": "FolderPicker",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "up": false,
+        "up_label": "Up to /private/tmp/verso-physical-qa",
+        "up_rect": [
+          55,
+          151,
+          1126,
+          151
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "folders-short-portrait",
+      "state": {
+        "add": [
+          769,
+          1483,
+          412,
+          130
+        ],
+        "confirmation": null,
+        "connection_recovery": null,
+        "drawer": null,
+        "eligible": true,
+        "entries": [],
+        "list": [
+          0,
+          432,
+          1236,
+          1010
+        ],
+        "note": "Books in this folder and its subfolders will appear in your library.",
+        "notice_suspended": false,
+        "page": 1,
+        "path": "/private/tmp/verso-physical-qa/storage/Folder 00",
+        "path_rect": [
+          55,
+          302,
+          1126,
+          130
+        ],
+        "screen": "FolderPicker",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "up": true,
+        "up_label": "Up to device storage",
+        "up_rect": [
+          55,
+          151,
+          1126,
+          151
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-last-portrait",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              179,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              330,
+              1126,
+              151
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 2,
+        "pages": 2,
+        "progress_picker": null,
+        "removal": [],
+        "roots": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-progress-portrait",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              179,
+              1126,
+              151
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              330,
+              1126,
+              151
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 2,
+        "pages": 2,
+        "progress_picker": {
+          "actions": [
+            {
+              "label": "Page position",
+              "rect": [
+                552,
+                718,
+                626,
+                151
+              ]
+            },
+            {
+              "label": "Pages left",
+              "rect": [
+                552,
+                869,
+                626,
+                151
+              ]
+            },
+            {
+              "label": "Time left",
+              "rect": [
+                552,
+                1020,
+                626,
+                151
+              ]
+            },
+            {
+              "label": "Chapter scope",
+              "rect": [
+                552,
+                1171,
+                626,
+                151
+              ]
+            },
+            {
+              "label": "Book scope",
+              "rect": [
+                552,
+                1322,
+                626,
+                151
+              ]
+            }
+          ],
+          "panel": [
+            549,
+            715,
+            632,
+            782
+          ]
+        },
+        "removal": [],
+        "roots": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "turning-portrait",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Turning",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "calendar-portrait",
+      "state": {
+        "books": {
+          "back": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "books": [],
+          "detail": {
+            "counter": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "expanded": false,
+            "first": 0,
+            "fit_error": null,
+            "list": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "page": 1,
+            "pages": 1,
+            "row_fit_error": false
+          },
+          "filter": "All",
+          "filter_rects": [
+            [
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          "list": {
+            "counter": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "expanded": false,
+            "first": 0,
+            "fit_error": null,
+            "list": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "page": 1,
+            "pages": 1,
+            "row_fit_error": false
+          },
+          "selected": null
+        },
+        "calendar": {
+          "back": [
+            52,
+            151,
+            292,
+            151
+          ],
+          "cells": [
+            [
+              49,
+              327,
+              163,
+              153
+            ],
+            [
+              212,
+              327,
+              163,
+              153
+            ],
+            [
+              375,
+              327,
+              163,
+              153
+            ],
+            [
+              538,
+              327,
+              163,
+              153
+            ],
+            [
+              701,
+              327,
+              163,
+              153
+            ],
+            [
+              864,
+              327,
+              163,
+              153
+            ],
+            [
+              1027,
+              327,
+              162,
+              153
+            ],
+            [
+              49,
+              480,
+              163,
+              153
+            ],
+            [
+              212,
+              480,
+              163,
+              153
+            ],
+            [
+              375,
+              480,
+              163,
+              153
+            ],
+            [
+              538,
+              480,
+              163,
+              153
+            ],
+            [
+              701,
+              480,
+              163,
+              153
+            ],
+            [
+              864,
+              480,
+              163,
+              153
+            ],
+            [
+              1027,
+              480,
+              162,
+              153
+            ],
+            [
+              49,
+              633,
+              163,
+              153
+            ],
+            [
+              212,
+              633,
+              163,
+              153
+            ],
+            [
+              375,
+              633,
+              163,
+              153
+            ],
+            [
+              538,
+              633,
+              163,
+              153
+            ],
+            [
+              701,
+              633,
+              163,
+              153
+            ],
+            [
+              864,
+              633,
+              163,
+              153
+            ],
+            [
+              1027,
+              633,
+              162,
+              153
+            ],
+            [
+              49,
+              786,
+              163,
+              153
+            ],
+            [
+              212,
+              786,
+              163,
+              153
+            ],
+            [
+              375,
+              786,
+              163,
+              153
+            ],
+            [
+              538,
+              786,
+              163,
+              153
+            ],
+            [
+              701,
+              786,
+              163,
+              153
+            ],
+            [
+              864,
+              786,
+              163,
+              153
+            ],
+            [
+              1027,
+              786,
+              162,
+              153
+            ],
+            [
+              49,
+              939,
+              163,
+              153
+            ],
+            [
+              212,
+              939,
+              163,
+              153
+            ],
+            [
+              375,
+              939,
+              163,
+              153
+            ],
+            [
+              538,
+              939,
+              163,
+              153
+            ],
+            [
+              701,
+              939,
+              163,
+              153
+            ],
+            [
+              864,
+              939,
+              163,
+              153
+            ],
+            [
+              1027,
+              939,
+              162,
+              153
+            ]
+          ],
+          "detail": false,
+          "grid": [
+            49,
+            327,
+            1140,
+            765
+          ],
+          "grouped": false,
+          "month": "2026-12-01",
+          "next": [
+            1092,
+            1092,
+            124,
+            151
+          ],
+          "prev": [
+            755,
+            1092,
+            124,
+            151
+          ],
+          "rows": 5,
+          "selected": "2026-12-22",
+          "sessions": {
+            "counter": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "expanded": false,
+            "first": 0,
+            "fit_error": null,
+            "list": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "page": 1,
+            "pages": 1,
+            "row_fit_error": false
+          },
+          "view_day": [
+            945,
+            1243,
+            240,
+            151
+          ]
+        },
+        "connection_recovery": null,
+        "drawer": null,
+        "empty": true,
+        "goal": 0,
+        "goal_failed": null,
+        "health": "Partial",
+        "issues": [
+          "missing relevant journal year 2026",
+          "no verified yearly journal"
+        ],
+        "notice_suspended": false,
+        "overview": {
+          "buckets": [
+            {
+              "first": "2026-12-21",
+              "last": "2026-12-21",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-22",
+              "last": "2026-12-22",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-23",
+              "last": "2026-12-23",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-24",
+              "last": "2026-12-24",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-25",
+              "last": "2026-12-25",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-26",
+              "last": "2026-12-26",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-27",
+              "last": "2026-12-27",
+              "secs": 0
+            }
+          ],
+          "change_goal": [
+            883,
+            1148,
+            302,
+            151
+          ],
+          "days": 0,
+          "done": [
+            1034,
+            1148,
+            151,
+            151
+          ],
+          "finished": 0,
+          "next": [
+            1092,
+            151,
+            124,
+            151
+          ],
+          "pages": 0,
+          "period": "21 Dec \u2013 27 Dec",
+          "picker": false,
+          "prev": [
+            489,
+            151,
+            124,
+            151
+          ],
+          "retry": [
+            1034,
+            997,
+            151,
+            151
+          ],
+          "secs": 0,
+          "selector": [
+            52,
+            151,
+            240,
+            151
+          ],
+          "span": "Week",
+          "stepper": [
+            704,
+            1306,
+            481,
+            137
+          ]
+        },
+        "screen": "Statistics",
+        "settings_drawer_origin": false,
+        "snapshot_at": 1797885497,
+        "status": "History incomplete \u00b7 totals may be low",
+        "sync_confirmation": null,
+        "tab": "Calendar",
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "reader-portrait",
+      "state": {
+        "actions": null,
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": null,
+        "book": "5ec9bb9c71878890",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 1,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": null,
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "none",
+        "pages": 42,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 1,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "reader-menu-portrait",
+      "state": {
+        "actions": [
+          "Contents",
+          "Notes",
+          "Text",
+          "Layout"
+        ],
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": null,
+        "book": "5ec9bb9c71878890",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 1,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": {
+          "bookmark": [
+            1099,
+            1099,
+            110,
+            151
+          ],
+          "navigation": [
+            [
+              0,
+              1195,
+              192,
+              151
+            ],
+            [
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          "scale": 3.433333396911621,
+          "search": [
+            989,
+            1099,
+            110,
+            151
+          ],
+          "title": [
+            55,
+            1142,
+            934,
+            64
+          ]
+        },
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "menu",
+        "pages": 42,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 1,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "reader-notes-portrait",
+      "state": {
+        "actions": null,
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": {
+          "delete_note": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "detail_page": 0,
+          "detail_pages": 0,
+          "dialog": null,
+          "draft": "",
+          "edit": [
+            495,
+            1483,
+            302,
+            124
+          ],
+          "filter": 0,
+          "ids": [],
+          "keyboard": false,
+          "list_rect": [
+            0,
+            151,
+            1236,
+            1346
+          ],
+          "menu": null,
+          "mode": "list",
+          "overflow": [
+            927,
+            0,
+            151,
+            151
+          ],
+          "page": 1,
+          "pages": 1,
+          "pagination_fit_error": null,
+          "pagination_geometry": "Geometry { collapsed: Rect { x: 0, y: 0, w: 0, h: 0 }, counter: Rect { x: 0, y: 0, w: 0, h: 0 }, bar: Rect { x: 0, y: 0, w: 0, h: 0 }, level: None, field: Rect { x: 0, y: 0, w: 0, h: 0 }, field_hit: Rect { x: 0, y: 0, w: 0, h: 0 }, total: Rect { x: 0, y: 0, w: 0, h: 0 }, return_hit: Rect { x: 0, y: 0, w: 0, h: 0 }, slider: Rect { x: 0, y: 0, w: 0, h: 0 }, previous: Rect { x: 0, y: 0, w: 0, h: 0 }, next: Rect { x: 0, y: 0, w: 0, h: 0 }, first: Rect { x: 0, y: 0, w: 0, h: 0 }, last: Rect { x: 0, y: 0, w: 0, h: 0 } }",
+          "path": "/private/tmp/verso-physical-qa/storage/documents/Reader.sdr/metadata.epub.lua",
+          "primary": [
+            824,
+            1483,
+            357,
+            124
+          ],
+          "prompt": false,
+          "remove": [
+            27,
+            1469,
+            220,
+            151
+          ],
+          "rows": [],
+          "save": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "tabs": [
+            [
+              277,
+              1497,
+              151,
+              151
+            ],
+            [
+              435,
+              1497,
+              246,
+              151
+            ],
+            [
+              688,
+              1497,
+              271,
+              151
+            ]
+          ]
+        },
+        "book": "5ec9bb9c71878890",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 1,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": null,
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "annotations",
+        "pages": 42,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 1,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "reader-popup-portrait",
+      "state": {
+        "actions": null,
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": {
+          "delete_note": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "detail_page": 0,
+          "detail_pages": 0,
+          "dialog": null,
+          "draft": "",
+          "edit": [
+            495,
+            1483,
+            302,
+            124
+          ],
+          "filter": 0,
+          "ids": [],
+          "keyboard": false,
+          "list_rect": [
+            0,
+            151,
+            1236,
+            1346
+          ],
+          "menu": [
+            [
+              449,
+              154,
+              626,
+              151
+            ],
+            [
+              449,
+              305,
+              626,
+              151
+            ]
+          ],
+          "mode": "list",
+          "overflow": [
+            927,
+            0,
+            151,
+            151
+          ],
+          "page": 1,
+          "pages": 1,
+          "pagination_fit_error": null,
+          "pagination_geometry": "Geometry { collapsed: Rect { x: 0, y: 0, w: 0, h: 0 }, counter: Rect { x: 0, y: 0, w: 0, h: 0 }, bar: Rect { x: 0, y: 0, w: 0, h: 0 }, level: None, field: Rect { x: 0, y: 0, w: 0, h: 0 }, field_hit: Rect { x: 0, y: 0, w: 0, h: 0 }, total: Rect { x: 0, y: 0, w: 0, h: 0 }, return_hit: Rect { x: 0, y: 0, w: 0, h: 0 }, slider: Rect { x: 0, y: 0, w: 0, h: 0 }, previous: Rect { x: 0, y: 0, w: 0, h: 0 }, next: Rect { x: 0, y: 0, w: 0, h: 0 }, first: Rect { x: 0, y: 0, w: 0, h: 0 }, last: Rect { x: 0, y: 0, w: 0, h: 0 } }",
+          "path": "/private/tmp/verso-physical-qa/storage/documents/Reader.sdr/metadata.epub.lua",
+          "primary": [
+            824,
+            1483,
+            357,
+            124
+          ],
+          "prompt": false,
+          "remove": [
+            27,
+            1469,
+            220,
+            151
+          ],
+          "rows": [],
+          "save": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "tabs": [
+            [
+              277,
+              1497,
+              151,
+              151
+            ],
+            [
+              435,
+              1497,
+              246,
+              151
+            ],
+            [
+              688,
+              1497,
+              271,
+              151
+            ]
+          ]
+        },
+        "book": "5ec9bb9c71878890",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 1,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": null,
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "annotations",
+        "pages": 42,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 1,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "home-reading-portrait",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 4,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": {
+            "author": "Verso contributors",
+            "cover": [
+              361,
+              314,
+              515,
+              772
+            ],
+            "full_metadata": false,
+            "id": "5ec9bb9c71878890",
+            "subtitle": "",
+            "title": "Verso reader test"
+          },
+          "first_use_body": [
+            0,
+            155,
+            1236,
+            1339
+          ],
+          "first_use_text": [
+            138,
+            687,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": null,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            82,
+            1279,
+            941,
+            151
+          ],
+          "prompt": null,
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            913,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "home-progress-portrait",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 4,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": {
+            "author": "Verso contributors",
+            "cover": [
+              361,
+              314,
+              515,
+              772
+            ],
+            "full_metadata": true,
+            "id": "5ec9bb9c71878890",
+            "subtitle": "",
+            "title": "Verso reader test"
+          },
+          "first_use_body": [
+            0,
+            155,
+            1236,
+            1339
+          ],
+          "first_use_text": [
+            138,
+            687,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": 1,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            82,
+            1279,
+            941,
+            151
+          ],
+          "prompt": null,
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            374,
+            1494,
+            241,
+            151
+          ],
+          "library": [
+            621,
+            1494,
+            241,
+            151
+          ],
+          "open_library": [
+            138,
+            811,
+            961,
+            151
+          ],
+          "quit": [
+            1064,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            913,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            611,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            762,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "progress_menu": [
+          391,
+          496,
+          632,
+          782
+        ],
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1236,
+          1648
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "home-empty-landscape",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 5,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": null,
+          "first_use_body": [
+            0,
+            155,
+            1442,
+            1081
+          ],
+          "first_use_text": [
+            241,
+            558,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": 1,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "prompt": "Open Library to find a book.",
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            1325,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "library-landscape",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1400,
+            899
+          ],
+          "browse": "Folders",
+          "capacity": 10,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/verso-physical-qa/storage/documents",
+          "group": null,
+          "header": [
+            52,
+            161,
+            1098,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1301,
+            161,
+            151,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            1150,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                259,
+                436
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                220,
+                330
+              ],
+              "id": "5ec9bb9c71878890",
+              "name": "Verso reader test",
+              "target": "Some(Book(\"5ec9bb9c71878890\"))"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            1325,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "home-return-landscape",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": true,
+          "candidates": [],
+          "capacity": 5,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": null,
+          "first_use_body": [
+            0,
+            155,
+            1442,
+            1081
+          ],
+          "first_use_text": [
+            241,
+            558,
+            961,
+            82
+          ],
+          "index_books": 1,
+          "metadata_snapshot_books": null,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "prompt": "Open Library to find a book.",
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            1325,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "transfer-landscape",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1400,
+            899
+          ],
+          "browse": "Folders",
+          "capacity": 10,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/verso-physical-qa/storage/documents",
+          "group": null,
+          "header": [
+            52,
+            161,
+            1098,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1301,
+            161,
+            151,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            1150,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                259,
+                436
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                220,
+                330
+              ],
+              "id": "5ec9bb9c71878890",
+              "name": "Verso reader test",
+              "target": "Some(Book(\"5ec9bb9c71878890\"))"
+            }
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            1325,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transfer_prompt": {
+          "cancel": [
+            55,
+            1030,
+            755,
+            151
+          ],
+          "message": [
+            55,
+            865,
+            1538,
+            124
+          ],
+          "panel": [
+            0,
+            684,
+            1648,
+            552
+          ],
+          "start": [
+            838,
+            1030,
+            755,
+            151
+          ]
+        },
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "library-overflow-landscape",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "library": {
+          "available": 1,
+          "body": [
+            52,
+            316,
+            1400,
+            899
+          ],
+          "browse": "Folders",
+          "capacity": 10,
+          "empty": {
+            "accessible_name": "Empty folders",
+            "body": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "count": 0,
+            "page": 1,
+            "pager": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "pages": 0,
+            "visible": []
+          },
+          "expanded": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "fit_error": null,
+          "folder": "/private/tmp/verso-physical-qa/storage/documents",
+          "group": null,
+          "header": [
+            52,
+            161,
+            1098,
+            151
+          ],
+          "next": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "overflow": [
+            1301,
+            161,
+            151,
+            151
+          ],
+          "page": 1,
+          "pager": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pages": 1,
+          "previous": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "return": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "scanning": false,
+          "search": null,
+          "series": null,
+          "sort": "Title",
+          "sort_target": [
+            1150,
+            161,
+            151,
+            151
+          ],
+          "temporary_reveal": false,
+          "view": "Tiles",
+          "visible": [
+            {
+              "cell": [
+                52,
+                316,
+                259,
+                436
+              ],
+              "count": null,
+              "cover": [
+                52,
+                316,
+                220,
+                330
+              ],
+              "id": "5ec9bb9c71878890",
+              "name": "Verso reader test",
+              "target": "Some(Book(\"5ec9bb9c71878890\"))"
+            }
+          ]
+        },
+        "library_options": {
+          "actions": [
+            {
+              "icon": "Settings",
+              "label": "Library preferences",
+              "rect": [
+                741,
+                306,
+                708,
+                151
+              ]
+            },
+            {
+              "icon": "Folder",
+              "label": "Show empty folders",
+              "rect": [
+                741,
+                457,
+                708,
+                151
+              ]
+            },
+            {
+              "icon": "Refresh",
+              "label": "Rescan library",
+              "rect": [
+                741,
+                608,
+                708,
+                151
+              ]
+            },
+            {
+              "icon": "Folder",
+              "label": "Folder path",
+              "rect": [
+                741,
+                759,
+                708,
+                151
+              ]
+            },
+            {
+              "icon": "FolderPlus",
+              "label": "New folder\u2026",
+              "rect": [
+                741,
+                910,
+                708,
+                151
+              ]
+            }
+          ],
+          "panel": [
+            738,
+            303,
+            714,
+            782
+          ]
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            1325,
+            3,
+            151,
+            152
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Library",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "quit-landscape",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 5,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": null,
+          "first_use_body": [
+            0,
+            155,
+            1442,
+            1081
+          ],
+          "first_use_text": [
+            241,
+            558,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": 1,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "prompt": "Open Library to find a book.",
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            1325,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-landscape",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "/private/tmp/verso-physical-qa/storage/documents",
+            "rect": [
+              55,
+              179,
+              1538,
+              151
+            ]
+          },
+          {
+            "label": "Add Library folder",
+            "rect": [
+              55,
+              330,
+              1538,
+              151
+            ]
+          },
+          {
+            "label": "Text files",
+            "rect": [
+              55,
+              522,
+              1538,
+              151
+            ]
+          },
+          {
+            "label": "Import KOReader reading progress",
+            "rect": [
+              55,
+              673,
+              1538,
+              151
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 1,
+        "pages": 3,
+        "progress_picker": null,
+        "removal": [
+          {
+            "enabled": false,
+            "path": "/private/tmp/verso-physical-qa/storage/documents",
+            "rect": [
+              1442,
+              178,
+              151,
+              151
+            ]
+          }
+        ],
+        "roots": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "folders-long-landscape",
+      "state": {
+        "add": [
+          1181,
+          1071,
+          412,
+          130
+        ],
+        "confirmation": null,
+        "connection_recovery": null,
+        "drawer": null,
+        "eligible": false,
+        "entries": [
+          "/private/tmp/verso-physical-qa/storage/documents",
+          "/private/tmp/verso-physical-qa/storage/Folder 00",
+          "/private/tmp/verso-physical-qa/storage/Folder 01",
+          "/private/tmp/verso-physical-qa/storage/Folder 02",
+          "/private/tmp/verso-physical-qa/storage/Folder 03",
+          "/private/tmp/verso-physical-qa/storage/Folder 04",
+          "/private/tmp/verso-physical-qa/storage/Folder 05",
+          "/private/tmp/verso-physical-qa/storage/Folder 06",
+          "/private/tmp/verso-physical-qa/storage/Folder 07",
+          "/private/tmp/verso-physical-qa/storage/Folder 08",
+          "/private/tmp/verso-physical-qa/storage/Folder 09",
+          "/private/tmp/verso-physical-qa/storage/Folder 10",
+          "/private/tmp/verso-physical-qa/storage/Folder 11",
+          "/private/tmp/verso-physical-qa/storage/Folder 12",
+          "/private/tmp/verso-physical-qa/storage/Folder 13",
+          "/private/tmp/verso-physical-qa/storage/Folder 14",
+          "/private/tmp/verso-physical-qa/storage/Folder 15",
+          "/private/tmp/verso-physical-qa/storage/Folder 16",
+          "/private/tmp/verso-physical-qa/storage/Folder 17",
+          "/private/tmp/verso-physical-qa/storage/Folder 18",
+          "/private/tmp/verso-physical-qa/storage/Folder 19",
+          "/private/tmp/verso-physical-qa/storage/Folder 20",
+          "/private/tmp/verso-physical-qa/storage/Folder 21"
+        ],
+        "list": [
+          0,
+          281,
+          1648,
+          481
+        ],
+        "note": "This parent contains folders already watched. Choose a separate folder.",
+        "notice_suspended": false,
+        "page": 1,
+        "path": "/private/tmp/verso-physical-qa/storage",
+        "path_rect": [
+          55,
+          151,
+          1538,
+          130
+        ],
+        "screen": "FolderPicker",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "up": false,
+        "up_label": "Up to /private/tmp/verso-physical-qa",
+        "up_rect": [
+          55,
+          151,
+          1538,
+          151
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "folders-short-landscape",
+      "state": {
+        "add": [
+          1181,
+          1071,
+          412,
+          130
+        ],
+        "confirmation": null,
+        "connection_recovery": null,
+        "drawer": null,
+        "eligible": true,
+        "entries": [],
+        "list": [
+          0,
+          432,
+          1648,
+          598
+        ],
+        "note": "Books in this folder and its subfolders will appear in your library.",
+        "notice_suspended": false,
+        "page": 1,
+        "path": "/private/tmp/verso-physical-qa/storage/Folder 00",
+        "path_rect": [
+          55,
+          302,
+          1538,
+          130
+        ],
+        "screen": "FolderPicker",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "up": true,
+        "up_label": "Up to device storage",
+        "up_rect": [
+          55,
+          151,
+          1538,
+          151
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-library-last-landscape",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              179,
+              1538,
+              151
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              330,
+              1538,
+              151
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 3,
+        "pages": 3,
+        "progress_picker": null,
+        "removal": [],
+        "roots": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "settings-progress-landscape",
+      "state": {
+        "connection_recovery": null,
+        "controls": [
+          {
+            "label": "Show recent books on Home",
+            "rect": [
+              55,
+              179,
+              1538,
+              151
+            ]
+          },
+          {
+            "label": "Home progress",
+            "rect": [
+              55,
+              330,
+              1538,
+              151
+            ]
+          }
+        ],
+        "drawer": null,
+        "notice_suspended": false,
+        "page": 3,
+        "pages": 3,
+        "progress_picker": {
+          "actions": [
+            {
+              "label": "Page position",
+              "rect": [
+                964,
+                306,
+                626,
+                151
+              ]
+            },
+            {
+              "label": "Pages left",
+              "rect": [
+                964,
+                457,
+                626,
+                151
+              ]
+            },
+            {
+              "label": "Time left",
+              "rect": [
+                964,
+                608,
+                626,
+                151
+              ]
+            },
+            {
+              "label": "Chapter scope",
+              "rect": [
+                964,
+                759,
+                626,
+                151
+              ]
+            },
+            {
+              "label": "Book scope",
+              "rect": [
+                964,
+                910,
+                626,
+                151
+              ]
+            }
+          ],
+          "panel": [
+            961,
+            303,
+            632,
+            782
+          ]
+        },
+        "removal": [],
+        "roots": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ],
+        "screen": "Library & Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "turning-landscape",
+      "state": {
+        "completion_failed": false,
+        "connection_recovery": null,
+        "drawer": null,
+        "notice_suspended": false,
+        "recovery": null,
+        "screen": "SetupScreen",
+        "settings_drawer_origin": false,
+        "step": "Turning",
+        "sync_confirmation": null,
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": false,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "calendar-landscape",
+      "state": {
+        "books": {
+          "back": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "books": [],
+          "detail": {
+            "counter": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "expanded": false,
+            "first": 0,
+            "fit_error": null,
+            "list": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "page": 1,
+            "pages": 1,
+            "row_fit_error": false
+          },
+          "filter": "All",
+          "filter_rects": [
+            [
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          "list": {
+            "counter": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "expanded": false,
+            "first": 0,
+            "fit_error": null,
+            "list": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "page": 1,
+            "pages": 1,
+            "row_fit_error": false
+          },
+          "selected": null
+        },
+        "calendar": {
+          "back": [
+            52,
+            151,
+            292,
+            151
+          ],
+          "cells": [
+            [
+              45,
+              279,
+              191,
+              117
+            ],
+            [
+              236,
+              279,
+              191,
+              117
+            ],
+            [
+              427,
+              279,
+              190,
+              117
+            ],
+            [
+              617,
+              279,
+              190,
+              117
+            ],
+            [
+              807,
+              279,
+              190,
+              117
+            ],
+            [
+              997,
+              279,
+              190,
+              117
+            ],
+            [
+              1187,
+              279,
+              190,
+              117
+            ],
+            [
+              45,
+              396,
+              191,
+              117
+            ],
+            [
+              236,
+              396,
+              191,
+              117
+            ],
+            [
+              427,
+              396,
+              190,
+              117
+            ],
+            [
+              617,
+              396,
+              190,
+              117
+            ],
+            [
+              807,
+              396,
+              190,
+              117
+            ],
+            [
+              997,
+              396,
+              190,
+              117
+            ],
+            [
+              1187,
+              396,
+              190,
+              117
+            ],
+            [
+              45,
+              513,
+              191,
+              117
+            ],
+            [
+              236,
+              513,
+              191,
+              117
+            ],
+            [
+              427,
+              513,
+              190,
+              117
+            ],
+            [
+              617,
+              513,
+              190,
+              117
+            ],
+            [
+              807,
+              513,
+              190,
+              117
+            ],
+            [
+              997,
+              513,
+              190,
+              117
+            ],
+            [
+              1187,
+              513,
+              190,
+              117
+            ],
+            [
+              45,
+              630,
+              191,
+              117
+            ],
+            [
+              236,
+              630,
+              191,
+              117
+            ],
+            [
+              427,
+              630,
+              190,
+              117
+            ],
+            [
+              617,
+              630,
+              190,
+              117
+            ],
+            [
+              807,
+              630,
+              190,
+              117
+            ],
+            [
+              997,
+              630,
+              190,
+              117
+            ],
+            [
+              1187,
+              630,
+              190,
+              117
+            ],
+            [
+              45,
+              747,
+              191,
+              117
+            ],
+            [
+              236,
+              747,
+              191,
+              117
+            ],
+            [
+              427,
+              747,
+              190,
+              117
+            ],
+            [
+              617,
+              747,
+              190,
+              117
+            ],
+            [
+              807,
+              747,
+              190,
+              117
+            ],
+            [
+              997,
+              747,
+              190,
+              117
+            ],
+            [
+              1187,
+              747,
+              190,
+              117
+            ]
+          ],
+          "detail": false,
+          "grid": [
+            45,
+            279,
+            1332,
+            585
+          ],
+          "grouped": false,
+          "month": "2026-12-01",
+          "next": [
+            1277,
+            864,
+            124,
+            151
+          ],
+          "prev": [
+            940,
+            864,
+            124,
+            151
+          ],
+          "rows": 5,
+          "selected": "2026-12-22",
+          "sessions": {
+            "counter": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "expanded": false,
+            "first": 0,
+            "fit_error": null,
+            "list": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "page": 1,
+            "pages": 1,
+            "row_fit_error": false
+          },
+          "view_day": [
+            1130,
+            1015,
+            240,
+            151
+          ]
+        },
+        "connection_recovery": null,
+        "drawer": null,
+        "empty": true,
+        "goal": 0,
+        "goal_failed": null,
+        "health": "Partial",
+        "issues": [
+          "missing relevant journal year 2026",
+          "no verified yearly journal"
+        ],
+        "notice_suspended": false,
+        "overview": {
+          "buckets": [
+            {
+              "first": "2026-12-21",
+              "last": "2026-12-21",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-22",
+              "last": "2026-12-22",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-23",
+              "last": "2026-12-23",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-24",
+              "last": "2026-12-24",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-25",
+              "last": "2026-12-25",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-26",
+              "last": "2026-12-26",
+              "secs": 0
+            },
+            {
+              "first": "2026-12-27",
+              "last": "2026-12-27",
+              "secs": 0
+            }
+          ],
+          "change_goal": [
+            1068,
+            866,
+            302,
+            151
+          ],
+          "days": 0,
+          "done": [
+            1219,
+            866,
+            151,
+            151
+          ],
+          "finished": 0,
+          "next": [
+            1277,
+            151,
+            124,
+            151
+          ],
+          "pages": 0,
+          "period": "21 Dec \u2013 27 Dec",
+          "picker": false,
+          "prev": [
+            674,
+            151,
+            124,
+            151
+          ],
+          "retry": [
+            1219,
+            715,
+            151,
+            151
+          ],
+          "secs": 0,
+          "selector": [
+            52,
+            151,
+            240,
+            151
+          ],
+          "span": "Week",
+          "stepper": [
+            889,
+            1024,
+            481,
+            137
+          ]
+        },
+        "screen": "Statistics",
+        "settings_drawer_origin": false,
+        "snapshot_at": 1797885499,
+        "status": "History incomplete \u00b7 totals may be low",
+        "sync_confirmation": null,
+        "tab": "Calendar",
+        "transient_notice": null
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "reader-landscape",
+      "state": {
+        "actions": null,
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": null,
+        "book": "5ec9bb9c71878890",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 1,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": null,
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "none",
+        "pages": 42,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 1,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "reader-menu-landscape",
+      "state": {
+        "actions": [
+          "Contents",
+          "Notes",
+          "Text",
+          "Layout"
+        ],
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": null,
+        "book": "5ec9bb9c71878890",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 1,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": {
+          "bookmark": [
+            1510,
+            0,
+            110,
+            151
+          ],
+          "navigation": [
+            [
+              906,
+              110,
+              192,
+              151
+            ],
+            [
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0
+            ]
+          ],
+          "scale": 3.433333396911621,
+          "search": [
+            1400,
+            0,
+            110,
+            151
+          ],
+          "title": [
+            961,
+            45,
+            439,
+            60
+          ]
+        },
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "menu",
+        "pages": 42,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 1,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "reader-notes-landscape",
+      "state": {
+        "actions": null,
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": {
+          "delete_note": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "detail_page": 0,
+          "detail_pages": 0,
+          "dialog": null,
+          "draft": "",
+          "edit": [
+            907,
+            1071,
+            302,
+            124
+          ],
+          "filter": 0,
+          "ids": [],
+          "keyboard": false,
+          "list_rect": [
+            0,
+            151,
+            1346,
+            1085
+          ],
+          "menu": null,
+          "mode": "list",
+          "overflow": [
+            1339,
+            0,
+            151,
+            151
+          ],
+          "page": 1,
+          "pages": 1,
+          "pagination_fit_error": null,
+          "pagination_geometry": "Geometry { collapsed: Rect { x: 0, y: 0, w: 0, h: 0 }, counter: Rect { x: 0, y: 0, w: 0, h: 0 }, bar: Rect { x: 0, y: 0, w: 0, h: 0 }, level: None, field: Rect { x: 0, y: 0, w: 0, h: 0 }, field_hit: Rect { x: 0, y: 0, w: 0, h: 0 }, total: Rect { x: 0, y: 0, w: 0, h: 0 }, return_hit: Rect { x: 0, y: 0, w: 0, h: 0 }, slider: Rect { x: 0, y: 0, w: 0, h: 0 }, previous: Rect { x: 0, y: 0, w: 0, h: 0 }, next: Rect { x: 0, y: 0, w: 0, h: 0 }, first: Rect { x: 0, y: 0, w: 0, h: 0 }, last: Rect { x: 0, y: 0, w: 0, h: 0 } }",
+          "path": "/private/tmp/verso-physical-qa/storage/documents/Reader.sdr/metadata.epub.lua",
+          "primary": [
+            1236,
+            1071,
+            357,
+            124
+          ],
+          "prompt": false,
+          "remove": [
+            27,
+            1057,
+            220,
+            151
+          ],
+          "rows": [],
+          "save": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "tabs": [
+            [
+              1346,
+              385,
+              302,
+              151
+            ],
+            [
+              1346,
+              543,
+              302,
+              151
+            ],
+            [
+              1346,
+              701,
+              302,
+              151
+            ]
+          ]
+        },
+        "book": "5ec9bb9c71878890",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 1,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": null,
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "annotations",
+        "pages": 42,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 1,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "reader-popup-landscape",
+      "state": {
+        "actions": null,
+        "annotation_count": 0,
+        "annotation_error": null,
+        "annotation_pending": false,
+        "annotation_save_deferred": false,
+        "annotations": {
+          "delete_note": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "detail_page": 0,
+          "detail_pages": 0,
+          "dialog": null,
+          "draft": "",
+          "edit": [
+            907,
+            1071,
+            302,
+            124
+          ],
+          "filter": 0,
+          "ids": [],
+          "keyboard": false,
+          "list_rect": [
+            0,
+            151,
+            1346,
+            1085
+          ],
+          "menu": [
+            [
+              861,
+              154,
+              626,
+              151
+            ],
+            [
+              861,
+              305,
+              626,
+              151
+            ]
+          ],
+          "mode": "list",
+          "overflow": [
+            1339,
+            0,
+            151,
+            151
+          ],
+          "page": 1,
+          "pages": 1,
+          "pagination_fit_error": null,
+          "pagination_geometry": "Geometry { collapsed: Rect { x: 0, y: 0, w: 0, h: 0 }, counter: Rect { x: 0, y: 0, w: 0, h: 0 }, bar: Rect { x: 0, y: 0, w: 0, h: 0 }, level: None, field: Rect { x: 0, y: 0, w: 0, h: 0 }, field_hit: Rect { x: 0, y: 0, w: 0, h: 0 }, total: Rect { x: 0, y: 0, w: 0, h: 0 }, return_hit: Rect { x: 0, y: 0, w: 0, h: 0 }, slider: Rect { x: 0, y: 0, w: 0, h: 0 }, previous: Rect { x: 0, y: 0, w: 0, h: 0 }, next: Rect { x: 0, y: 0, w: 0, h: 0 }, first: Rect { x: 0, y: 0, w: 0, h: 0 }, last: Rect { x: 0, y: 0, w: 0, h: 0 } }",
+          "path": "/private/tmp/verso-physical-qa/storage/documents/Reader.sdr/metadata.epub.lua",
+          "primary": [
+            1236,
+            1071,
+            357,
+            124
+          ],
+          "prompt": false,
+          "remove": [
+            27,
+            1057,
+            220,
+            151
+          ],
+          "rows": [],
+          "save": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "tabs": [
+            [
+              1346,
+              385,
+              302,
+              151
+            ],
+            [
+              1346,
+              543,
+              302,
+              151
+            ],
+            [
+              1346,
+              701,
+              302,
+              151
+            ]
+          ]
+        },
+        "book": "5ec9bb9c71878890",
+        "connection_recovery": null,
+        "contents": null,
+        "draft": null,
+        "drawer": null,
+        "error": null,
+        "finished": false,
+        "finished_v2": null,
+        "font_pagination": null,
+        "footnote": null,
+        "generation": 1,
+        "has_outline": true,
+        "image_viewer": null,
+        "layout": {
+          "bottom": {
+            "on": true,
+            "slots": [
+              "chapter_title",
+              "page_total",
+              "percent"
+            ]
+          },
+          "chapter_marks": true,
+          "margins": {
+            "bottom": 2,
+            "sides": 3,
+            "top": 2
+          },
+          "progress": "bottom",
+          "standalone_line": true,
+          "top": {
+            "on": false,
+            "slots": [
+              "book_title",
+              null,
+              "clock_24h"
+            ]
+          }
+        },
+        "links": [],
+        "lookup": null,
+        "margin_guide": null,
+        "menu_header": null,
+        "next_book": null,
+        "notice_suspended": false,
+        "overlay": "annotations",
+        "pages": 42,
+        "passage_actions": null,
+        "pdf": null,
+        "presented": {
+          "generation": 1,
+          "page": 0,
+          "part": 0,
+          "parts": 1,
+          "position": "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0"
+        },
+        "ready": true,
+        "recovery": null,
+        "screen": "Reader",
+        "search": {
+          "clear": null,
+          "counter": "0 results",
+          "current": null,
+          "draft": null,
+          "error": null,
+          "folded": null,
+          "hits": 0,
+          "keyboard": false,
+          "list_page": 0,
+          "marks": 0,
+          "origin": null,
+          "pagination": null,
+          "pending": false,
+          "query": "",
+          "results": [],
+          "status": "None",
+          "summary": ""
+        },
+        "searchable": true,
+        "selection": null,
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "sync_offer": {
+          "card": null,
+          "passive": null,
+          "passive_rect": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "pending_navigation": false,
+          "return": null
+        },
+        "transient_notice": null,
+        "typography": {
+          "alignment": "book",
+          "book_margins": true,
+          "book_styles": true,
+          "contrast": 0,
+          "font": "Literata",
+          "hyphenate": true,
+          "line_spacing": 120,
+          "paragraphs": "book",
+          "paragraphs_none": false,
+          "remembered_alignment": "justify",
+          "remembered_paragraphs": {
+            "indent": true,
+            "spaced": false
+          },
+          "size_pt": 10.0,
+          "spaced_indent": false,
+          "weight": 400,
+          "word_spacing": 100
+        },
+        "unsaved": false,
+        "unsaved_hit": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "home-reading-landscape",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 5,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": {
+            "author": "Verso contributors",
+            "cover": [
+              52,
+              340,
+              508,
+              762
+            ],
+            "full_metadata": false,
+            "id": "5ec9bb9c71878890",
+            "subtitle": "",
+            "title": "Verso reader test"
+          },
+          "first_use_body": [
+            0,
+            155,
+            1442,
+            1081
+          ],
+          "first_use_text": [
+            241,
+            558,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": null,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            615,
+            743,
+            656,
+            151
+          ],
+          "prompt": null,
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            1325,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    },
+    {
+      "name": "home-progress-landscape",
+      "state": {
+        "connection_recovery": null,
+        "crash_notice": null,
+        "drawer": null,
+        "home": {
+          "body": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "browsing_ready": false,
+          "candidates": [],
+          "capacity": 5,
+          "complete": true,
+          "dots": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "featured": {
+            "author": "Verso contributors",
+            "cover": [
+              52,
+              340,
+              508,
+              762
+            ],
+            "full_metadata": true,
+            "id": "5ec9bb9c71878890",
+            "subtitle": "",
+            "title": "Verso reader test"
+          },
+          "first_use_body": [
+            0,
+            155,
+            1442,
+            1081
+          ],
+          "first_use_text": [
+            241,
+            558,
+            961,
+            82
+          ],
+          "index_books": 0,
+          "metadata_snapshot_books": 1,
+          "page": 1,
+          "pages": 0,
+          "progress_hit": [
+            615,
+            743,
+            656,
+            151
+          ],
+          "prompt": null,
+          "reader_context": null,
+          "visible": []
+        },
+        "library_page": 1,
+        "navigation": {
+          "clock": [
+            52,
+            3,
+            233,
+            152
+          ],
+          "home": [
+            1469,
+            467,
+            158,
+            151
+          ],
+          "library": [
+            1469,
+            618,
+            158,
+            151
+          ],
+          "open_library": [
+            241,
+            682,
+            961,
+            151
+          ],
+          "quit": [
+            1476,
+            3,
+            151,
+            152
+          ],
+          "refresh": [
+            1325,
+            3,
+            151,
+            152
+          ],
+          "search": [
+            1023,
+            3,
+            151,
+            152
+          ],
+          "stats": [
+            1174,
+            3,
+            151,
+            152
+          ],
+          "transfer": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        "notice_suspended": false,
+        "progress_menu": [
+          639,
+          151,
+          632,
+          782
+        ],
+        "screen": "Home",
+        "settings_drawer_origin": false,
+        "sync_confirmation": null,
+        "transient_notice": null,
+        "viewport": [
+          1648,
+          1236
+        ]
+      },
+      "settings": {
+        "setup_done": true,
+        "library_folders": [
+          "/private/tmp/verso-physical-qa/storage/documents"
+        ]
+      }
+    }
+  ]
+}

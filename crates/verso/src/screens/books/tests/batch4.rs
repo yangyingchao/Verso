@@ -1,39 +1,6 @@
 use super::*;
 
 #[test]
-fn b4_transfer_content_fit_uses_actual_font_and_retains_contact_ownership() {
-    for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
-        for alternate in [false, true] {
-            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-            let mut text = crate::gfx::TextRenderer::new();
-            if alternate {
-                assert!(text.set_ui_font(Some((
-                    "Literata",
-                    &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/Literata-Regular.ttf")
-                ))));
-            }
-            let mut prompt = ConfirmDelete::transfer(&t, screen);
-            prompt.fit_transfer(screen, &t, &mut text);
-            assert!(screen.contains_rect(&prompt.sheet.rect()));
-            assert!(prompt.sheet.rect().h < t.mm(62.));
-            assert!(text.measure(&prompt.message, t.body, Some(prompt.text.w as f32)).1 <= prompt.text.h as f32);
-            assert_eq!(prompt.cancel.rect().y - prompt.text.bottom(), t.px(12.));
-            assert_eq!(prompt.sheet.rect().bottom() - prompt.cancel.rect().bottom(), t.px(16.));
-            for p in [
-                Point::new(screen.w / 2, prompt.sheet.rect().y - 10),
-                prompt.cancel.rect().center(),
-                prompt.delete.rect().center(),
-            ] {
-                assert_eq!(prompt.on_gesture(&Gesture::Down(p)), None);
-                prompt.fit_transfer(screen, &t, &mut text);
-                let start = prompt.delete.rect().contains(p);
-                assert_eq!(prompt.on_gesture(&Gesture::Tap(p)), Some(start));
-            }
-        }
-    }
-}
-
-#[test]
 fn b4_overflow_outline_belongs_to_popup_not_its_centered_trigger() -> anyhow::Result<()> {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
         let (store, root) = collection_fixture("b4-trigger")?;
@@ -110,25 +77,9 @@ fn b4_first_use_guidance_and_library_toolbar_keep_existing_navigation_owners() -
         let settings = serde_json::to_value(store.settings())?;
         with_cx(&t, screen, |cx| {
             books.on_gesture(Gesture::Down(target.center()), cx);
-            assert!(matches!(books.on_gesture(Gesture::Tap(target.center()), cx), Action::None));
+            assert!(matches!(books.on_gesture(Gesture::Tap(target.center()), cx), Action::OpenTransfer));
         });
-        let Some(Overlay::TransferPrompt(prompt)) = &books.overlay else {
-            panic!("no session before explicit confirmation")
-        };
-        assert!(screen.contains_rect(&prompt.sheet.rect()));
-        assert_eq!(prompt.delete.rect().y - prompt.text.bottom(), t.px(12.));
-        for button in [&prompt.cancel, &prompt.delete] {
-            assert!(button.hit_rect().h >= t.px(44.) && prompt.sheet.rect().contains_rect(&button.hit_rect()));
-        }
-        let measured =
-            crate::gfx::TextRenderer::new().measure(&prompt.message, t.body, Some(prompt.text.w as f32)).1.ceil()
-                as i32;
-        assert!(measured <= prompt.text.h);
-        let start = prompt.delete.hit_rect().center();
-        with_cx(&t, screen, |cx| {
-            books.on_gesture(Gesture::Down(start), cx);
-            assert!(matches!(books.on_gesture(Gesture::Tap(start), cx), Action::OpenTransfer));
-        });
+        assert!(books.overlay.is_none());
         assert_eq!(serde_json::to_value(store.settings())?, settings);
         assert!(books.manual_rescan.is_none());
         drop(books);
@@ -222,6 +173,48 @@ fn b4_rotation_loading_reuses_only_the_matching_open_books_available_cover() -> 
                 crate::gfx::save_gray_png(&file, target.w as u32, target.h as u32, canvas.gray_data())?;
             }
         }
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn physical_qa_home_primary_recovers_after_library_and_toolbar_transfer_is_direct() -> anyhow::Result<()> {
+    for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+        let (store, root) = collection_fixture("physical-qa-home")?;
+        store.rebuild_home_summary(&store.library())?;
+        let t = Theme::for_dpi(300);
+        let mut books = Books::with_library(&t, screen, Rc::new(Worker::stub()), store, Some(LibraryWorker::stub()));
+        let header = books.transfer_action.rect();
+        assert!(header.w >= 151 && header.h >= 151);
+        with_cx(&t, screen, |cx| {
+            let p = books.home_view.library_card.center();
+            tap(&mut books, p, cx);
+            // A Library body gesture used to disable the hidden Home button.
+            tap(&mut books, Point::new(screen.w / 2, screen.h - 200), cx);
+            let p = books.home_view.home_tab.center();
+            tap(&mut books, p, cx);
+        });
+        assert!(books.is_home());
+        let (mut canvas, mut text, mut icons, mut hints) = (
+            crate::gfx::Canvas::new(screen.w as u32, screen.h as u32),
+            crate::gfx::TextRenderer::new(),
+            crate::gfx::IconRenderer::default(),
+            vec![],
+        );
+        books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+        assert!(books.home_view.open_library.enabled);
+        let button = books.home_view.open_library.rect();
+        let sample = Point::new(button.x + 30, button.center().y);
+        assert_eq!(canvas.gray_data()[(sample.y * screen.w + sample.x) as usize], INK);
+        assert_eq!(books.transfer_action.rect(), header);
+        assert!(books.rescan_action.rect().is_empty());
+        with_cx(&t, screen, |cx| {
+            books.on_gesture(Gesture::Down(header.center()), cx);
+            assert!(matches!(books.on_gesture(Gesture::Tap(header.center()), cx), Action::OpenTransfer));
+        });
+        assert!(books.overlay.is_none());
         drop(books);
         std::fs::remove_dir_all(root)?;
     }

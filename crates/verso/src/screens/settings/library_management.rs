@@ -384,7 +384,7 @@ impl Screen for LibraryManagement {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":self.name(),"progress_picker":self.progress.as_ref().map(|m|serde_json::json!({"panel":rect(m.rect()),"actions":m.items.iter().zip(m.item_rects(&self.theme(&Theme::for_dpi(300)))).map(|((_,label),r)|serde_json::json!({"label":label,"rect":rect(r)})).collect::<Vec<_>>()})),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls.iter().skip((self.collection.displayed-1)*self.capacity).take(self.capacity).map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
+        serde_json::json!({"screen":self.name(),"progress_picker":self.progress.as_ref().map(|m|serde_json::json!({"panel":rect(m.rect()),"scope":m.choice_rect().map(rect),"actions":m.items.iter().zip(m.item_rects(&self.theme(&Theme::for_dpi(300)))).map(|((_,label),r)|serde_json::json!({"label":label,"rect":rect(r)})).collect::<Vec<_>>()})),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls.iter().skip((self.collection.displayed-1)*self.capacity).take(self.capacity).map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if !self.collection.expanded {
@@ -411,14 +411,14 @@ impl Screen for LibraryManagement {
         self.focus = None;
         if let Some(menu) = &mut self.progress {
             if let Some(event) = menu.on_gesture(&g, cx.theme) {
-                if let crate::ui::widgets::MenuEvent::Chosen(i) = event
-                    && let Err(e) = self.env.store.update_settings(|s| match i {
-                        0..=2 => s.home_progress_mode = i,
-                        3 => s.home_chapter_scope = true,
-                        4 => s.home_chapter_scope = false,
-                        _ => {}
-                    })
-                {
+                if matches!(
+                    event,
+                    crate::ui::widgets::MenuEvent::Chosen(0..=2) | crate::ui::widgets::MenuEvent::Switched(0..=1)
+                ) && let Err(e) = self.env.store.update_settings(|s| match event {
+                    crate::ui::widgets::MenuEvent::Chosen(i) => s.home_progress_mode = i,
+                    crate::ui::widgets::MenuEvent::Switched(i) => s.home_chapter_scope = i == 0,
+                    _ => {}
+                }) {
                     cx.toast(format!("Couldn't save Home progress: {e:#}"), None);
                 }
                 self.progress = None;
@@ -493,14 +493,14 @@ impl Screen for LibraryManagement {
                     return Action::Push(page.open(cx.theme, cx.screen, &self.env));
                 }
                 Control::Progress => {
-                    self.progress = Some(crate::ui::widgets::PopupMenu::reference(
-                        ["Page position", "Pages left", "Time left", "Chapter scope", "Book scope"]
-                            .into_iter()
-                            .map(|s| (None, s.into()))
-                            .collect(),
-                        self.body,
+                    let anchor = self.controls.iter().find(|(c, _)| matches!(c, Control::Progress)).unwrap().1.rect();
+                    let settings = self.env.store.settings();
+                    self.progress = Some(crate::ui::widgets::PopupMenu::home_progress(
+                        anchor,
                         self.screen,
                         &t,
+                        settings.home_progress_mode,
+                        settings.home_chapter_scope,
                     ));
                 }
                 Control::Root(_) => {}
@@ -534,6 +534,50 @@ impl Screen for LibraryManagement {
 mod tests {
     use super::*;
     use crate::screens::settings::screen::tests::{env, tap};
+
+    #[test]
+    fn physical_qa_progress_groups_save_independently_and_outside_tap_stays_owned() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::at(temp.path().join("state"));
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            for mode in 0..3 {
+                for chapter in [false, true] {
+                    store.update_settings(|s| {
+                        s.home_progress_mode = (mode + 1) % 3;
+                        s.home_chapter_scope = !chapter;
+                    })?;
+                    let t = Theme::for_dpi(300);
+                    let mut page = LibraryManagement::restore(&t, screen, env(&store), 1, Some("progress"));
+                    let trigger = page.controls.iter().find(|(c, _)| c.id() == "progress").unwrap().1.rect();
+                    tap(&mut page, &t, screen, trigger);
+                    let r = page.progress.as_ref().unwrap().item_rects(&page.theme(&t))[mode];
+                    tap(&mut page, &t, screen, r);
+                    assert!(page.progress.is_none());
+                    assert_eq!(store.settings().home_progress_mode, mode);
+                    assert_eq!(store.settings().home_chapter_scope, !chapter);
+                    tap(&mut page, &t, screen, trigger);
+                    let r = page.progress.as_ref().unwrap().choice_rect().unwrap();
+                    let scope = usize::from(!chapter);
+                    let r = Rect::new(r.x + scope as i32 * r.w / 2, r.y, r.w / 2, r.h);
+                    tap(&mut page, &t, screen, r);
+                    assert!(page.progress.is_none());
+                    assert_eq!(store.settings().home_progress_mode, mode);
+                    assert_eq!(store.settings().home_chapter_scope, chapter);
+                    tap(&mut page, &t, screen, trigger);
+                    tap(&mut page, &t, screen, r);
+                    assert!(page.progress.is_none(), "choosing the current Scope also closes promptly");
+                    assert_eq!(store.settings().home_progress_mode, mode);
+                    assert_eq!(store.settings().home_chapter_scope, chapter);
+                    tap(&mut page, &t, screen, trigger);
+                    let back = page.back.rect();
+                    assert!(matches!(tap(&mut page, &t, screen, back).0, Action::None));
+                    assert!(page.progress.is_none());
+                    assert!(matches!(tap(&mut page, &t, screen, back).0, Action::Pop));
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn correction_keeps_settings_arrows_at_bottom_and_intrinsic_last_page_rows() {

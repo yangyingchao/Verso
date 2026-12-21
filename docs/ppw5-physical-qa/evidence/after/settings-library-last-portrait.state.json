@@ -1,0 +1,37 @@
+{
+  "connection_recovery": null,
+  "controls": [
+    {
+      "label": "Show recent books on Home",
+      "rect": [
+        55,
+        179,
+        1126,
+        151
+      ]
+    },
+    {
+      "label": "Home progress",
+      "rect": [
+        55,
+        330,
+        1126,
+        151
+      ]
+    }
+  ],
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "page": 2,
+  "pages": 2,
+  "progress_picker": null,
+  "removal": [],
+  "roots": [
+    "/private/tmp/verso-physical-qa/storage/documents"
+  ],
+  "screen": "Library & Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}
