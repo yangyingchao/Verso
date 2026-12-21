@@ -1,0 +1,12 @@
+{
+  "portrait": {
+    "lower_pixels_identical_between_numeric_values_for_each_category": true,
+    "upper_pixels_identical_across_selected_categories": true,
+    "upper_edge_strip_has_no_margin_shading_or_indicator": true
+  },
+  "landscape": {
+    "lower_pixels_identical_between_numeric_values_for_each_category": true,
+    "upper_pixels_identical_across_selected_categories": true,
+    "upper_edge_strip_has_no_margin_shading_or_indicator": true
+  }
+}

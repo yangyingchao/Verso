@@ -9,61 +9,98 @@ fn tap(s: &mut ReaderLayout, r: Rect) {
 fn host() -> ReaderLayout {
     ReaderLayout::new(&Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648), &PageLayout::default(), &Default::default())
 }
+fn margin_canvas(editor: &mut ReaderLayout) -> crate::gfx::Canvas {
+    let mut canvas = crate::gfx::Canvas::new(editor.screen.w as u32, editor.screen.h as u32);
+    let (mut text, mut icons, mut hints) =
+        (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
+    let t = editor.theme.clone();
+    let toc = [crate::document::TocEntry {
+        title: "Chapter".into(),
+        level: 1,
+        page: 30,
+        position: crate::document::Position("chapter".into()),
+        y: None,
+    }];
+    let data = BarData { toc: &toc, pages: 100, progress: 2500, ..Default::default() };
+    editor.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints), &data);
+    canvas
+}
+fn pixels(canvas: &crate::gfx::Canvas, screen: Rect, r: Rect) -> Vec<u8> {
+    (r.y..r.bottom())
+        .flat_map(|y| (r.x..r.right()).map(move |x| canvas.gray_data()[(y * screen.w + x) as usize]))
+        .collect()
+}
 #[test]
-fn b4_margin_guide_is_pixel_stable_across_all_numeric_values() {
+fn b4_selected_margin_is_static_and_upper_bar_preview_has_no_overlays() {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
         let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-        let area = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default()).preview;
-        let render = |layout: &PageLayout, selected| {
-            let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
-            let (mut text, mut icons, mut hints) =
-                (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
-            preview::draw_margin_guide(
-                &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints),
-                area,
-                selected,
-                Some((layout, &BarData::default(), false)),
-            );
-            canvas
-        };
+        let mut initial = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default());
+        let upper = initial.preview;
+        let lower = initial.margin_diagram_rect();
+        let baseline = margin_canvas(&mut initial);
+        assert!(upper.intersect(&lower).is_none());
+        assert!(lower.bottom() < screen.bottom() - t.px(62.));
+        let strip = Rect::new(upper.x + t.px(3.), upper.y + t.px(5.), t.px(2.), upper.h - t.px(10.));
+        assert!(pixels(&baseline, screen, strip).iter().all(|p| *p == PAPER), "no upper margin shading/arrows");
         for selected in 0..3 {
-            let baseline = render(&PageLayout::default(), selected);
-            for margins in [
-                Margins::default(),
-                Margins { top: 12, bottom: 2, sides: 3 },
-                Margins { top: 2, bottom: 12, sides: 3 },
-                Margins { top: 2, bottom: 2, sides: 15 },
-                Margins { top: 12, bottom: 7, sides: 15 },
-            ] {
+            let mut guide_pixels = None;
+            for margins in [Margins::default(), Margins { top: 12, bottom: 7, sides: 15 }] {
                 let layout = PageLayout { margins, ..Default::default() };
-                let drawn = render(&layout, selected);
-                assert_eq!(baseline.gray_data(), drawn.gray_data(), "numeric values never resize/recompose the guide");
                 let mut editor = ReaderLayout::new(&t, screen, &layout, &Default::default());
-                assert_eq!(editor.layout, layout);
                 editor.state.margin = selected;
+                let canvas = margin_canvas(&mut editor);
+                assert_eq!(editor.margin_diagram_rect(), lower);
+                assert_eq!(pixels(&canvas, screen, upper), pixels(&baseline, screen, upper));
+                let drawn = pixels(&canvas, screen, lower);
+                if let Some(before) = &guide_pixels {
+                    assert_eq!(&drawn, before, "numbers never alter guide pixels");
+                }
+                guide_pixels = Some(drawn);
                 let value = editor.value();
                 editor.step(Step::More);
-                assert_eq!(editor.value(), value + 1, "existing numeric margin controls still edit the real draft");
+                assert_eq!(editor.value(), value + 1);
             }
+        }
+        for change in 0..3 {
+            let mut layout = PageLayout::default();
+            match change {
+                0 => layout.bottom.on = false,
+                1 => layout.progress = ProgressLine::Off,
+                _ => layout.chapter_marks = false,
+            }
+            let mut editor = ReaderLayout::new(&t, screen, &layout, &Default::default());
+            let drawn = margin_canvas(&mut editor);
+            assert_ne!(
+                pixels(&drawn, screen, upper),
+                pixels(&baseline, screen, upper),
+                "Bar/Progress/Chapter remain functional"
+            );
+            assert_eq!(editor.layout, layout);
         }
     }
 }
 
 #[test]
-fn b4_margin_markers_are_consistent_and_clear_of_text_bars_and_progress() {
+fn b4_only_selected_category_is_shaded_and_has_solid_black_indicators() {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
         let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-        let r = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default()).preview;
-        for top in [false, true] {
-            let mut layout = PageLayout::default();
-            layout.top.on = top;
-            let g = preview::guide_geometry(&t, r, Some(&layout));
-            assert_eq!((g.markers[0].w, g.markers[0].h), (g.markers[2].h, g.markers[2].w));
-            assert_eq!(g.markers[0].h, g.markers[1].h);
-            for marker in g.markers {
+        let initial = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default());
+        let r = initial.margin_diagram_rect();
+        let g = preview::guide_geometry(r);
+        assert!((r.w * 92 - r.h * 116).abs() <= 116, "original fixed shape");
+        for selected in 0..3 {
+            let mut editor = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default());
+            editor.state.margin = selected;
+            let canvas = margin_canvas(&mut editor);
+            for (i, marker) in g.markers.into_iter().enumerate() {
                 assert!(r.contains_rect(&marker) && marker.intersect(&g.text).is_none());
-                for occupied in g.bars.into_iter().flatten().chain(g.line) {
-                    assert!(marker.intersect(&occupied).is_none());
+                let data = pixels(&canvas, screen, marker.inset((r.w as f32 / 116. * 1.5).ceil() as i32));
+                if i == selected || selected == 2 && i == 3 {
+                    let solid = data.iter().filter(|p| **p == INK).count();
+                    assert!(solid > (marker.w.max(marker.h) * 2) as usize, "solid black heads/shaft");
+                    assert!(data.contains(&0xe6));
+                } else {
+                    assert!(data.iter().all(|p| *p == PAPER), "inactive indicator and shading are absent");
                 }
             }
         }

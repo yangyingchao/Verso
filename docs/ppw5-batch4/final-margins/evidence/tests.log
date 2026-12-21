@@ -1,0 +1,14 @@
+   Compiling verso v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.84s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 7 tests
+test screens::reader::page_layout::tests::b4_only_selected_category_is_shaded_and_has_solid_black_indicators ... ok
+test screens::reader::page_layout::tests::b4_selected_margin_is_static_and_upper_bar_preview_has_no_overlays ... ok
+test screens::reader::page_layout::tests::child_and_picker_restore_one_draft_and_outside_dismisses_only_one_level ... ok
+test screens::reader::page_layout::tests::defaults_reset_and_cancel_keep_draft_independent_of_publisher_settings ... ok
+test screens::reader::page_layout::tests::master_and_line_remember_their_choices_across_reopen_with_bottom_fallback ... ok
+test screens::reader::page_layout::tests::onboarding_controls_form_one_bounded_group_with_comfortable_targets ... ok
+test screens::reader::page_layout::tests::picker_opens_on_the_current_types_page_instead_of_the_previous_collection_page ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 2042 filtered out; finished in 0.61s

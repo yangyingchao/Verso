@@ -13,7 +13,7 @@ use crate::page_layout::{BarItem, MAX_MARGIN_MM, MIN_MARGIN_MM, Margins, PageLay
 use crate::reader::bars::BarData;
 use crate::ui::gesture::Gesture;
 use crate::ui::layout::ReferenceViewport;
-use crate::ui::theme::{DISABLED_TEXT, DIVIDER, INK, PAPER, ROW, RULE, SECONDARY, Theme, TypeRole};
+use crate::ui::theme::{DISABLED_TEXT, DIVIDER, INK, PAPER, RULE, SECONDARY, Theme, TypeRole};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::pager::collection::{Bounds, Collection};
 use crate::ui::widgets::pager::universal::{Intent, Placement, UniversalPagination};
@@ -509,10 +509,21 @@ impl ReaderLayout {
             return None;
         }
         let r = |r: Rect| [r.x, r.y, r.w, r.h];
-        let g = preview::guide_geometry(&self.theme, self.preview, Some(&self.layout));
+        let page = self.margin_diagram_rect();
+        let g = preview::guide_geometry(page);
         Some(
-            serde_json::json!({"page":r(self.preview),"text":r(g.text),"markers":g.markers.map(r),"bars":g.bars.map(|x|x.map(r)),"progress":g.line.map(r),"selected":self.state.margin}),
+            serde_json::json!({"page":r(page),"upper_preview":r(self.preview),"text":r(g.text),"markers":g.markers.map(r),"selected":self.state.margin}),
         )
+    }
+
+    fn margin_diagram_rect(&self) -> Rect {
+        let v = ReferenceViewport::new(self.screen);
+        if self.screen.w > self.screen.h {
+            // Fit the original diagram below the Bar preview, above the footer.
+            v.rect(76.7, 238., 70.6, 56.)
+        } else {
+            v.rect(18., 294., 116., 92.)
+        }
     }
 
     pub fn draw(&mut self, cx: &mut DrawCx, data: &BarData) {
@@ -526,24 +537,14 @@ impl ReaderLayout {
         }
         let at = |x, y, w, h| v.rect(x, y, w, h);
 
-        if self.embedded.is_some() || self.state.child || self.state.fixed {
-            draw_preview(
-                &mut c,
-                self.preview,
-                &self.layout,
-                data,
-                None,
-                self.state.rtl,
-                self.embedded.is_some() && !self.state.child,
-            );
-        } else {
-            preview::draw_margin_guide(
-                &mut c,
-                self.preview,
-                self.state.margin,
-                Some((&self.layout, data, self.state.rtl)),
-            );
-        }
+        draw_preview(
+            &mut c,
+            self.preview,
+            &self.layout,
+            data,
+            self.state.rtl,
+            self.embedded.is_some() && !self.state.child,
+        );
         if self.state.child {
             if wide {
                 c.canvas.fill_rect(at(183., 36., 1., 324.), RULE);
@@ -696,8 +697,6 @@ impl ReaderLayout {
                 // Setup has no margin section or divider.
             } else if wide {
                 c.canvas.fill_rect(at(223., 36., 1., 262.), RULE);
-                let text = format!("{} margins · {} mm", ["Top", "Bottom", "Side"][self.state.margin], self.value());
-                label(&mut c, &text, at(8., 244., 208., 20.), 12., INK);
             } else {
                 c.canvas.fill_rect(at(0., 228., 360., 1.), DIVIDER);
             }
@@ -748,9 +747,7 @@ impl ReaderLayout {
                         );
                     }
                 }
-                if !wide {
-                    draw_margin_diagram(&mut c, at(18., 294., 116., 92.), self.state.margin);
-                }
+                draw_margin_diagram(&mut c, self.margin_diagram_rect(), self.state.margin);
                 let r = if wide { at(0., 298., 480., 62.) } else { at(0., 418., 360., 62.) };
                 c.canvas.fill_rect(Rect { h: t.hairline, ..r }, DIVIDER);
                 label(
