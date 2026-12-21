@@ -596,6 +596,58 @@ echo "==> launcher tests in ${W} with ${SH}"
 
 # --- Cases ---------------------------------------------------------------------
 
+# B1.1: bounded startup/handoff/recovery cases; no update/power-loss sweep.
+if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
+    begin "startup phase order and normal Exit"
+    fresh
+    launch
+    runs_are "0.1.0"
+    ui_restored_once
+    absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid"
+    timing_log="${R}/verso-redesign/verso-redesign.log"
+    sed -n 's/^launcher-startup: .* stage=\([^ ]*\) uptime_s=.*/\1/p' "$timing_log" >"${W}/startup-stages"
+    awk '
+      BEGIN { split("launcher-storage-entry launcher-private-entry handoff-complete framebuffer-save-enter framebuffer-save-ready pillow-disable-enter pillow-disable-ready stop-drawing-enter stop-drawing-ready prepare-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready prepare-ready environment-enter environment-ready run-admission-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready run-admission-ready app-spawn", expected, " "); n=32 }
+      { if ($0 != expected[NR]) bad=1 }
+      END { exit bad || NR != n }' "${W}/startup-stages" || fail "unexpected phase order: $(cat "${W}/startup-stages")"
+    cp "$timing_log" "${W}/startup-normal.log"
+
+    begin "unbound executable fails before app start and restores UI"
+    fresh
+    printf '\n# unbound\n' >>"${R}/verso-redesign/verso-redesign"
+    launch
+    runs_are ""
+    ui_restored_once
+    ! grep -q 'stage=app-spawn ' "${R}/verso-redesign/verso-redesign.log" || fail "unbound image reached app spawn"
+    absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid"
+
+    begin "failed app startup restores UI and releases locks"
+    fresh
+    echo fail >"${W}/default-0.1.0"
+    launch
+    runs_are "0.1.0"
+    ui_restored_once
+    grep -q 'stage=app-spawn ' "${R}/verso-redesign/verso-redesign.log" || fail "missing spawn boundary"
+    absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid"
+
+    begin "Library detaches and waits for SH Integration before pausing UI"
+    fresh
+    : >"${W}/sh-active"
+    launch_scriptlet || fail "entry failed"
+    sleep 0.3
+    [ ! -s "${W}/calls" ] || fail "paused before SH Integration returned"
+    rm -f "${W}/sh-active"
+    wait_scriptlet 1 || fail "entry did not finish"
+    runs_are "0.1.0"
+    ui_restored_once
+    grep -q 'launched from library (waited [1-9]' "${R}/verso-redesign/verso-redesign.log" || fail "no Home wait recorded"
+    cp "${R}/verso-redesign/verso-redesign.log" "${W}/startup-library.log"
+
+    echo "${CASES} focused startup cases, ${FAILED} failed"
+    [ "$FAILED" -eq 0 ]
+    exit $?
+fi
+
 begin "plain start"
 fresh
 launch

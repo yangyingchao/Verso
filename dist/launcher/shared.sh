@@ -147,25 +147,31 @@ image_hash() {
 # TMP is the launcher's trusted runtime area. Neither slot controls it.
 # Keep the verified copy alive for prelayout, Wi-Fi and framebuffer helpers.
 pin_image() {
+    startup_mark pin-enter
     [ -f "$1" ] && [ -x "$1" ] && no_links "$1" && no_links "$TMP" || return 1
     if [ -z "$PRIVATE_DIR" ]; then
         PRIVATE_DIR="$(mktemp -d "$TMP/writer.XXXXXXXX")" || return 1
     fi
     VERIFIED="$PRIVATE_DIR/verso-redesign"
+    startup_mark pin-copy-enter
     cp "$1" "$PRIVATE_DIR/new" && chmod 500 "$PRIVATE_DIR/new" || return 1
+    startup_mark pin-copy-ready
     digest="$(image_hash "$PRIVATE_DIR/new")" || return 1
+    startup_mark pin-private-hash-ready
     case "$DEVICE:$digest" in
         "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM") ;;
         *) return 1 ;;
     esac
     [ "$(image_hash "$1")" = "$digest" ] && mv -f "$PRIVATE_DIR/new" "$VERIFIED" || return 1
     PINNED_DIGEST="$digest"
+    startup_mark pin-ready
 }
 
 # First preflight locks this open file description. The shell retains it
 # through slot changes, child exit and restarts. The executable verifies the
 # device/inode, lock contention and effective namespace again on every entry.
 admit_image() {
+    startup_mark admission-enter
     activation_layout || { refuse_writer "unsupported launcher data root"; return 1; }
     pin_image "$1" || { refuse_writer "missing or unreviewed executable"; return 1; }
     if [ -z "$WRITER_OPEN" ]; then
@@ -177,8 +183,10 @@ admit_image() {
         exec 9>>"$writer_lock"
         WRITER_OPEN=yes
     fi
+    startup_mark admission-preflight-enter
     reply="$(cd "$APP_DIR" && "$VERIFIED" --check-writer 2>>"$LOG")" && [ "$reply" = writer-locked ] &&
         [ "$(image_hash "$1")" = "$digest" ] || { refuse_writer "ownership, data or executable changed"; return 1; }
+    startup_mark admission-ready
 }
 
 # Keep the original slot until journal cleanup. A cut after publication can
@@ -243,6 +251,19 @@ save_report() {
     [ -f "${APP_DIR}/tools/report.sh" ] || return
     REPORT_FILE="$(VERSO_STORAGE_ROOT="${ROOT}" sh "${APP_DIR}/tools/report.sh" report 2>>"${LOG}")"
     [ -n "${REPORT_FILE}" ] && log "saved problem report: ${REPORT_FILE}"
+}
+
+# Diagnostic boundaries only. Never supply time/readiness/admission authority.
+# /proc/uptime is monotonic and read with shell builtins; no per-mark date process.
+startup_mark() {
+    [ "${DEVICE}" = Kindle ] || return 0
+    vrd_startup_uptime=unavailable
+    if [ -r /proc/uptime ]; then
+        read -r vrd_startup_uptime vrd_startup_idle </proc/uptime || vrd_startup_uptime=unavailable
+    fi
+    case "$vrd_startup_uptime" in ''|*[!0-9.]*) vrd_startup_uptime=unavailable ;; esac
+    { printf 'launcher-startup: pid=%s stage=%s uptime_s=%s\n' "$$" "$1" "$vrd_startup_uptime" >>"${LOG}"; } 2>/dev/null || :
+    return 0
 }
 
 # Installed version string from installed.json, if present.
@@ -862,7 +883,9 @@ signal_name() {
 # Runs Verso until it exits; RC is its exit status. A version on trial
 # counts an attempt first (a power loss during it counts too).
 run_verso() {
+    startup_mark run-admission-enter
     admit_image "$APP_IMAGE" || { RC=1; return 1; }
+    startup_mark run-admission-ready
     ON_TRIAL=no
     rm -f "${STARTED}" "${HUNG}"
     if [ -f "${TRIAL}" ]; then
@@ -882,6 +905,7 @@ run_verso() {
     START_EPOCH="$(date +%s 2>/dev/null || echo 0)"
     log "starting Verso${VER:+ (${VER})}"
     VERSO_LOG_START="$(stat -c %s "${LOG}" 2>/dev/null || echo 0)"
+    startup_mark app-spawn
     "$VERIFIED" --run-writer >>"${LOG}" 2>&1 &
     VERSO_PID=$!
     if [ "${ON_TRIAL}" = yes ]; then

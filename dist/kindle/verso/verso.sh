@@ -71,6 +71,7 @@ WIFI_RESTORE="${TMP}/verso-wifi-restore"
 SCREENSAVER_MARKER="${TMP}/verso-screensaver-unloaded"
 
 # /mnt/us is a FUSE filesystem: run from a copy in /tmp.
+if [ "$0" = "$SELF" ]; then startup_mark launcher-private-entry; else startup_mark launcher-storage-entry; fi
 run_from_tmp "$@"
 
 take_lock || exit 0
@@ -415,6 +416,7 @@ case "${1:-}" in
     library | kual | kpm | deploy) log "launched from $1${WAITED}" ;;
     *) log "launched from an unknown source" ;;
 esac
+startup_mark handoff-complete
 note_last_session
 # Left by a passcode exit of a launch that was killed.
 rm -f "${REOPEN}"
@@ -426,9 +428,13 @@ log_active_app &
 # Pause the Kindle UI, the same way KOReader does on this firmware.
 # Each flag is set *before* acting, so an interruption can't skip its undo.
 log "pausing the Kindle UI"
+startup_mark framebuffer-save-enter
 save_screen
+startup_mark framebuffer-save-ready
 PILLOW_DISABLED=yes
+startup_mark pillow-disable-enter
 lipc-set-prop com.lab126.pillow disableEnablePillow disable  # status bar
+startup_mark pillow-disable-ready
 # Below 5.12.4 the framework draws the title bar's clock itself, every
 # minute, paused awesome or not: shrink its window to 1 px, while awesome
 # still runs to apply that. KOReader does the same, and not on 5.12.4 and
@@ -461,7 +467,9 @@ if [ -n "${FIRMWARE}" ] && [ "${FIRMWARE}" -lt 5012004 ] && [ -x "${APP_DIR}/bin
         echo "${TITLE_BAR_HEIGHT}" >"${TITLE_BAR_MARKER}" 2>/dev/null
     fi
 fi
+startup_mark stop-drawing-enter
 stop_drawing
+startup_mark stop-drawing-ready
 VOLUMD_STOPPED=yes
 killall -STOP volumd 2>/dev/null  # USB: keeps /mnt/us mounted if a cable is plugged in
 
@@ -471,6 +479,7 @@ killall -STOP volumd 2>/dev/null  # USB: keeps /mnt/us mounted if a cable is plu
 writer_message() {
     show_message "Verso cannot start safely." "Keep both versions and data." "Close other instances or" "restore a reviewed compatible" "installation offline."
 }
+startup_mark prepare-enter
 if ! prepare; then
     if [ -n "$REFUSED" ]; then writer_message; exit 1; fi
     log "the files of an update are in an unfinished state; not starting Verso"
@@ -480,8 +489,11 @@ if ! prepare; then
     exit 1
 fi
 
+startup_mark prepare-ready
 cd "${APP_DIR}" || exit 1
+startup_mark environment-enter
 log_env
+startup_mark environment-ready
 run_loop
 if [ -n "$REFUSED" ]; then writer_message; fi
 exit "${RC}"
