@@ -74,6 +74,19 @@ make_app() {
     printf '#!/bin/sh\n# Fake Verso %s (scripts/test-launcher.sh)\nV=%s\n' "$1" "$1"
     cat <<'EOF'
 T="${VERSO_TEST_DIR}"
+if [ "${1:-}" = "--check-launch-image" ]; then
+    # Only the private, authenticated test copy can perform the comparison.
+    case "$0" in "$VERSO_TMP"/writer.*/*) ;; *) exit 1 ;; esac
+    if ( : >&9 ) 2>/dev/null; then exit 1; fi
+    case "${VERSO_TEST_RACE:-}" in
+        early) printf 'changed' >>verso-redesign ;;
+        silent) exit 0 ;;
+        failed) echo image-matches; exit 1 ;;
+    esac
+    cmp -s "$0" ./verso-redesign || exit 1
+    echo image-matches
+    exit 0
+fi
 if [ "${1:-}" = "--check-writer" ]; then
     : >&9 || exit 1
     # Mutate disposable slots only during the simulated native preflight.
@@ -617,6 +630,50 @@ if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
       { if ($0 != expected[NR]) bad=1 }
       END { exit bad || NR != n }' "${W}/startup-stages" || fail "unexpected phase order: $(cat "${W}/startup-stages")"
     cp "$timing_log" "${W}/startup-normal.log"
+
+    # Change only the disposable bootstrap. The real ARM digest never
+    # comes from the environment, installation manifest or test executable.
+    buffered_fixture() {
+        fresh
+        fixture_hash="$(make_app 0.1.0 | shasum -a 256 | cut -d' ' -f1)"
+        sed "s/^BUFFERED_ARM=.*/BUFFERED_ARM=$fixture_hash/" "$W/launcher-1.sh" >"$R/verso-redesign/verso-redesign.sh"
+    }
+
+    begin "live checks bracket preflight only on the first ordinary launch"
+    buffered_fixture
+    echo restart >"$W/queue-0.1.0"
+    launch
+    runs_are "0.1.0 0.1.0"
+    ui_restored_once
+    awk '
+      /stage=live-compare-ready / { matches++ }
+      /stage=admission-preflight-enter / { if (++checks == 1 && matches != 1) bad=1 }
+      /stage=app-spawn / { if (matches != 2) bad=1 }
+      END { exit bad || checks != 2 || matches != 2 }' "$timing_log" || fail "incorrect live rechecks"
+
+    for race in early replace silent failed; do
+        begin "buffered check refuses $race"
+        buffered_fixture
+        (export VERSO_TEST_RACE="$race"; launch)
+        runs_are ""
+        ui_restored_once
+        grep -q 'Writer admission refused' "$timing_log" || fail "missing refusal"
+        ! grep -q 'stage=app-spawn ' "$timing_log" || fail "reached spawn"
+        comparisons=1
+        [ "$race" != replace ] || comparisons=2
+        [ "$(grep -c 'stage=live-compare-enter ' "$timing_log")" = "$comparisons" ] || fail "wrong boundary"
+        absent "$W/tmp/verso-launcher.lock" "$W/tmp/verso-launcher.pid"
+    done
+
+    begin "buffered-capable hand install keeps full live hashes"
+    buffered_fixture
+    mkdir -p "$U"
+    : >"$U/hand-install"
+    launch
+    runs_are "0.1.0"
+    ui_restored_once
+    ! grep -q 'stage=live-compare-enter ' "$timing_log" || fail "changed installation admission"
+    absent "$U/hand-install"
 
     begin "seen-version is idle and restart takes fresh admission"
     fresh
