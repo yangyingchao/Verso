@@ -74,6 +74,29 @@ SCREENSAVER_MARKER="${TMP}/verso-screensaver-unloaded"
 if [ "$0" = "$SELF" ]; then startup_mark launcher-private-entry; else startup_mark launcher-storage-entry; fi
 run_from_tmp "$@"
 
+# Home can accept the next tap while the previous launcher is still
+# restoring services and holding fd 9. Wait only for that specific restore,
+# never queue a launch behind a running reader or another startup. The
+# marker is advisory: only take_lock can grant ownership or recover a lock.
+wait_for_restore() {
+    [ -f "$LOCKFILE" ] && no_links "$LOCKFILE" || return 0
+    { IFS= read -r prior <"$LOCKFILE"; } 2>/dev/null || return 0
+    case "$prior" in ''|*[!0-9]*) return 0 ;; esac
+    restoring="$TMP/verso-launcher-$prior.owner.restoring"
+    no_links "$restoring" && [ "$restoring" -ef "$LOCKFILE" ] && launcher_alive "$prior" || return 0
+    startup_mark reopen-wait-enter
+    tries=0
+    while [ "$restoring" -ef "$LOCKFILE" ]; do
+        if [ "$tries" -ge 20 ]; then
+            startup_mark reopen-wait-timeout
+            return 0
+        fi
+        usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || break
+        tries=$((tries + 1))
+    done
+    startup_mark reopen-wait-end
+}
+case "${1:-}" in library-wait|library) wait_for_restore ;; esac
 take_lock || exit 0
 trap release_lock EXIT
 
@@ -99,8 +122,10 @@ fi
 home_returned() {
     ! pidof sh_integration_launcher >/dev/null 2>&1 || return 1
     active="$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)" || return 1
-    [ -n "$active" ] && [ "$active" != com.notmarek.shell_integration.launcher ] &&
-        ! pidof sh_integration_launcher >/dev/null 2>&1
+    case "${active#app://}" in
+        ''|com.notmarek.shell_integration.launcher|tech.hackerdude.shell_integration.launcher) return 1 ;;
+    esac
+    ! pidof sh_integration_launcher >/dev/null 2>&1
 }
 
 wait_for_home() {
@@ -273,6 +298,12 @@ restore() {
     trap - EXIT
     [ -n "${WATCHER}" ] && kill "${WATCHER}" 2>/dev/null
     log "restoring the Kindle UI"
+    restore_link=
+    if no_links "$OWNERFILE.restoring" && [ ! -e "$OWNERFILE.restoring" ] &&
+        ln "$OWNERFILE" "$OWNERFILE.restoring" 2>/dev/null; then
+        restore_link="$OWNERFILE.restoring"
+    fi
+    startup_mark restore-enter
     resume_drawing
     # Put back what was on screen before, so there's no flash of our UI
     # while the home screen loads.
@@ -313,11 +344,13 @@ restore() {
     fi
     restore_wifi
     finish_environment
+    startup_mark restore-complete
     log "done"
     # Last: a pending USB insertion may unmount /mnt/us immediately. Finish
     # all app storage access before handing it back to volumd.
     [ "${VOLUMD_STOPPED}" = yes ] && killall -CONT volumd 2>/dev/null
     release_lock
+    if [ -n "$restore_link" ]; then rm -f "$restore_link"; fi
 }
 
 # Stops the Kindle UI drawing over Verso (pillow is disabled separately).

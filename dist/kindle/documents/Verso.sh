@@ -25,6 +25,23 @@ fi
 
 ROOT="${VERSO_STORAGE_ROOT:-/mnt/us}"
 LAUNCHER="${ROOT}/verso-redesign/verso-redesign.sh"
+# Distinguish an invocation by SH_Integration from a detached launcher
+# start. Only append to an existing Redesign log without symlinks. Never wait for
+# a child or let a failed diagnostic prevent the launch.
+mark_request() {
+    entry_log="$ROOT/verso-redesign/verso-redesign.log"
+    case "$entry_log" in /*) ;; *) return 0 ;; esac
+    parent="$entry_log"
+    while [ -n "$parent" ]; do
+        [ ! -L "$parent" ] || return 0
+        parent="${parent%/*}"
+    done
+    [ -f "$entry_log" ] || return 0
+    up=unavailable
+    if [ -r /proc/uptime ]; then read -r up unused </proc/uptime || up=unavailable; fi
+    printf 'launcher-entry: pid=%s stage=request uptime_s=%s\n' "$$" "$up" >>"$entry_log"
+}
+mark_request 2>/dev/null || :
 [ -f "${LAUNCHER}" ] || exit 1
 
 SH="${VERSO_LAUNCHER_SHELL:-/bin/sh}"
@@ -45,10 +62,10 @@ setsid ${SH} -c '
     i=0
     while [ "$i" -lt 50 ]; do
         active="$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null || true)"
-        if ! pidof sh_integration_launcher >/dev/null 2>&1 &&
-            [ -n "$active" ] && [ "$active" != "com.notmarek.shell_integration.launcher" ]; then
-            break
-        fi
+        case "${active#app://}" in
+            ""|com.notmarek.shell_integration.launcher|tech.hackerdude.shell_integration.launcher) ;;
+            *) if ! pidof sh_integration_launcher >/dev/null 2>&1; then break; fi ;;
+        esac
         usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
         i=$((i + 1))
     done

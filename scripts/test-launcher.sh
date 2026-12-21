@@ -194,7 +194,9 @@ EOF
     cat >"${B}/lipc-get-prop" <<'EOF'
 #!/bin/sh
 if [ "$1" = "com.lab126.appmgrd" ] && [ "$2" = "activeApp" ]; then
-    if [ -f "${VERSO_TEST_DIR}/sh-active" ]; then
+    if [ -s "${VERSO_TEST_DIR}/prop-activeApp" ]; then
+        cat "${VERSO_TEST_DIR}/prop-activeApp"
+    elif [ -f "${VERSO_TEST_DIR}/sh-active" ]; then
         echo com.notmarek.shell_integration.launcher
     else
         echo com.lab126.KPPMainApp
@@ -626,7 +628,7 @@ if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
     timing_log="${R}/verso-redesign/verso-redesign.log"
     sed -n 's/^launcher-startup: .* stage=\([^ ]*\) uptime_s=.*/\1/p' "$timing_log" >"${W}/startup-stages"
     awk '
-      BEGIN { n=split("launcher-storage-entry launcher-private-entry handoff-complete framebuffer-save-enter framebuffer-save-ready pillow-disable-enter pillow-disable-ready stop-drawing-enter stop-drawing-ready prepare-enter admission-deferred prepare-ready environment-enter environment-ready run-admission-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready run-admission-ready app-spawn", expected, " ") }
+      BEGIN { n=split("launcher-storage-entry launcher-private-entry handoff-complete framebuffer-save-enter framebuffer-save-ready pillow-disable-enter pillow-disable-ready stop-drawing-enter stop-drawing-ready prepare-enter admission-deferred prepare-ready environment-enter environment-ready run-admission-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready run-admission-ready app-spawn restore-enter restore-complete", expected, " ") }
       { if ($0 != expected[NR]) bad=1 }
       END { exit bad || NR != n }' "${W}/startup-stages" || fail "unexpected phase order: $(cat "${W}/startup-stages")"
     cp "$timing_log" "${W}/startup-normal.log"
@@ -694,6 +696,91 @@ if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
             compact_hash="$(shasum -a 256 "$image" | cut -d' ' -f1)"
             sed -i "s/^COMPACT_ARM=.*/COMPACT_ARM=$compact_hash/" "$R/verso-redesign/verso-redesign.sh"
         }
+
+        # Hold a restore just as Home becomes visible. Leave the genuine
+        # launcher lock, fd 9 and private directory in the previous session.
+        cp "$W/bin/lipc-set-prop" "$W/lipc-normal"
+        cat >>"$W/bin/lipc-set-prop" <<'EOF'
+if [ "$2" = start ] && [ "$3" = app://com.lab126.booklet.home ]; then
+    : >"$VERSO_TEST_DIR/at-home"
+    tick=0
+    while [ -f "$VERSO_TEST_DIR/hold-home" ] && [ "$tick" -lt 160 ]; do
+        sleep 0.04
+        tick=$((tick+1))
+    done
+fi
+EOF
+        wait_log_count() {
+            tick=0
+            while [ "$(grep -c "$1" "$timing_log")" -lt "$2" ] && [ "$tick" -lt 100 ]; do
+                sleep 0.04
+                tick=$((tick+1))
+            done
+            [ "$(grep -c "$1" "$timing_log")" -eq "$2" ] || fail "expected $2 of $1"
+        }
+        for reopen in once twice timeout; do
+            begin "Library reopen at Home during restore: $reopen"
+            compact_fixture
+            : >"$timing_log"
+            rm -f "$W/at-home"
+            : >"$W/hold-home"
+            launch_scriptlet || fail "first entry failed"
+            tick=0
+            while [ ! -e "$W/at-home" ] && [ "$tick" -lt 100 ]; do
+                sleep 0.04
+                tick=$((tick+1))
+            done
+            present "$W/at-home"
+            previous="$(cat "$W/tmp/verso-launcher.lock")"
+            launch_scriptlet || fail "reopen failed"
+            wait_log_count 'stage=reopen-wait-enter ' 1
+            wait_log_count '^launcher-entry: .* stage=request ' 2
+            if [ "$reopen" = twice ]; then
+                : >"$W/sh-active"
+                launch_scriptlet || fail "second reopen failed"
+                wait_log_count 'stage=reopen-wait-enter ' 2
+            elif [ "$reopen" = timeout ]; then
+                wait_log_count 'stage=reopen-wait-timeout ' 1
+                wait_log_count 'Verso is already running or' 1
+            fi
+            [ "$(cat "$W/tmp/verso-launcher.lock")" = "$previous" ] || fail "displaced restore"
+            runs_are "0.1.0"
+            wait_log_count 'stage=home-wait-enter ' 1
+            rm "$W/hold-home"
+            if [ "$reopen" = twice ]; then
+                wait_log_count 'Verso is already running or' 1
+                rm "$W/sh-active"
+            fi
+            if [ "$reopen" = timeout ]; then
+                wait_scriptlet 1 || fail "timed out request left a launcher"
+                runs_are "0.1.0"
+                ui_restored_once
+            else
+                wait_scriptlet 2 || fail "lost reopen"
+                runs_are "0.1.0 0.1.0"
+                wait_log_count 'stage=restore-complete ' 2
+                wait_log_count 'stage=admission-ready ' 2
+                [ "$(grep -c 'appmgrd start' "$W/calls")" = 2 ] || fail "wrong Home restores"
+            fi
+            [ -z "$(ls "$W/tmp"/*.restoring 2>/dev/null)" ] || fail "leaked restore link"
+        done
+        mv "$W/lipc-normal" "$W/bin/lipc-set-prop"
+        rm -f "$W/at-home"
+
+        begin "active Integration service without pidof keeps UI and rejects duplicate entry"
+        compact_fixture
+        : >"$timing_log"
+        echo app://tech.hackerdude.shell_integration.launcher >"$W/prop-activeApp"
+        launch_scriptlet || fail "entry failed"
+        wait_log_count 'stage=library-copy-ready ' 1
+        launch_scriptlet || fail "duplicate entry failed"
+        wait_log_count 'Verso is already running or' 1
+        ! grep -q 'stage=reopen-wait-enter ' "$timing_log" || fail "queued duplicate behind startup"
+        [ ! -s "$W/calls" ] || fail "early UI handoff"
+        rm "$W/prop-activeApp"
+        wait_scriptlet 1 || fail "Home did not release entry"
+        runs_are "0.1.0"
+        ui_restored_once
 
         # Hold Home in the fake SH_Integration process until the private
         # copy is complete. No UI, app, lock fd or data access may get ahead.
