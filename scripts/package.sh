@@ -66,7 +66,9 @@ if [ "$BUILD" = 1 ]; then
     if [ "$KOBO" = 1 ]; then
         cargo kobo-build --locked
     else
-        cargo kindle-build --locked
+        # Reduce bytes copied and verified at startup on Kindle. Only the
+        # application crate changes. Retain the renderer/codec optimizations.
+        cargo kindle-build --locked --config 'profile.release.package.verso.opt-level="s"'
         # Separate feature resolution keeps this trusted utility reproducible.
         cargo zigbuild --locked --release -p verso-pin --target armv7-unknown-linux-musleabihf
     fi
