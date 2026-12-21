@@ -63,7 +63,13 @@ RELEASED="${VERSO_RELEASED:-$(date -u +%F)}"
 
 if [ "$BUILD" = 1 ]; then
     echo "==> building"
-    if [ "$KOBO" = 1 ]; then cargo kobo-build --locked; else cargo kindle-build --locked; fi
+    if [ "$KOBO" = 1 ]; then
+        cargo kobo-build --locked
+    else
+        cargo kindle-build --locked
+        # Separate feature resolution keeps this trusted utility reproducible.
+        cargo zigbuild --locked --release -p verso-pin --target armv7-unknown-linux-musleabihf
+    fi
     if [ "$KOBO" = 1 ]; then scripts/build-ssh.sh --kobo; else scripts/build-ssh.sh; fi
     scripts/build-wordforms.sh
 fi

@@ -121,6 +121,9 @@ PPW5_REFINED_ARM=b7ebc214d936de8f3092bb82bf681bad302435ca749ee9dc263810b5ef13b48
 # Only this reviewed build implements the read-only self comparison.
 # PPW5 source 286f21a5.
 BUFFERED_ARM=d15e7a46f8d17a9128b29f4d166c30f9b59261696f7e589872d8c0a7913f28be
+# Separate trusted bootstrap tool (verso-pin 1b8539a6), never an app identity.
+PIN_TOOL_SHA256=6e2f2bf6eea7dd8a8c71cd0ea847c6e97138e7b3db9ac0796386b6bcc2179857
+PIN_TOOL="$APP_DIR/tools/vrd-pin"
 APP_IMAGE="$APP_DIR/verso-redesign"
 BACKUP_IMAGE="$PREVIOUS/files/verso-redesign/verso-redesign"
 STAGE_IMAGE="$STAGED/app/verso-redesign"
@@ -167,6 +170,24 @@ live_image_matches() {
     fi
 }
 
+# The helper is outside the application slots. Authenticate its private
+# copy before execution. It produces only a candidate digest, never authority.
+# A failed helper or mismatched comparison must not retry on another path.
+parallel_pin() {
+    startup_mark pin-tool-enter
+    [ -f "$PIN_TOOL" ] && [ -x "$PIN_TOOL" ] && no_links "$PIN_TOOL" &&
+        no_links "$PRIVATE_DIR/pin" && no_links "$PRIVATE_DIR/new" &&
+        cp "$PIN_TOOL" "$PRIVATE_DIR/pin" && chmod 500 "$PRIVATE_DIR/pin" &&
+        [ "$(image_hash "$PRIVATE_DIR/pin")" = "$PIN_TOOL_SHA256" ] &&
+        [ "$(image_hash "$PIN_TOOL")" = "$PIN_TOOL_SHA256" ] || return 1
+    startup_mark pin-tool-ready
+    startup_mark parallel-pin-enter
+    digest="$(cd "$PRIVATE_DIR" && ./pin "$APP_IMAGE" 9>&- 2>>"$LOG")" || return 1
+    [ -f "$PRIVATE_DIR/new" ] && [ -x "$PRIVATE_DIR/new" ] && no_links "$PRIVATE_DIR/new" &&
+        [ -f "$APP_IMAGE" ] && [ -x "$APP_IMAGE" ] && no_links "$APP_IMAGE" || return 1
+    startup_mark parallel-pin-ready
+}
+
 # TMP is the launcher's trusted runtime area. Neither slot controls it.
 # Keep the verified copy alive for prelayout, Wi-Fi and framebuffer helpers.
 pin_image() {
@@ -176,16 +197,31 @@ pin_image() {
         PRIVATE_DIR="$(mktemp -d "$TMP/writer.XXXXXXXX")" || return 1
     fi
     VERIFIED="$PRIVATE_DIR/verso-redesign"
-    startup_mark pin-copy-enter
-    cp "$1" "$PRIVATE_DIR/new" && chmod 500 "$PRIVATE_DIR/new" || return 1
-    startup_mark pin-copy-ready
-    digest="$(image_hash "$PRIVATE_DIR/new")" || return 1
-    startup_mark pin-private-hash-ready
+    # Older installations without the tool, restarts and all activation
+    # or recovery paths use the original sequential checks.
+    compared=
+    if [ "$DEVICE" = Kindle ] && [ "$DEFERRED_ADMISSION" = yes ] &&
+        [ "$1" = "$APP_IMAGE" ] && [ -z "$WRITER_OPEN" ] &&
+        { [ -e "$PIN_TOOL" ] || [ -L "$PIN_TOOL" ]; }; then
+        parallel_pin || return 1
+        compared=yes
+    else
+        startup_mark pin-copy-enter
+        cp "$1" "$PRIVATE_DIR/new" && chmod 500 "$PRIVATE_DIR/new" || return 1
+        startup_mark pin-copy-ready
+        digest="$(image_hash "$PRIVATE_DIR/new")" || return 1
+        startup_mark pin-private-hash-ready
+    fi
     case "$DEVICE:$digest" in
         "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM") ;;
         *) return 1 ;;
     esac
-    live_image_matches "$1" "$PRIVATE_DIR/new" && mv -f "$PRIVATE_DIR/new" "$VERIFIED" || return 1
+    # Only the first live comparison for the buffered app was performed
+    # alongside the private SHA-256. Keep every legacy live hash as well.
+    if [ -z "$compared" ] || [ "$digest" != "$BUFFERED_ARM" ]; then
+        live_image_matches "$1" "$PRIVATE_DIR/new" || return 1
+    fi
+    mv -f "$PRIVATE_DIR/new" "$VERIFIED" || return 1
     PINNED_DIGEST="$digest"
     startup_mark pin-ready
 }

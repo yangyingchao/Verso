@@ -31,9 +31,9 @@ assert len(restart) == 2 and len(restart[0]['events']) == 3
 assert restart[1]['post_handoff_s'] is None
 print('PASS: measured/missing/reversed clock, historical input, exit probe and restart parsing')
 
-# Keep the first optimized bootstrap as the pre-comparison baseline.
+# Keep the installed buffered bootstrap as the baseline.
 def installed_source(name):
-    return subprocess.check_output(['git', '-C', str(ROOT), 'show', 'f6a2aa19:' + name], text=True)
+    return subprocess.check_output(['git', '-C', str(ROOT), 'show', 'f0fdcc52:' + name], text=True)
 
 
 name = 'dist/kindle/verso/verso.sh'
@@ -41,21 +41,24 @@ assert (ROOT / name).read_text() == installed_source(name)
 name = 'dist/launcher/shared.sh'
 installed = installed_source(name)
 current = (ROOT / name).read_text()
-# Apart from the single additional literal and the two live checks, preserve
-# the private hash, lock handoff, positive preflight reply and recovery logic.
-normalized = current.replace(' | "Kindle:$BUFFERED_ARM"', '')
-for private in ['$PRIVATE_DIR/new', '$VERIFIED']:
-    check = f'live_image_matches "$1" "{private}"'
-    assert current.count(check) == 1
-    normalized = normalized.replace(check, '[ "$(image_hash "$1")" = "$digest" ]')
-for fn in ['image_hash', 'pin_image', 'admit_image', 'release_lock', 'prepare', 'run_verso']:
+# The helper has its own bootstrap identity, never an application identity.
+for fn in ['image_hash', 'live_image_matches', 'admit_image', 'release_lock', 'prepare', 'run_verso']:
     pattern = rf'^{fn}\(\) \{{.*?^\}}'
-    assert re.search(pattern, normalized, re.M | re.S)[0] == re.search(pattern, installed, re.M | re.S)[0], fn
+    assert re.search(pattern, current, re.M | re.S)[0] == re.search(pattern, installed, re.M | re.S)[0], fn
+allowlist = r'case "\$DEVICE:\$digest" in.*?esac'
+assert re.findall(allowlist, current, re.S) == re.findall(allowlist, installed, re.S) != []
 literals = re.findall(r'^\w+_ARM=.*$', current, re.M)
-assert literals[:-1] == re.findall(r'^\w+_ARM=.*$', installed, re.M)
-assert re.fullmatch(r'BUFFERED_ARM=[0-9a-f]{64}', literals[-1])
+assert literals == re.findall(r'^\w+_ARM=.*$', installed, re.M)
+assert all(re.fullmatch(r'\w+_ARM=[0-9a-f]{64}', line) for line in literals)
 assert len(set(line.split('=')[1] for line in literals)) == len(literals)
-print('PASS: preserved legacy pins, private hash, preflight, locks and original launch flow')
+assert current.count('live_image_matches "$1" "$PRIVATE_DIR/new"') == 1
+assert current.count('live_image_matches "$1" "$VERIFIED"') == 1
+assert current.count('digest="$(image_hash "$PRIVATE_DIR/new")" || return 1') == 1
+tool = re.findall(r'^PIN_TOOL_SHA256=([0-9a-f]{64})$', current, re.M)
+assert len(tool) == 1 and tool[0] not in [line.split('=')[1] for line in literals]
+assert current.index('image_hash "$PRIVATE_DIR/pin"') < current.index('./pin "$APP_IMAGE"')
+assert current.index('image_hash "$PIN_TOOL"') < current.index('./pin "$APP_IMAGE"')
+print('PASS: preserved app identities, verified separate helper, preflight, locks and launch flow')
 
 with tempfile.TemporaryDirectory(prefix='vrd-startup-log-', dir='/private/tmp') as work:
     result = subprocess.run(['/bin/sh', '-c', 'ROOT=$1; TMP=$1; DEVICE=Kindle; . "$2"; LOG=$1; startup_mark probe; printf ok', 'test', work, str(ROOT / 'dist/launcher/shared.sh')], capture_output=True, text=True)

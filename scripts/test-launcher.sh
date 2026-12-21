@@ -675,6 +675,62 @@ if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
     ! grep -q 'stage=live-compare-enter ' "$timing_log" || fail "changed installation admission"
     absent "$U/hand-install"
 
+    # Only the disposable bootstrap accepts the host-built helper.
+    if [ -n "${VERSO_TEST_PIN_TOOL:-}" ]; then
+        tool="$R/verso-redesign/tools/vrd-pin"
+        tool_hash="$(shasum -a 256 "$VERSO_TEST_PIN_TOOL" | cut -d' ' -f1)"
+        pin_fixture() {
+            buffered_fixture
+            mkdir -p "$(dirname "$tool")"
+            cp "$VERSO_TEST_PIN_TOOL" "$tool"
+            sed -i "s/^PIN_TOOL_SHA256=.*/PIN_TOOL_SHA256=$tool_hash/" "$R/verso-redesign/verso-redesign.sh"
+        }
+
+        begin "authenticated helper once, post-lock recheck, sequential restart"
+        pin_fixture
+        echo restart >"$W/queue-0.1.0"
+        launch
+        runs_are "0.1.0 0.1.0"
+        ui_restored_once
+        awk '
+          /stage=parallel-pin-ready / { pins++ }
+          /stage=pin-copy-enter / { copies++ }
+          /stage=admission-preflight-enter / { if (++checks == 1 && (pins != 1 || matches)) bad=1 }
+          /stage=live-compare-ready / { matches++ }
+          /stage=app-spawn / { if (matches != 1 || pins != 1) bad=1 }
+          END { exit bad || checks != 2 || copies != 1 || matches != 1 || pins != 1 }' "$timing_log" || fail "incorrect pin or restart"
+
+        for race in tamper redirect unlisted replace journal silent failed; do
+            begin "parallel pin refuses $race and restores UI"
+            pin_fixture
+            case "$race" in
+                tamper) printf '#!/bin/sh\ntouch "$VERSO_TEST_DIR/untrusted"\n' >"$tool" ;;
+                redirect) rm "$tool"; ln -s "$VERSO_TEST_PIN_TOOL" "$tool" ;;
+                unlisted) printf '\n# changed\n' >>"$R/verso-redesign/verso-redesign" ;;
+            esac
+            (export VERSO_TEST_RACE="$race"; launch)
+            runs_are ""
+            ui_restored_once
+            absent "$W/untrusted" "$W/tmp/verso-launcher.lock" "$W/tmp/verso-launcher.pid"
+            grep -q 'Writer admission refused' "$timing_log" || fail "missing refusal"
+            ! grep -Eq 'stage=(pin-copy-enter|app-spawn) ' "$timing_log" || fail "retried or reached spawn"
+            case "$race" in
+                tamper|redirect|unlisted) ! grep -q 'stage=admission-preflight-enter ' "$timing_log" || fail "reached preflight" ;;
+                journal) present "$U/journal-install" ;;
+            esac
+        done
+
+        begin "hand install keeps sequential checks even with the helper"
+        pin_fixture
+        mkdir -p "$U"
+        : >"$U/hand-install"
+        launch
+        runs_are "0.1.0"
+        ui_restored_once
+        ! grep -q 'stage=pin-tool-enter ' "$timing_log" || fail "changed installation admission"
+        absent "$U/hand-install"
+    fi
+
     begin "seen-version is idle and restart takes fresh admission"
     fresh
     mkdir -p "$U"
@@ -796,7 +852,7 @@ if [ -n "${VERSO_TEST_AUTHORITY:-}" ]; then
             [ -f "$U/staged/staged.json" ] || fail "lost stage"
         done
     done
-    for target in verso-redesign/verso-redesign.sh verso-redesign/bin/helper verso-redesign/tools/report.sh \
+    for target in verso-redesign/verso-redesign.sh verso-redesign/bin/helper verso-redesign/tools/report.sh verso-redesign/tools/vrd-pin \
         'documents/Verso Redesign.sh' extensions/verso-redesign/menu.json nm/verso-redesign kfmon/config/verso-redesign.ini; do
         for owner in staged install rollback; do
             begin "protected bootstrap $target against $owner"

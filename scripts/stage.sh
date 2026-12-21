@@ -151,6 +151,20 @@ else
     copy kual dist/kindle/extensions/verso/menu.json
     copy scriptlet dist/kindle/documents/Verso.sh "Verso Redesign.sh"
     copy tools "$BIN/verso-titlebar" vrd-titlebar
+    if [ "$PROFILE" = release ]; then
+        copy launcher "$BIN/verso-pin" tools/vrd-pin
+        chmod 755 "$STAGE/launcher/tools/vrd-pin"
+        check_kindle_elf "$STAGE/launcher/tools/vrd-pin"
+        python3 -I - "$STAGE/launcher/tools/vrd-pin" "$STAGE/launcher/verso-redesign.sh" <<'PYTHON'
+import hashlib
+from pathlib import Path
+import sys
+
+digest = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
+if "PIN_TOOL_SHA256=" + digest not in Path(sys.argv[2]).read_text().splitlines():
+    sys.exit("stage.sh: verso-pin does not match the trusted bootstrap")
+PYTHON
+    fi
     check_kindle_elf "$BIN/verso" "$BIN/verso-mdns" "$BIN/verso-titlebar"
 fi
 check_kindle_elf "$SSH/dropbear" "$SSH/sftp-server"
