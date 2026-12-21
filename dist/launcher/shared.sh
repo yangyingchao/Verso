@@ -116,6 +116,8 @@ D7_ARM=de614a084b799c4859d8bd3107896fc9e4725ada3a960549f9b371235ba72822
 SHARED_BOOKS_ARM=7c8f951210a74723251b97b05e01fd8e06019f845c05625f98d63d33f43b707f
 # Explicit configured-library Web Books writes, source 51849f86.
 WEB_BOOKS_ARM=4d525a19136695507c9aabb5bbde032906927ab96972fc088567e7f3dca58312
+# Owner-authorized fresh PPW5 B1–B4 + scoped Web Books, source a6d08838.
+PPW5_REFINED_ARM=b7ebc214d936de8f3092bb82bf681bad302435ca749ee9dc263810b5ef13b48f
 APP_IMAGE="$APP_DIR/verso-redesign"
 BACKUP_IMAGE="$PREVIOUS/files/verso-redesign/verso-redesign"
 STAGE_IMAGE="$STAGED/app/verso-redesign"
@@ -159,7 +161,7 @@ pin_image() {
     digest="$(image_hash "$PRIVATE_DIR/new")" || return 1
     startup_mark pin-private-hash-ready
     case "$DEVICE:$digest" in
-        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM") ;;
+        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM") ;;
         *) return 1 ;;
     esac
     [ "$(image_hash "$1")" = "$digest" ] && mv -f "$PRIVATE_DIR/new" "$VERIFIED" || return 1
