@@ -117,14 +117,20 @@ if [ "${POWER_STATE}" != "active" ]; then
     exit 1
 fi
 # verso-library-home-gate-v1
+# Both generations of SH_Integration may report their app ID as a URI.
+integration_app() {
+    case "${1#app://}" in
+        com.notmarek.shell_integration.launcher|tech.hackerdude.shell_integration.launcher) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # This worker reads UI state only. If SH_Integration still owns the screen
 # there is no need for a synchronous LIPC query on that iteration.
 home_returned() {
     ! pidof sh_integration_launcher >/dev/null 2>&1 || return 1
     active="$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)" || return 1
-    case "${active#app://}" in
-        ''|com.notmarek.shell_integration.launcher|tech.hackerdude.shell_integration.launcher) return 1 ;;
-    esac
+    [ -n "${active#app://}" ] && ! integration_app "$active" || return 1
     ! pidof sh_integration_launcher >/dev/null 2>&1
 }
 
@@ -199,6 +205,8 @@ if [ "${1:-}" = library-wait ]; then
 fi
 echo $$ >"${PIDFILE}"
 
+LAUNCH_ORIGIN="${1:-}"
+RC=
 AWESOME_STOPPED=no
 STATUS_STOPPED=no
 VOLUMD_STOPPED=no
@@ -292,6 +300,17 @@ restore_wifi() {
     log "restored Wi-Fi to its launch state (wirelessEnable ${wireless}, wifid ${wifi})"
 }
 
+# A tap as the Library comes back can start another scriptlet before our
+# Home command. Only yield on a normal Library exit with both a live
+# integration process and its foreground app ID. The next launcher still
+# has to acquire the lock and confirm Home independently.
+library_reopening() {
+    [ "$LAUNCH_ORIGIN" = library ] && [ "${RC:-}" = 0 ] || return 1
+    pidof sh_integration_launcher >/dev/null 2>&1 || return 1
+    foreground="$(lipc-get-prop com.lab126.appmgrd activeApp 2>/dev/null)" || return 1
+    integration_app "$foreground" && pidof sh_integration_launcher >/dev/null 2>&1
+}
+
 restore() {
     # Nothing may interrupt this.
     trap '' INT TERM HUP USR1 USR2
@@ -304,15 +323,15 @@ restore() {
         restore_link="$OWNERFILE.restoring"
     fi
     startup_mark restore-enter
-    resume_drawing
-    # Put back what was on screen before, so there's no flash of our UI
-    # while the home screen loads.
-    if [ -f "${FB_DUMP}" ]; then
-        cat "${FB_DUMP}" >"${FB}" 2>/dev/null
-        rm -f "${FB_DUMP}"
-    fi
+    resume_drawing final
     [ "${PILLOW_DISABLED}" = yes ] && lipc-set-prop com.lab126.pillow disableEnablePillow enable
-    lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home
+    if library_reopening; then
+        startup_mark restore-library-active
+    elif lipc-set-prop com.lab126.appmgrd start app://com.lab126.booklet.home; then
+        startup_mark restore-home-requested
+    else
+        startup_mark restore-home-failed
+    fi
     # After awesome is back: it applies the change.
     if [ -n "${TITLE_BAR_HEIGHT}" ]; then
         if "${TITLE_BAR_TOOL}" restore "${TITLE_BAR_HEIGHT}" >>"${LOG}" 2>&1; then
@@ -386,6 +405,12 @@ resume_drawing() {
         rm -f "${SCREENSAVER_MARKER}"
     fi
     restore_framebuffer
+    # Restore saved pixels in the original mode, before either UI process
+    # can redraw. A passcode handoff must leave the snapshot for final exit.
+    if [ "${1:-}" = final ] && [ -f "${FB_DUMP}" ]; then
+        cat "${FB_DUMP}" >"${FB}" 2>/dev/null
+        rm -f "${FB_DUMP}"
+    fi
     [ "${STATUS_STOPPED}" = yes ] && killall -CONT JunoStatusBarDriver 2>/dev/null
     STATUS_STOPPED=no
     [ "${AWESOME_STOPPED}" = yes ] && killall -CONT awesome 2>/dev/null

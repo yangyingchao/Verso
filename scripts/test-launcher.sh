@@ -628,7 +628,7 @@ if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
     timing_log="${R}/verso-redesign/verso-redesign.log"
     sed -n 's/^launcher-startup: .* stage=\([^ ]*\) uptime_s=.*/\1/p' "$timing_log" >"${W}/startup-stages"
     awk '
-      BEGIN { n=split("launcher-storage-entry launcher-private-entry handoff-complete framebuffer-save-enter framebuffer-save-ready pillow-disable-enter pillow-disable-ready stop-drawing-enter stop-drawing-ready prepare-enter admission-deferred prepare-ready environment-enter environment-ready run-admission-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready run-admission-ready app-spawn restore-enter restore-complete", expected, " ") }
+      BEGIN { n=split("launcher-storage-entry launcher-private-entry handoff-complete framebuffer-save-enter framebuffer-save-ready pillow-disable-enter pillow-disable-ready stop-drawing-enter stop-drawing-ready prepare-enter admission-deferred prepare-ready environment-enter environment-ready run-admission-enter admission-enter pin-enter pin-copy-enter pin-copy-ready pin-private-hash-ready pin-ready admission-preflight-enter admission-ready run-admission-ready app-spawn restore-enter restore-home-requested restore-complete", expected, " ") }
       { if ($0 != expected[NR]) bad=1 }
       END { exit bad || NR != n }' "${W}/startup-stages" || fail "unexpected phase order: $(cat "${W}/startup-stages")"
     cp "$timing_log" "${W}/startup-normal.log"
@@ -1027,6 +1027,65 @@ EOF
     ui_restored_once
     grep -q 'stage=app-spawn ' "${R}/verso-redesign/verso-redesign.log" || fail "missing spawn boundary"
     absent "${W}/tmp/verso-launcher.lock" "${W}/tmp/verso-launcher.pid"
+
+    # Simulate the first firmware repaint and a new user action as soon
+    # as the window manager resumes. Saved pixels must already be in place.
+    cp "$W/bin/killall" "$W/normal-killall"
+    cat >>"$W/bin/killall" <<'EOF'
+if [ "$*" = "-CONT awesome" ]; then
+    test -f "$VERSO_TMP/verso-fb.dump" && echo "resume with pending snapshot" >>"$VERSO_TEST_DIR/calls"
+    printf fresh-redraw >"$VERSO_FB"
+    case "$(cat "$VERSO_TEST_DIR/handoff")" in
+        active|failed) : >"$VERSO_TEST_DIR/sh-active" ;;
+        uri)
+            : >"$VERSO_TEST_DIR/sh-active"
+            echo app://tech.hackerdude.shell_integration.launcher >"$VERSO_TEST_DIR/prop-activeApp" ;;
+        process)
+            : >"$VERSO_TEST_DIR/sh-active"
+            echo com.lab126.KPPMainApp >"$VERSO_TEST_DIR/prop-activeApp" ;;
+        id) echo com.notmarek.shell_integration.launcher >"$VERSO_TEST_DIR/prop-activeApp" ;;
+    esac
+fi
+EOF
+    for handoff in ordinary active uri process id failed; do
+        begin "Library repaint on resume: $handoff"
+        fresh
+        echo "$handoff" >"$W/handoff"
+        if [ "$handoff" = failed ]; then echo fail >"$W/default-0.1.0"; fi
+        launch_scriptlet || fail "Library launch failed"
+        wait_scriptlet 1 || fail "handoff stalled"
+        runs_are "0.1.0"
+        [ "$(cat "$W/fb")" = fresh-redraw ] || fail "overwrote fresh firmware pixels"
+        ! grep -q 'pending snapshot' "$W/calls" || fail "late snapshot restore"
+        grep -q 'disableEnablePillow enable' "$W/calls" || fail "Pillow left disabled"
+        grep -q 'killall -CONT volumd' "$W/calls" || fail "USB not restored"
+        absent "$W/tmp/verso-launcher.lock" "$W/tmp/verso-launcher.pid" "$W/tmp/verso-fb.dump"
+        case "$handoff" in
+            active|uri)
+                ! grep -q 'appmgrd start' "$W/calls" || fail "interrupted new foreground launch"
+                grep -q 'stage=restore-library-active ' "$timing_log" || fail "missing foreground observation"
+                # A second Library request must still wait for Home and go through admission.
+                launch_scriptlet || fail "reopen failed"
+                echo ordinary >"$W/handoff"
+                n=0
+                while [ "$(grep -c 'stage=home-wait-enter ' "$timing_log")" -lt 2 ] && [ "$n" -lt 60 ]; do
+                    sleep 0.04
+                    n=$((n+1))
+                done
+                [ "$n" -lt 60 ] || fail "reopen did not reach Home wait"
+                runs_are "0.1.0"
+                rm -f "$W/prop-activeApp" "$W/sh-active"
+                wait_scriptlet 2 || fail "reopen stalled"
+                runs_are "0.1.0 0.1.0"
+                [ "$(grep -c 'stage=admission-ready ' "$timing_log")" = 2 ] || fail "reopen skipped admission"
+                [ "$(grep -c 'appmgrd start' "$W/calls")" = 1 ] || fail "wrong number of Home requests" ;;
+            *)
+                ui_restored_once
+                grep -q 'stage=restore-home-requested ' "$timing_log" || fail "missing normal return" ;;
+        esac
+    done
+    mv "$W/normal-killall" "$W/bin/killall"
+    rm "$W/handoff"
 
     begin "Library detaches and waits for SH Integration before pausing UI"
     fresh
