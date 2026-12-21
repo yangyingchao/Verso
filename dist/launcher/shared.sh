@@ -118,9 +118,11 @@ SHARED_BOOKS_ARM=7c8f951210a74723251b97b05e01fd8e06019f845c05625f98d63d33f43b707
 WEB_BOOKS_ARM=4d525a19136695507c9aabb5bbde032906927ab96972fc088567e7f3dca58312
 # Owner-authorized fresh PPW5 B1–B4 + scoped Web Books, source a6d08838.
 PPW5_REFINED_ARM=b7ebc214d936de8f3092bb82bf681bad302435ca749ee9dc263810b5ef13b48f
-# Only this reviewed build implements the read-only self comparison.
+# These two reviewed builds implement the read-only self comparison.
 # PPW5 source 286f21a5.
 BUFFERED_ARM=d15e7a46f8d17a9128b29f4d166c30f9b59261696f7e589872d8c0a7913f28be
+# Same application sources, size-optimized application crate, 12c0d4d6.
+COMPACT_ARM=539ac12acafb1f464e1701d3bbff09e4a69ae8075dfb96b934dd71261f74caa2
 # Separate trusted bootstrap tool (verso-pin 1b8539a6), never an app identity.
 PIN_TOOL_SHA256=6e2f2bf6eea7dd8a8c71cd0ea847c6e97138e7b3db9ac0796386b6bcc2179857
 PIN_TOOL="$APP_DIR/tools/vrd-pin"
@@ -131,6 +133,7 @@ PRIVATE_DIR=
 VERIFIED=
 PINNED_DIGEST=
 WRITER_OPEN=
+ENV_WORKER=
 DEFERRED_ADMISSION=
 REFUSED=
 
@@ -153,13 +156,17 @@ image_hash() {
     printf '%s\n' "$sum"
 }
 
+supports_live_compare() {
+    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ]
+}
+
 # Called only after hashing the private copy and matching a literal above.
 # On the ordinary first launch, compare the live image byte-for-byte with
 # that copy, before and after writer preflight. Never execute the live file.
 # All older builds, restarts and slot operations keep the two live hashes.
 live_image_matches() {
     if [ "$DEVICE" = Kindle ] && [ "$DEFERRED_ADMISSION" = yes ] &&
-        [ "$1" = "$APP_IMAGE" ] && [ "$digest" = "$BUFFERED_ARM" ]; then
+        [ "$1" = "$APP_IMAGE" ] && supports_live_compare "$digest"; then
         [ -f "$1" ] && [ -x "$1" ] && no_links "$1" && no_links "$2" || return 1
         startup_mark live-compare-enter
         match_reply="$(cd "$APP_DIR" && "$2" --check-launch-image 9>&- 2>>"$LOG")" &&
@@ -213,17 +220,18 @@ pin_image() {
         startup_mark pin-private-hash-ready
     fi
     case "$DEVICE:$digest" in
-        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM") ;;
+        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM") ;;
         *) return 1 ;;
     esac
     # Only the first live comparison for the buffered app was performed
     # alongside the private SHA-256. Keep every legacy live hash as well.
-    if [ -z "$compared" ] || [ "$digest" != "$BUFFERED_ARM" ]; then
+    if [ -z "$compared" ] || ! supports_live_compare "$digest"; then
         live_image_matches "$1" "$PRIVATE_DIR/new" || return 1
     fi
     mv -f "$PRIVATE_DIR/new" "$VERIFIED" || return 1
     PINNED_DIGEST="$digest"
     startup_mark pin-ready
+    finish_environment
 }
 
 # First preflight locks this open file description. The shell retains it
@@ -338,6 +346,17 @@ installed_version() {
             }
         }
     ' "${APP_DIR}/installed.json" 2>/dev/null
+}
+
+# Diagnostic work never owns fd 9. Join before writer preflight and, on
+# early failure, before storage is released. Its result cannot admit a slot.
+finish_environment() {
+    if [ -n "$ENV_WORKER" ]; then
+        wait "$ENV_WORKER" || :
+        ENV_WORKER=
+        startup_mark environment-joined
+    fi
+    return 0
 }
 
 # Logs a single-line runtime environment stamp (model, firmware, kernel, host libc).

@@ -686,6 +686,76 @@ if [ -n "${VERSO_TEST_STARTUP:-}" ]; then
             sed -i "s/^PIN_TOOL_SHA256=.*/PIN_TOOL_SHA256=$tool_hash/" "$R/verso-redesign/verso-redesign.sh"
         }
 
+        # Bind a distinct image to the new literal in the disposable launcher.
+        compact_fixture() {
+            pin_fixture
+            image="$R/verso-redesign/verso-redesign"
+            printf '\n# compact fixture\n' >>"$image"
+            compact_hash="$(shasum -a 256 "$image" | cut -d' ' -f1)"
+            sed -i "s/^COMPACT_ARM=.*/COMPACT_ARM=$compact_hash/" "$R/verso-redesign/verso-redesign.sh"
+        }
+
+        begin "compact admission overlaps identity collection without lending fd 9"
+        compact_fixture
+        cat >"$R/verso-redesign/tools/collect-diagnostics.sh" <<'EOF'
+#!/bin/sh
+[ "$1" = --identity ] || exit 1
+if ( : >&9 ) 2>/dev/null; then exit 1; fi
+i=0
+while [ "$i" -lt 40 ]; do
+    grep -q 'stage=pin-enter ' verso-redesign.log && { echo "overlap observed"; exit 0; }
+    sleep 0.025
+    i=$((i+1))
+done
+exit 1
+EOF
+        launch
+        runs_are "0.1.0"
+        ui_restored_once
+        awk '
+          /stage=environment-enter / { started++ }
+          /stage=pin-enter / { if (!started) bad=1 }
+          /env: overlap observed/ { stamp++ }
+          /stage=parallel-pin-ready / { pinned++ }
+          /stage=environment-joined / { if (!stamp || !pinned) bad=1; joined++ }
+          /stage=admission-preflight-enter / { if (!joined) bad=1; checked++ }
+          /stage=live-compare-ready / { if (!checked) bad=1; matched++ }
+          /stage=app-spawn / { if (!matched) bad=1 }
+          END { exit bad || joined != 1 || checked != 1 || matched != 1 }' "$timing_log" || fail "incorrect diagnostic or lock order"
+
+        begin "compact diagnostic failure is non-fatal"
+        compact_fixture
+        printf '#!/bin/sh\n# --identity\nexit 5\n' >"$R/verso-redesign/tools/collect-diagnostics.sh"
+        launch
+        runs_are "0.1.0"
+        ui_restored_once
+        grep -q 'stage=environment-joined ' "$timing_log" || fail "unreaped diagnostic"
+
+        for race in replace journal; do
+            begin "compact launch refuses late $race"
+            compact_fixture
+            (export VERSO_TEST_RACE="$race"; launch)
+            runs_are ""
+            ui_restored_once
+            grep -q 'Writer admission refused' "$timing_log" || fail "missing refusal"
+            ! grep -q 'stage=app-spawn ' "$timing_log" || fail "late change reached spawn"
+            [ "$race" != journal ] || present "$U/journal-install"
+        done
+
+        begin "failed compact pin collects the diagnostic before USB restoration"
+        compact_fixture
+        printf '\n# invalidated\n' >>"$image"
+        printf '#!/bin/sh\n# --identity\nsleep 0.1\necho on-refusal\n' >"$R/verso-redesign/tools/collect-diagnostics.sh"
+        launch
+        runs_are ""
+        ui_restored_once
+        awk '
+          /env: on-refusal/ { stamp++ }
+          /stage=environment-joined / { if (!stamp) bad=1; joined++ }
+          /launcher: done/ { if (!joined) bad=1; done++ }
+          /stage=app-spawn / { bad=1 }
+          END { exit bad || joined != 1 || done != 1 }' "$timing_log" || fail "orphan diagnostic after refusal"
+
         begin "authenticated helper once, post-lock recheck, sequential restart"
         pin_fixture
         echo restart >"$W/queue-0.1.0"

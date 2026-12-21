@@ -235,6 +235,7 @@ restore() {
         log "closed port ${TRANSFER_PORT}, left open by Wi-Fi transfer"
     fi
     restore_wifi
+    finish_environment
     log "done"
     # Last: a pending USB insertion may unmount /mnt/us immediately. Finish
     # all app storage access before handing it back to volumd.
@@ -417,6 +418,17 @@ case "${1:-}" in
     *) log "launched from an unknown source" ;;
 esac
 startup_mark handoff-complete
+# Detached Library timings are diagnostics only. Keep caller text out of logs.
+if [ "${1:-}" = library ]; then
+    case "${3:-}" in
+        read|skip)
+            case "${4:-}:${5:-}:${6:-}" in
+                *[!0-9.:]*|:*|*::*|*:) ;;
+                *) { printf 'launcher-library: prefetch=%s begin_s=%s ready_s=%s joined_s=%s\n' \
+                       "$3" "$4" "$5" "$6" >>"$LOG"; } 2>/dev/null || : ;;
+            esac ;;
+    esac
+fi
 note_last_session
 # Left by a passcode exit of a launch that was killed.
 rm -f "${REOPEN}"
@@ -492,8 +504,15 @@ fi
 startup_mark prepare-ready
 cd "${APP_DIR}" || exit 1
 startup_mark environment-enter
-log_env
-startup_mark environment-ready
+if [ "$DEFERRED_ADMISSION" = yes ] && [ -f "$PIN_TOOL" ] && no_links "$PIN_TOOL"; then
+    # The trusted diagnostic collector only reads system identity. Run it
+    # alongside pinning, before the first writer lock is opened.
+    (trap - EXIT INT TERM HUP USR1 USR2; log_env) </dev/null 9>&- &
+    ENV_WORKER=$!
+else
+    log_env
+    startup_mark environment-ready
+fi
 run_loop
 if [ -n "$REFUSED" ]; then writer_message; fi
 exit "${RC}"
