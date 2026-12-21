@@ -33,6 +33,8 @@ pub(super) struct HomeView {
     pub stats_subtitle: String,
     /// Where Home's message goes, and the two ways to get books under it.
     pub prompt: Rect,
+    pub first_use_text: Rect,
+    pub first_use_body: Rect,
     pub transfer: Button,
     pub folders: Button,
     pub open_library: Button,
@@ -82,6 +84,8 @@ impl HomeView {
             stats_card_press: Press::default(),
             stats_subtitle: String::new(),
             prompt: Rect::default(),
+            first_use_text: Rect::default(),
+            first_use_body: Rect::default(),
             transfer: Button::new("Send books over Wi-Fi", ButtonKind::Primary).with_icon(Icon::Transfer),
             folders: Button::new("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
             open_library: Button::control("Open Library", ButtonKind::Primary).with_icon(Icon::Folder),
@@ -269,7 +273,11 @@ impl Books {
             super::browsing::dock_slot(self.screen, self.home_view.collection.bounds.total(), &t);
         self.place_books_shell(base);
         self.home_view.prompt = if landscape { v.rect(24., 70., 384., 210.) } else { v.rect(24., 70., 312., 320.) };
-        let action = if landscape { v.rect(64., 145., 280., 44.) } else { v.rect(40., 172., 280., 44.) };
+        let body = if landscape { v.rect(0., 45., 420., 315.) } else { v.rect(0., 45., 360., 390.) };
+        let group = Rect::centered(body.center(), t.px(280.), t.px(80.));
+        self.home_view.first_use_body = body;
+        self.home_view.first_use_text = Rect { h: t.px(24.), ..group };
+        let action = Rect::new(group.x, group.y + t.px(36.), group.w, t.px(44.));
         self.home_view.open_library.place_with_hit(action, action);
         self.home_view
             .transfer
@@ -604,7 +612,11 @@ impl Books {
         let t = cx.theme;
         if let Some(message) = self.home_message() {
             let area = self.home_view.prompt;
-            let text = Rect { h: area.h / 2, ..area };
+            let text = if message == HomeMessage::OpenLibrary {
+                self.home_view.first_use_text
+            } else {
+                Rect { h: area.h / 2, ..area }
+            };
             if message == HomeMessage::Finding {
                 self.scanning_dots.draw_notice(cx, "Finding your books", text);
             } else {

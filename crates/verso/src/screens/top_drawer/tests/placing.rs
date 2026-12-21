@@ -164,7 +164,7 @@ fn lighting_readings_can_arrive_in_stages_without_resetting_existing_levels() {
 
 #[test]
 fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
-    for (w, h) in [(360, 480), (480, 360)] {
+    for (w, h) in [(1236, 1648), (1648, 1236)] {
         let t = Theme::for_dpi(300);
         for dark in [false, true] {
             let mut d = TopDrawer::new(
@@ -183,6 +183,7 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
                 None,
                 Some(crate::platform::Battery { percent: 0, charging: false }),
                 Some(crate::platform::Battery { percent: 82, charging: true }),
+                Some(crate::platform::Battery { percent: 100, charging: false }),
             ] {
                 let mut canvas = Canvas::new(w as u32, h as u32);
                 canvas.fill(0x77);
@@ -193,6 +194,24 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
                 let outside = if w > h { Point::new(10, h / 2) } else { Point::new(w / 2, h - 10) };
                 assert_eq!(canvas.gray_data()[(outside.y * w + outside.x) as usize], 0x77);
                 let value = d.capture_state();
+                for field in ["battery_rect", "battery_value_rect"] {
+                    let r = value[field].as_array().unwrap();
+                    let (x, y, w, h) = (
+                        r[0].as_i64().unwrap() as i32,
+                        r[1].as_i64().unwrap() as i32,
+                        r[2].as_i64().unwrap() as i32,
+                        r[3].as_i64().unwrap() as i32,
+                    );
+                    let minimum = (y..y + h)
+                        .flat_map(|y| (x..x + w).map(move |x| (x, y)))
+                        .map(|(x, y)| canvas.gray_data()[(y * canvas.width() as i32 + x) as usize])
+                        .min();
+                    assert_eq!(
+                        minimum,
+                        Some(if battery.is_some() { INK } else { PAPER }),
+                        "known battery glyph/value use black; unavailable is not fabricated"
+                    );
+                }
                 let clock = value["clock"]["rect"].as_array().unwrap();
                 let (x, y, w, h) = (
                     clock[0].as_i64().unwrap() as i32,

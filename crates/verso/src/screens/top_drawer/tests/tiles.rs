@@ -165,19 +165,29 @@ fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner
         );
         tap_tile(&mut d, Tile::Orientation);
         assert!(d.rotation.auto.is_none());
-        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 176 });
+        assert_eq!(d.rect().h, if screen.w > screen.h { 261 } else { 176 });
         for (edge, to) in [
             (Edge::Right, Orientation::LandscapeFlipped),
             (Edge::Bottom, Orientation::PortraitFlipped),
             (Edge::Left, Orientation::Landscape),
         ] {
             let rect = d.rotation_arrow(edge).unwrap();
-            assert!(rect.w >= 80 && rect.h >= 88);
+            assert!(rect.w >= 44 && rect.h >= 44);
             assert!(d.rect().contains_rect(&rect));
             assert_eq!(tap(&mut d, rect.center()), Some(DrawerEvent::Orientation(to)));
         }
         d = d.with_auto_rotate(&t, Some(AutoRotate::All));
-        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 265 });
+        let targets = [Edge::Left, Edge::Bottom, Edge::Right].map(|e| d.rotation_arrow(e).unwrap());
+        for pair in targets.windows(2) {
+            if screen.w > screen.h {
+                assert_eq!(pair[0].x, pair[1].x);
+                assert!(pair[0].bottom() < pair[1].y);
+            } else {
+                assert_eq!(pair[0].y, pair[1].y);
+                assert!(pair[0].right() < pair[1].x);
+            }
+        }
+        assert_eq!(d.rect().h, if screen.w > screen.h { 343 } else { 265 });
         for mode in AutoRotate::ALL {
             let rect = d.auto_rotate_choice(mode).unwrap();
             assert_eq!(rect.h, 44);

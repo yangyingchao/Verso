@@ -149,9 +149,27 @@ pub(super) fn draw_configured(
             (a.h as f64 * r.h as f64 / screen.h as f64).round() as i32,
         )
     };
+    if let Some(which) = selected {
+        for (i, band) in bands.into_iter().enumerate().filter(|(i, _)| *i == which || which == 2 && *i == 3) {
+            if i >= 2 {
+                arrows(cx, Rect::new(band.x, band.center().y - t.px(4.), band.w, t.px(8.)));
+            } else {
+                let x = band.center().x;
+                cx.canvas.fill_rect(Rect::new(x, band.y, t.hairline, band.h), INK);
+                let size = t.px(7.).min(band.h).max(1);
+                for (y, icon) in [(band.y, Icon::ChevronUp), (band.bottom() - size, Icon::ChevronDown)] {
+                    cx.icon(icon, Rect::new(x - size / 2, y, size, size), size, INK);
+                }
+            }
+        }
+    }
     for (bar, area) in [(&layout.top, g.top_bar), (&layout.bottom, g.bottom_bar)] {
         if let Some(area) = area {
-            for (i, cell) in map(area).columns(3, 0).into_iter().enumerate() {
+            let area = map(area);
+            // Bars/progress occupy their own model bands. Clear dimension
+            // annotations behind them so page-count text stays readable.
+            cx.fill(area, PAPER);
+            for (i, cell) in area.columns(3, 0).into_iter().enumerate() {
                 if let Some(value) = bar.slots[i].and_then(|item| data.text(item)) {
                     cx.line(
                         &format!("{}{}", value.head, value.tail),
@@ -167,6 +185,7 @@ pub(super) fn draw_configured(
     }
     if let Some(area) = g.progress_line {
         let area = map(area);
+        cx.fill(area, PAPER);
         let line = Rect::new(area.x, area.center().y, area.w, t.hairline);
         cx.fill(line, DIVIDER);
         let w = line.w * data.progress.min(10000) as i32 / 10000;
@@ -176,20 +195,6 @@ pub(super) fn draw_configured(
                 let offset = (line.w - t.hairline).max(0) * entry.page.min(data.pages) as i32 / data.pages as i32;
                 let x = if rtl { line.right() - t.hairline - offset } else { line.x + offset };
                 cx.fill(Rect::new(x, area.y, t.hairline, area.h), INK);
-            }
-        }
-    }
-    if let Some(which) = selected {
-        for (i, band) in bands.into_iter().enumerate().filter(|(i, _)| *i == which || which == 2 && *i == 3) {
-            if i >= 2 {
-                arrows(cx, Rect::new(band.x, band.center().y - t.px(4.), band.w, t.px(8.)));
-            } else {
-                let x = band.center().x;
-                cx.canvas.fill_rect(Rect::new(x, band.y, t.hairline, band.h), INK);
-                let size = t.px(7.).min(band.h).max(1);
-                for (y, icon) in [(band.y, Icon::ChevronUp), (band.bottom() - size, Icon::ChevronDown)] {
-                    cx.icon(icon, Rect::new(x - size / 2, y, size, size), size, INK);
-                }
             }
         }
     }
@@ -204,7 +209,18 @@ pub(super) fn draw_margin_diagram(
     data: &BarData,
     margin: usize,
 ) {
-    draw_configured(cx, r, screen, layout, data, Some(margin), false);
+    draw_configured(cx, page_frame(r, screen), screen, layout, data, Some(margin), false);
+}
+
+/// Keep the physical page ratio inside the existing illustration allocation.
+/// In particular, the portrait margin inset is not itself a landscape page.
+pub(super) fn page_frame(area: Rect, screen: Rect) -> Rect {
+    let (w, h) = if area.w * screen.h <= area.h * screen.w {
+        (area.w, area.w * screen.h / screen.w)
+    } else {
+        (area.h * screen.w / screen.h, area.h)
+    };
+    Rect::centered(area.center(), w, h)
 }
 fn arrows(cx: &mut DrawCx, r: Rect) {
     let t = cx.theme;

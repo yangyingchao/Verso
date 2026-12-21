@@ -79,6 +79,11 @@ pub(super) fn dock_slot(screen: Rect, pages: Option<usize>, t: &Theme) -> Rect {
 }
 
 impl Books {
+    pub(super) fn draw_library_overflow(&self, cx: &mut DrawCx) {
+        self.browsing.overflow.draw(cx);
+        let r = self.browsing.overflow.rect().inset_xy(cx.theme.px(3.), cx.theme.px(3.));
+        cx.canvas.stroke_rounded_rect(r, cx.theme.px_f32(3.), cx.theme.px_f32(1.5), INK);
+    }
     pub(super) fn library_theme(&self, base: &Theme) -> Theme {
         let mut t = base.with_reference(ReferenceViewport::new(self.screen));
         t.small = t.text(TypeRole::Body).size(t.px_f32(10.));

@@ -220,7 +220,7 @@ impl Screen for Books {
                 if self.show_sort() {
                     self.sort_button.draw(cx);
                 }
-                self.browsing.overflow.draw(cx);
+                self.draw_library_overflow(cx);
             }
             if !self.is_home() && self.search.is_none() {
                 if !self.is_top_level() && (self.selection.is_none() || self.carrying()) {
@@ -261,7 +261,7 @@ impl Screen for Books {
                     self.sort_button.draw(cx);
                 }
                 if self.selection.is_none() || self.carrying() {
-                    self.browsing.overflow.draw(cx);
+                    self.draw_library_overflow(cx);
                 }
             }
             if self.is_home() {
@@ -479,7 +479,10 @@ impl Screen for Books {
                 | Overlay::SearchScope(menu),
             ) => menu.draw_adaptive(cx),
             Some(Overlay::Details(details)) => details.draw_book(cx, &self.store, &mut self.thumbnails),
-            Some(Overlay::TransferPrompt(prompt)) => prompt.draw(cx),
+            Some(Overlay::TransferPrompt(prompt)) => {
+                prompt.fit_transfer(self.screen, cx.theme, cx.text);
+                prompt.draw(cx);
+            }
             Some(Overlay::Synopsis(synopsis)) => synopsis.draw(cx),
             Some(Overlay::Confirm(confirm)) => confirm.draw(cx),
             Some(Overlay::Clash(clash)) => clash.draw(cx),
@@ -1042,7 +1045,7 @@ impl Screen for Books {
                 "actions":menu.items.iter().zip(menu.item_rects(&self.library_theme(&t))).map(|((icon,label),r)|serde_json::json!({"icon":icon.map(|i|format!("{i:?}")),"label":label,"rect":rect(r)})).collect::<Vec<_>>()});
         }
         if let Some(Overlay::TransferPrompt(prompt)) = &self.overlay {
-            state["transfer_prompt"] = serde_json::json!({"panel":rect(prompt.sheet.rect()),"start":rect(prompt.delete.hit_rect()),"cancel":rect(prompt.cancel.hit_rect())});
+            state["transfer_prompt"] = serde_json::json!({"panel":rect(prompt.sheet.rect()),"message":rect(prompt.text),"start":rect(prompt.delete.hit_rect()),"cancel":rect(prompt.cancel.hit_rect())});
         }
         if let Some(Overlay::SearchScope(menu)) = &self.overlay {
             state["scope_picker"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>()});
@@ -1057,6 +1060,7 @@ impl Screen for Books {
                 "visible": self.grid.cells().iter().map(|(i, r)| serde_json::json!({"id": self.books[*i].id, "cell": rect(*r), "cover": rect(self.cover_rect(*r, &t))})).collect::<Vec<_>>(),
                 "featured": self.featured_book().map(|b| serde_json::json!({"id": b.id, "title": b.metadata.title, "subtitle": b.metadata.subtitle, "author": b.metadata.authors, "full_metadata": self.full_book(&b.id).is_some(), "cover": rect(self.home_view.continue_cover)})),
                 "body": rect(self.home_view.shelf_body), "dots": rect(self.home_view.pagination.geometry.counter),
+                "first_use_body":rect(self.home_view.first_use_body),"first_use_text":rect(self.home_view.first_use_text),
                 "prompt": self.home_message().map(|m| m.text()), "complete": self.home.complete,
                 "reader_context": self.home_view.reading.as_ref().map(|r| serde_json::json!({"id":r.id,"chapter":r.chapter,"book":r.book,"chapter_values":r.chapter_values})),
                 "progress_hit": rect(self.home_view.progress_hit), "metadata_snapshot_books": self.pending.as_ref().map(|s| s.index.books.len()), "browsing_ready": self.browsing_ready, "index_books": self.index.books.len()

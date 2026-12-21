@@ -191,6 +191,7 @@ impl TopDrawer {
             "wifi_radio":self.net.wifi,"wifi_joined":self.net.wifi_joined,"wifi_auto":self.net.wifi_auto,"wifi_operation":self.net.wifi_operation,
             "quick_controls":self.quick_controls,"home":self.back.as_ref().map(|b|rect(b.rect())),"settings":rect(self.settings.rect()),
             "clock":{"rect":rect(clock),"value":self.clock},"battery_rect":rect(Rect::new(clock.right()+t.px(5.),s.y+t.px(15.),t.px(22.),t.px(14.))),
+            "battery_value_rect":rect(Rect::new(clock.right()+t.px(32.),s.y,t.px(32.),s.h)),
             "handle":rect(self.layout.handle),"sliders":self.layout.sliders.iter().map(|r|rect(*r)).collect::<Vec<_>>(),
             "light":self.light.as_ref().map(|s|s.value),"warmth":self.warmth.as_ref().map(|s|s.value),
             "tiles":self.tile_kinds().iter().zip(&self.layout.tiles).map(|(tile,r)|{

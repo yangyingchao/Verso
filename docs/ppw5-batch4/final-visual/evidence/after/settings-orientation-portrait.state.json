@@ -1,0 +1,111 @@
+{
+  "connection_recovery": null,
+  "drawer": null,
+  "focus": null,
+  "id": "orientation",
+  "notice_suspended": false,
+  "overlay": {
+    "orientation_choices": [
+      {
+        "label": "Portrait",
+        "rect": {
+          "h": 330,
+          "w": 549,
+          "x": 55,
+          "y": 178
+        },
+        "selected": true
+      },
+      {
+        "label": "Landscape",
+        "rect": {
+          "h": 330,
+          "w": 549,
+          "x": 631,
+          "y": 178
+        },
+        "selected": false
+      },
+      {
+        "label": "Portrait upside down",
+        "rect": {
+          "h": 330,
+          "w": 549,
+          "x": 55,
+          "y": 535
+        },
+        "selected": false
+      },
+      {
+        "label": "Landscape upside down",
+        "rect": {
+          "h": 330,
+          "w": 549,
+          "x": 631,
+          "y": 535
+        },
+        "selected": false
+      }
+    ]
+  },
+  "page": 1,
+  "pages": 1,
+  "pagination": {
+    "counter": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "expanded": false,
+    "first": 0,
+    "fit_error": null,
+    "list": {
+      "h": 1497,
+      "w": 1126,
+      "x": 55,
+      "y": 151
+    },
+    "next": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "page": 1,
+    "pages": 1,
+    "previous": {
+      "h": 0,
+      "w": 0,
+      "x": 0,
+      "y": 0
+    },
+    "row_fit_error": false
+  },
+  "picker": null,
+  "rows": [
+    {
+      "enabled": true,
+      "id": "orientation",
+      "label": "Orientation",
+      "note": "Choosing an orientation turns Auto-rotate off.",
+      "rect": {
+        "h": 742,
+        "w": 1126,
+        "x": 55,
+        "y": 151
+      },
+      "row": {
+        "h": 835,
+        "w": 1126,
+        "x": 55,
+        "y": 151
+      },
+      "value": null
+    }
+  ],
+  "screen": "settings-page",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

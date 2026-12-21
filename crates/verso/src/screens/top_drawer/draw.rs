@@ -158,6 +158,9 @@ impl TopDrawer {
         // Structural free edge is last so children cannot overwrite its pixels.
         if self.screen.w > self.screen.h {
             cx.fill(Rect::new(r.x, r.y, t.px(1.).max(1), r.h), INK);
+            if r.bottom() < self.screen.bottom() {
+                cx.fill(Rect::new(r.x, r.bottom() - t.px(1.).max(1), r.w, t.px(1.).max(1)), INK);
+            }
         } else {
             cx.fill(Rect::new(r.x, r.bottom() - t.px(1.).max(1), r.w, t.px(1.).max(1)), INK);
         }
@@ -165,7 +168,6 @@ impl TopDrawer {
 
     fn draw_status(&self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let colors = self.colors();
         let s = self.layout.status;
         if let Some(home) = &self.back {
             home.draw(cx);
@@ -187,11 +189,11 @@ impl TopDrawer {
         if let Some(battery) = cx.battery {
             let r = Rect::new(clock.right() + t.px(5.), s.y + t.px(15.), t.px(22.), t.px(14.));
             let body = Rect::new(r.x, r.y + t.px(2.), t.px(18.), t.px(10.));
-            cx.canvas.stroke_rounded_rect(body, t.px_f32(1.), t.px_f32(1.5), colors.secondary);
-            cx.fill(Rect::new(r.x + t.px(20.), r.y + t.px(5.), t.px(2.).max(1), t.px(4.)), colors.secondary);
+            cx.canvas.stroke_rounded_rect(body, t.px_f32(1.), t.px_f32(1.5), INK);
+            cx.fill(Rect::new(r.x + t.px(20.), r.y + t.px(5.), t.px(2.).max(1), t.px(4.)), INK);
             let fill = (t.px(14.) as f32 * battery.percent.min(100) as f32 / 100.).round() as i32;
             if fill > 0 {
-                cx.fill(Rect::new(r.x + t.px(2.), r.y + t.px(4.), fill, t.px(6.)), colors.secondary);
+                cx.fill(Rect::new(r.x + t.px(2.), r.y + t.px(4.), fill, t.px(6.)), INK);
             }
             if battery.charging {
                 let points = [(11., 2.), (7., 7.), (10., 7.), (8., 12.), (14., 5.), (11., 5.)]
@@ -201,6 +203,12 @@ impl TopDrawer {
                 cx.fill(Rect::new(r.x + t.px(6.), r.y + t.px(1.), t.px(9.), t.px(12.)), PAPER);
                 cx.canvas.fill_polygon(&points, INK);
             }
+            cx.line(
+                &format!("{}%", battery.percent.min(100)),
+                t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(Weight::Medium).tabular_numbers().gray(INK),
+                Rect::new(r.right() + t.px(5.), s.y, t.px(32.), s.h),
+                HAlign::Left,
+            );
         }
     }
 
@@ -267,48 +275,9 @@ impl TopDrawer {
     fn draw_reading_preview(&self, cx: &mut DrawCx, option: Rect, index: usize) {
         let t = cx.theme;
         let wide = self.screen.w > self.screen.h;
-        let (w, h) = (t.px(if wide { 76. } else { 72. }), t.px(if wide { 57. } else { 96. }));
-        let frame = Rect::centered(option.center(), w, h);
-        cx.fill(frame, PAPER);
-        cx.canvas.stroke_rounded_rect(frame, 0., t.px_f32(1.), INK);
-        let sideways = index != 1;
-        let (cw, ch) = if sideways { (h, w) } else { (w, h) };
-        let mut content = crate::gfx::Canvas::with_mode(cw as u32, ch as u32, crate::gfx::ColorMode::Gray8);
-        content.fill(PAPER);
-        let mut hints = Vec::new();
-        let mut preview = DrawCx::new(&mut content, cx.text, cx.icons, t, &mut hints);
-        preview.line(
-            "Aa",
-            t.text(TypeRole::ScreenTitle).size(t.px_f32(24.)).weight(Weight::SemiBold).gray(INK),
-            Rect::new(t.px(6.), t.px(6.), cw - t.px(12.), t.px(27.)),
-            HAlign::Left,
-        );
-        for (i, ratio) in [1., 0.73, 0.92, 0.61].into_iter().enumerate() {
-            preview.fill(
-                Rect::new(
-                    t.px(6.),
-                    t.px(36. + i as f32 * 4.),
-                    ((cw - t.px(12.)) as f32 * ratio).round() as i32,
-                    t.px(1.5).max(1),
-                ),
-                INK,
-            );
-        }
-        let mut src = vec![PAPER; (cw * ch) as usize];
-        content.copy_gray(Rect::new(0, 0, cw, ch), &mut src, cw as usize, false);
-        let mut turned = vec![PAPER; (w * h) as usize];
-        for y in 0..h {
-            for x in 0..w {
-                let (sx, sy) = match index {
-                    0 => (cw - 1 - y, x),
-                    1 => (cw - 1 - x, ch - 1 - y),
-                    _ => (y, ch - 1 - x),
-                };
-                turned[(y * w + x) as usize] = if src[(sy * cw + sx) as usize] < 128 { INK } else { PAPER };
-            }
-        }
-        cx.canvas.blit_gray(frame, &turned, w as usize);
-        cx.canvas.stroke_rounded_rect(frame, 0., t.px_f32(1.), INK);
+        let frame =
+            Rect::centered(option.center(), t.px(if wide { 76. } else { 72. }), t.px(if wide { 57. } else { 96. }));
+        crate::ui::widgets::reading_preview::draw(cx, frame, index + 1, 1., INK, PAPER);
     }
 
     fn draw_connections(&self, cx: &mut DrawCx) {

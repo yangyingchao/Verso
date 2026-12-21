@@ -141,26 +141,41 @@ impl Page for OrientationPage {
         }
         vec![Section::new(rows)]
     }
-    fn custom_height(&self, _: RowId, _: i32, t: &Theme, _: &mut TextRenderer) -> i32 {
-        t.px(104.)
+    fn custom_height(&self, _: RowId, width: i32, t: &Theme, _: &mut TextRenderer) -> i32 {
+        t.px(if width > t.px(360.) { 192. } else { 216. })
     }
     fn draw_custom(&mut self, _: RowId, rect: Rect, cx: &mut DrawCx) {
         let t = cx.theme;
         let labels = ["Portrait", "Landscape", "Portrait\nupside down", "Landscape\nupside down"];
         let gap = t.px(8.);
         let width = (rect.w - gap) / 2;
+        let wide = rect.w > t.px(360.);
+        let height = t.px(if wide { 84. } else { 96. });
         for (i, button) in self.choices.iter_mut().enumerate() {
             let r = Rect::new(
                 rect.x + i as i32 % 2 * (width + gap),
-                rect.y + t.px(8.) + i as i32 / 2 * (t.px(44.) + gap),
+                rect.y + t.px(8.) + i as i32 / 2 * (height + gap),
                 width,
-                t.px(44.),
+                height,
             );
             button.place_with_hit(r, r);
             button.selected = self.env.store.orientation() == ORIENTATIONS[i];
             button.draw(cx);
             let ink = if button.selected || button.is_pressed() { PAPER } else { INK };
-            cx.paragraph(labels[i], t.text(TypeRole::Label).gray(ink), r, HAlign::Center);
+            let scale = if wide { 0.375 } else { 0.5 };
+            let (w, h) = if ORIENTATIONS[i].is_landscape() { (96., 72.) } else { (72., 96.) };
+            let center = crate::geom::Point::new(r.center().x, r.y + t.px(if wide { 24. } else { 32. }));
+            let frame = Rect::centered(center, t.px(w * scale), t.px(h * scale));
+            crate::ui::widgets::reading_preview::draw(
+                cx,
+                frame,
+                if ORIENTATIONS[i].is_flipped() { 2 } else { 0 },
+                scale,
+                ink,
+                if ink == PAPER { INK } else { PAPER },
+            );
+            let label = Rect::new(r.x + t.px(6.), r.y + t.px(if wide { 46. } else { 60. }), r.w - t.px(12.), t.px(34.));
+            cx.paragraph(labels[i], t.text(TypeRole::Label).gray(ink), label, HAlign::Center);
         }
     }
     fn custom_pressed(&self) -> u32 {
@@ -222,14 +237,41 @@ mod tests {
                         .unwrap();
                     let t = Theme::for_dpi(300);
                     let mut page = SettingsPage::new(&t, screen, store.clone(), OrientationPage::new(env(&store)));
-                    draw(&mut page, &t, screen);
+                    let canvas = draw(&mut page, &t, screen);
                     let grid = &page.page.choices;
                     assert_eq!(grid[0].rect().y, grid[1].rect().y);
                     assert_eq!(grid[2].rect().y, grid[3].rect().y);
                     assert!(grid[0].rect().bottom() < grid[2].rect().y);
-                    for b in grid {
+                    for (i, b) in grid.iter().enumerate() {
                         assert!(screen.contains_rect(&b.hit_rect()));
                         assert!(b.hit_rect().w >= 151 && b.hit_rect().h >= 151);
+                        assert!(b.hit_rect().bottom() <= screen.bottom() - t.px(44.));
+                        let reference = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+                        let label = ["Portrait", "Landscape", "Portrait\nupside down", "Landscape\nupside down"][i];
+                        assert!(
+                            TextRenderer::new()
+                                .measure(
+                                    label,
+                                    reference.text(TypeRole::Label),
+                                    Some((b.rect().w - reference.px(12.)) as f32)
+                                )
+                                .1
+                                <= reference.px(34.) as f32,
+                            "complete labels fit"
+                        );
+                        let r = b.rect();
+                        let art = Rect::new(
+                            r.center().x - t.px(26.),
+                            r.y + t.px(4.),
+                            t.px(52.),
+                            t.px(if screen.w > screen.h { 40. } else { 54. }),
+                        );
+                        let ink = if b.selected { PAPER } else { INK };
+                        let pixels = (art.y..art.bottom())
+                            .flat_map(|y| (art.x..art.right()).map(move |x| (x, y)))
+                            .filter(|(x, y)| canvas.gray_data()[(y * screen.w + x) as usize] == ink)
+                            .count();
+                        assert!(pixels > t.px(60.) as usize, "each option has visible art above its label");
                     }
                     let hit = page.page.choices[i].hit_rect();
                     assert!(matches!(tap(&mut page,&t,screen,hit).0, Action::Orientation(o) if o==target));

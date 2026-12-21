@@ -64,15 +64,7 @@ impl Books {
         }
         if self.selection.is_none() && self.transfer_action.on_gesture(g) {
             self.flush_navigation();
-            self.overlay = Some(Overlay::TransferPrompt(ConfirmDelete::with_action(
-                cx.theme,
-                self.screen,
-                (),
-                "File transfer",
-                "Start a Wi-Fi file-transfer session? This may turn on Wi-Fi and make Verso available on your local network.".into(),
-                "Start transfer",
-                Icon::Transfer,
-            )));
+            self.overlay = Some(Overlay::TransferPrompt(ConfirmDelete::transfer(cx.theme, self.screen)));
             return Action::None;
         }
         if self.selection.is_none() && self.search_action.on_gesture(g) {

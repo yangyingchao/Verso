@@ -1,0 +1,23 @@
+before home-empty-portrait Home
+before library-trigger-portrait Library
+before transfer-confirmation-portrait Library
+before drawer-status-portrait Home
+before drawer-orientation-portrait Home
+before settings-orientation-portrait settings-page
+before margins-default-portrait Reader
+before margins-top-only-portrait Reader
+before margins-bottom-only-portrait Reader
+before margins-side-only-portrait Reader
+before margins-combined-portrait Reader
+before home-empty-landscape Home
+before library-trigger-landscape Library
+before transfer-confirmation-landscape Library
+before drawer-status-landscape Home
+before drawer-orientation-landscape Home
+before settings-orientation-landscape settings-page
+before margins-default-landscape Reader
+before margins-top-only-landscape Reader
+before margins-bottom-only-landscape Reader
+before margins-side-only-landscape Reader
+before margins-combined-landscape Reader
+PASS 22 focused native visual journeys

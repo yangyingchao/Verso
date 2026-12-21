@@ -1,0 +1,61 @@
+{
+  "scope": "This B4 follow-up disposable fixture/capture roots, binary copies and reproducible compiler intermediates only.",
+  "removed_paths": [
+    {
+      "path": "/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/target/debug/incremental",
+      "logical_bytes": 2087985803
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final",
+      "logical_bytes": 2559383
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-baseline",
+      "logical_bytes": 87587528
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-candidate",
+      "logical_bytes": 87588440
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-diff.log",
+      "logical_bytes": 0
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-clippy.log",
+      "logical_bytes": 171
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-format.log",
+      "logical_bytes": 0
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-focused.log",
+      "logical_bytes": 7760
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-before.log",
+      "logical_bytes": 944
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-build.log",
+      "logical_bytes": 171
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-final-after.log",
+      "logical_bytes": 922
+    }
+  ],
+  "codegen_pattern": "target/debug/build/verso/*/out/*.rcgu.o",
+  "codegen_count": 2560,
+  "codegen_logical_bytes": 4505617832,
+  "disk_free_before_bytes": 38139760640,
+  "disk_free_after_bytes": 42046492672,
+  "preserved_binary_sha256": {
+    "target/debug/verso": "4b0932e25d5b9f989e290877975e5ae76862ab2438cab8a26e0fc2bdc9a743f7",
+    "target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e": "3d8a182c373b0497394b21c85785c6234d1d894977d4bb78ae6095fe08616983"
+  },
+  "retained_evidence": "22 before + 22 after native journeys and three comparison sheets.",
+  "excluded": "Owner books/settings/archives, owner source edits and sealed Kindle payloads.",
+  "disk_free_delta_bytes": 3906732032
+}

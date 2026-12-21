@@ -8,6 +8,7 @@ pub mod keyboard;
 pub mod list;
 pub mod pager;
 pub mod popup_menu;
+pub mod reading_preview;
 pub mod recovery;
 pub mod rotation_picker;
 pub mod segmented;

@@ -10,6 +10,89 @@ fn host() -> ReaderLayout {
     ReaderLayout::new(&Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648), &PageLayout::default(), &Default::default())
 }
 #[test]
+fn b4_margin_axes_change_independently_with_existing_bar_and_progress_reservations() {
+    for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+        let baseline = PageLayout::default();
+        let area = Rect::new(18, 294, 116, 92);
+        let frame = preview::page_frame(area, screen);
+        assert!(area.contains_rect(&frame));
+        assert!(
+            (frame.w * screen.h - frame.h * screen.w).abs() <= screen.w.max(screen.h),
+            "page ratio retained within one rendered pixel"
+        );
+        let r = Rect::new(0, 0, screen.w / 3, screen.h / 3);
+        let (base, _) = preview::configured_geometry(r, screen, 300., &baseline);
+        for axis in 0..3 {
+            let mut layout = baseline.clone();
+            match axis {
+                0 => layout.margins.top = 12,
+                1 => layout.margins.bottom = 12,
+                _ => layout.margins.sides = 15,
+            }
+            let (text, _) = preview::configured_geometry(r, screen, 300., &layout);
+            match axis {
+                0 => {
+                    assert!(text.y > base.y);
+                    assert_eq!(text.bottom(), base.bottom());
+                    assert_eq!((text.x, text.w), (base.x, base.w));
+                }
+                1 => {
+                    assert!(text.bottom() < base.bottom());
+                    assert_eq!(text.y, base.y);
+                    assert_eq!((text.x, text.w), (base.x, base.w));
+                }
+                _ => {
+                    assert!(text.x > base.x && text.w < base.w);
+                    assert_eq!((text.y, text.h), (base.y, base.h));
+                }
+            }
+            assert_eq!(layout.top, baseline.top);
+            assert_eq!(layout.bottom, baseline.bottom);
+            assert_eq!(layout.progress, baseline.progress);
+            let g = layout.geometry(screen.w, screen.h, 300.);
+            assert!(g.bottom_bar.is_some() && g.progress_line.is_some());
+        }
+        let render = |selected| {
+            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
+            let (mut text, mut icons, mut hints) =
+                (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
+            preview::draw_configured(
+                &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints),
+                r,
+                screen,
+                &baseline,
+                &BarData::default(),
+                selected,
+                false,
+            );
+            canvas
+        };
+        let plain = render(None);
+        let annotated = render(Some(1));
+        let g = baseline.geometry(screen.w, screen.h, 300.);
+        for area in [g.bottom_bar.unwrap(), g.progress_line.unwrap()] {
+            let project = |v: i32, extent: i32, total: i32| (v as f64 * extent as f64 / total as f64).round() as i32;
+            let area = Rect::new(
+                r.x + project(area.x, r.w, screen.w),
+                r.y + project(area.y, r.h, screen.h),
+                project(area.w, r.w, screen.w),
+                project(area.h, r.h, screen.h),
+            );
+            for y in area.y..area.bottom() {
+                for x in area.x..area.right() {
+                    let i = (y * screen.w + x) as usize;
+                    assert_eq!(
+                        plain.gray_data()[i],
+                        annotated.gray_data()[i],
+                        "dimension annotation must not cover bar/progress content"
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
 fn b4_margin_preview_projects_the_actual_selected_model_and_retains_saved_values() {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
         let t = Theme::for_dpi(300);
