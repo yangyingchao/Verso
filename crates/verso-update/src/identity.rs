@@ -74,6 +74,32 @@ pub fn shared_library_source(path: &Path) -> bool {
         && no_symlinks(path)
 }
 
+/// Books API exception for owner-configured writable document folders. This
+/// predicate alone never grants enrollment or mutation authority: callers must
+/// recheck configured roots, canonical source identity, real permissions and
+/// active namespaces. Files/native management retain their existing policy.
+pub fn web_book_source(path: &Path) -> bool {
+    shared_library_source(path)
+        && path.components().all(|c| match c {
+            Component::Normal(s) => {
+                let part = s.to_string_lossy().to_ascii_lowercase();
+                !matches!(
+                    part.as_str(),
+                    "verso"
+                        | "verso-redesign"
+                        | "verso-cache"
+                        | "verso-simulator"
+                        | "koreader"
+                        | "system"
+                        | "extensions"
+                        | "verso.sh"
+                        | "verso redesign.sh"
+                ) && !(part.starts_with("kual") && part.ends_with(".azw2"))
+            }
+            _ => true,
+        })
+}
+
 /// Development writable destinations must never resolve into stock state or libraries.
 pub fn writable(path: &Path) -> bool {
     let folded = path.to_string_lossy().to_ascii_lowercase();
@@ -127,6 +153,31 @@ mod tests {
             "/mnt/us/verso/data",
         ] {
             assert!(!shared_book_source(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn web_books_exception_does_not_change_global_or_native_mutation_policy() {
+        for path in [
+            "/mnt/us/documents",
+            "/mnt/us/documents/epub/Book.epub",
+            "/mnt/us/documents/epub-redesign/Book.epub",
+            "/mnt/us/documents/Added/Book.epub",
+        ] {
+            assert!(web_book_source(Path::new(path)), "{path}");
+            assert!(!writable(Path::new(path)), "global policy stays read-only: {path}");
+        }
+        for path in [
+            "/mnt/us/system/Book.epub",
+            "/mnt/us/documents/verso/data/Book.epub",
+            "/mnt/us/documents/koreader/Book.epub",
+            "/mnt/us/documents/.private/Book.epub",
+            "/mnt/us/documents/Book.sdr/Book.epub",
+            "/mnt/us/documents/Added/../Book.epub",
+            "/mnt/us/documents/KUAL.azw2",
+            "/mnt/us/documents/Verso Redesign.sh",
+        ] {
+            assert!(!web_book_source(Path::new(path)), "protected: {path}");
         }
     }
 

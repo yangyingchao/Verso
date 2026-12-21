@@ -20,7 +20,7 @@ KOBO_ICON = ROOT / "dist" / "kobo" / "Verso.png"
 WIDTH, HEIGHT = 390, 600
 
 
-def render_png() -> bytes:
+def render_png(redesign: bool = False) -> bytes:
     img = Image.new("L", (WIDTH, HEIGHT), 255)
     draw = ImageDraw.Draw(img)
     font = ImageFont.truetype(str(FONT_PATH), 88)
@@ -31,8 +31,13 @@ def render_png() -> bytes:
     x = (WIDTH - tw) / 2 - bbox[0]
     y = HEIGHT * 0.42 - th / 2 - bbox[1]
     draw.text((x, y), text, fill=0, font=font)
+    if redesign:
+        subtitle = ImageFont.truetype(str(FONT_PATH), 39)
+        label = "Redesign"
+        box = draw.textbbox((0, 0), label, font=subtitle)
+        draw.text(((WIDTH - (box[2] - box[0])) / 2 - box[0], HEIGHT * 0.42 + th / 2 + 23 - box[1]), label, fill=0, font=subtitle)
     rule_w = 76
-    rule_y = int(HEIGHT * 0.42 + th / 2 + 26)
+    rule_y = int(HEIGHT * 0.42 + th / 2 + (86 if redesign else 26))
     draw.rectangle([(WIDTH - rule_w) // 2, rule_y, (WIDTH + rule_w) // 2, rule_y + 2], fill=96)
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
@@ -45,8 +50,9 @@ def main() -> None:
     ap.add_argument("--embed", type=Path, nargs="?", const=SCRIPTLET,
                     help=f"Update the '# Icon:' header in a scriptlet (default: {SCRIPTLET}).")
     ap.add_argument("--kobo", action="store_true", help=f"Write the Kobo library icon ({KOBO_ICON}).")
+    ap.add_argument("--redesign", action="store_true", help="Add the fork label to the Kindle cover.")
     args = ap.parse_args()
-    png = render_png()
+    png = render_png(args.redesign)
     if args.png:
         args.png.write_bytes(png)
     if args.kobo:

@@ -645,7 +645,7 @@ fn receive_book(
         .map_err(|e| err(409, &e.to_string()))?;
     // A hidden `.verso-upload*.part` name, so a part file left by a crash
     // or power loss is recognized and swept like the Files tab's.
-    if !verso_update::identity::shared_book_source(dir) {
+    if !verso_update::identity::web_book_source(dir) {
         super::files::sweep_stale_parts(dir);
     }
     let (identity, mut part) = {
@@ -695,7 +695,7 @@ fn receive_book(
     // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
     let (target, uncertain) = match finish_book_part_checked(&mut part, dir, name, |target| {
         crate::platform::storage::protect_library_namespace(target, &store.root(), false).map_err(io::Error::other)?;
-        if !verso_update::identity::shared_book_source(target) {
+        if !verso_update::identity::web_book_source(target) {
             crate::platform::storage::protect_namespace_source(&files::sidecar(target), &store.root())
                 .map_err(io::Error::other)?;
         }

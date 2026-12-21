@@ -150,7 +150,7 @@ pub(crate) fn protect_library_namespace(path: &Path, root: &Path, destination: b
 }
 
 fn library_path_allowed(path: &Path, library: bool) -> bool {
-    verso_update::identity::writable(path) || (library && verso_update::identity::shared_book_source(path))
+    verso_update::identity::writable(path) || (library && verso_update::identity::web_book_source(path))
 }
 
 fn protect_namespace_with_library(path: &Path, root: &Path, destination: bool, library: bool) -> Result<()> {
@@ -189,9 +189,14 @@ mod tests {
         let book = Path::new("/mnt/us/documents/epub/Book.epub");
         assert!(library_path_allowed(book, true));
         assert!(!library_path_allowed(book, false));
+        for path in
+            ["/mnt/us/documents", "/mnt/us/documents/epub-redesign/Book.epub", "/mnt/us/documents/other/book.epub"]
+        {
+            assert!(library_path_allowed(Path::new(path), true));
+            assert!(!library_path_allowed(Path::new(path), false));
+        }
         for path in [
             "/mnt/us/verso/data/settings.json",
-            "/mnt/us/documents/other/book.epub",
             "/mnt/us/documents/epub/../book.epub",
             "/mnt/us/documents/epub/Book.sdr/state.lua",
         ] {

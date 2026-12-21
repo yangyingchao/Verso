@@ -440,7 +440,7 @@ fn delete_book_with_policy(
     let index = store.library_to_edit()?;
     let book = checked_source(&index, id, path)?;
     store.admit_book_mutation(&mut lock, book)?;
-    let shared = web && verso_update::identity::shared_book_source(path);
+    let shared = web && verso_update::identity::web_book_source(path);
     if shared {
         ensure!(!crate::store::frozen(&store.root()), "Application data is frozen");
         ensure!(!store.live_data_edited(), "Application data requires Restart");
