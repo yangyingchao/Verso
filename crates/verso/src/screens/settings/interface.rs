@@ -267,9 +267,9 @@ impl InterfaceFontScreen {
             })
             .collect();
         self.list = List::new(rows);
-        self.list.place(self.pages.list, t.px(44.), 0);
-        let bottom = self.list.visible().map(|(_, r)| r.bottom()).max().unwrap_or(self.pages.list.y);
-        self.pages.compact_footer(bottom, &t);
+        // Keep pagination at the bottom; spread spare height through this option list.
+        let shown = (count - first).min(self.per).max(1);
+        self.list.place(self.pages.list, (self.pages.list.h / shown as i32).max(t.px(44.)), t.px(12.));
     }
 
     fn first(&self) -> usize {
@@ -344,17 +344,18 @@ impl Screen for InterfaceFontScreen {
         let current = self.env.store.settings().ui_font;
         for (slot, rect) in self.list.visible() {
             let index = self.first() + slot;
+            let text = rect.inset_xy(t.px(12.), 0);
             if index == 1 {
                 cx.paragraph(
                     "Changes menus and interface text.\nBook typography stays in the Reader.",
                     t.small.gray(INK2),
-                    Rect { y: rect.y + t.px(4.), ..rect },
+                    Rect { y: text.y + t.px(4.), ..text },
                     HAlign::Left,
                 );
             } else if index == self.fonts.len() + 1 {
-                shell::heading("More fonts", rect, &mut cx);
+                shell::heading("More fonts", text, &mut cx);
             } else if index == self.fonts.len() + 2 {
-                cx.line("Get fonts", t.body, rect, HAlign::Left);
+                cx.line("Get fonts", t.body, text, HAlign::Left);
                 cx.icon(
                     crate::gfx::Icon::ChevronRight,
                     Rect::new(rect.right() - t.px(13.), rect.y, t.px(13.), rect.h),
@@ -373,7 +374,7 @@ impl Screen for InterfaceFontScreen {
                 cx.line(
                     if index == 0 { "Inter (default)" } else { &font.name },
                     t.body.family(family).weight(if selected { Weight::SemiBold } else { Weight::Regular }).gray(fg),
-                    rect,
+                    text,
                     HAlign::Left,
                 );
                 cx.hline(rect.bottom(), rect.x, rect.right(), t.hairline, RULE);
@@ -507,6 +508,30 @@ mod tests {
     use super::*;
 
     const PW: Rect = Rect { x: 0, y: 0, w: 1272, h: 1696 };
+
+    #[test]
+    fn correction_option_list_distributes_height_and_keeps_text_inside_the_row() {
+        for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
+            let dir = tempfile::tempdir().unwrap();
+            let fonts = vec![FontFace { name: "Literata".into(), file: None }];
+            let store = Store::at(dir.path().join("data")).with_fonts(Arc::new(Mutex::new(Some(fonts))));
+            let t = Theme::for_dpi(167);
+            let adapted = shell::theme(&t, screen);
+            let mut page = InterfaceFontScreen::new(&t, screen, env(&store));
+            let canvas = draw(&mut page, &t, screen);
+            let rows: Vec<_> = page.list.visible().collect();
+            assert!(rows.iter().all(|(_, r)| r.h >= adapted.px(44.)));
+            assert!(page.pages.list.bottom() - rows.last().unwrap().1.bottom() < rows.len() as i32);
+            let r = rows[0].1;
+            let inset = adapted.px(12.);
+            assert!(
+                (r.y + 1..r.bottom() - 1).all(|y| (r.x + 1..r.x + inset - 1)
+                    .all(|x| canvas.gray_data()[(y * screen.w + x) as usize] == crate::ui::theme::INK_FILL)),
+                "selected text must leave black left padding"
+            );
+            assert!((r.y+1..r.bottom()-1).any(|y| (r.x+inset..r.right()).any(|x| canvas.gray_data()[(y*screen.w+x)as usize]==PAPER)),"white selected text stays legible");
+        }
+    }
 
     #[test]
     fn picking_saves_the_name_and_file_and_inter_saves_none() {

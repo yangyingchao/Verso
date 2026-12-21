@@ -1,0 +1,8 @@
+TMPDIR=/private/tmp cargo test --locked -p verso -- correction screens::settings::shell screens::settings::layout screens::settings::screen::tests::batch2 screens::settings::interface screens::settings::library_management screens::books::tests::home screens::books::tests::browsing ui::widgets::pager::universal ui::widgets::popup_menu screens::folders::tests::folder_browser_arrows screens::reader::annotations::tests::finalized_notes_geometry --nocapture
+TMPDIR=/private/tmp target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e screens::reader::annotations::tests::frozen_editor_returns --nocapture
+cargo clippy --locked -p verso --all-targets -- -D warnings
+cargo build --locked -p verso
+cargo fmt --all --check
+git diff --check
+python3.14 scripts/verify-ppw5-batch2.py --phase after --out /private/tmp/ppw5-b2-correction
+python3.14 scripts/verify-ppw5-batch2.py --phase after --pagination-only --out /private/tmp/ppw5-b2-correction

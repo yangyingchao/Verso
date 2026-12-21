@@ -419,3 +419,38 @@ fn finished_context_preserves_preferences_pages_and_restores_through_home_and_no
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+
+#[test]
+fn correction_restores_passive_bottom_docks_and_empty_shelf_capacity() -> anyhow::Result<()> {
+    let (mut b, store, root, t, portrait) = hybrid("b2-corrected-docks")?;
+    for screen in [portrait, Rect::new(0, 0, 1648, 1236)] {
+        b.screen = screen;
+        b.refresh(&t);
+        draw(&mut b, &t, screen);
+        let v = crate::ui::layout::ReferenceViewport::new(screen);
+        let theme = t.with_reference(v);
+        assert_eq!(b.browsing.empty_grid.paging().per_page, if screen.w > screen.h { 5 } else { 3 });
+        for pane in [&b.browsing.main, &b.browsing.empty] {
+            assert!(pane.pagination.fit_error.is_none());
+            let g = pane.pagination.geometry;
+            assert!(g.previous.is_empty() && g.next.is_empty());
+            assert_eq!(g.counter.h, theme.px(44.));
+            assert_eq!(g.counter.bottom(), pane.slot.bottom());
+        }
+        assert_eq!(
+            b.browsing.main.slot,
+            super::super::browsing::dock_slot(screen, b.browsing.main.collection.bounds.total(), &theme)
+        );
+        let old_page = b.browsing.empty.collection.displayed;
+        with_cx(&t, screen, |cx| {
+            let from = b.browsing.empty_grid.rect().center();
+            b.on_gesture(Gesture::Down(from), cx);
+            b.on_gesture(Gesture::Swipe { dir: Direction::Left, from, to: Point::new(0, from.y) }, cx);
+        });
+        assert_eq!(b.browsing.empty.collection.displayed, old_page + 1);
+    }
+    drop(b);
+    drop(store);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

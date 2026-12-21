@@ -29,6 +29,7 @@ impl Books {
         let end = trailing - 88.;
         self.sort_button.place(v.rect(end, 47., 44., 44.));
         self.browsing.overflow.place(v.rect(end + 44., 47., 44., 44.));
+        let complete = self.search_results_complete();
         let search = self.search.as_mut().unwrap();
         let scoped = search.here.is_some();
         let selector = if scoped { 84. } else { 0. };
@@ -57,7 +58,9 @@ impl Books {
             v.rect(15., if wide { 315. } else { 435. }, if wide { 450. } else { 330. }, 44.)
         };
         let grid = browsing::search_grid(self.screen, area, self.books.len(), self.view, t);
-        let width = 136.;
+        let pages = grid.paging().pages();
+        let width =
+            if (2..=3).contains(&pages) && complete { 6. * pages as f32 + 7. * (pages - 1) as f32 } else { 94. };
         self.browsing.main.slot = if search.keyboard.visible {
             Rect::default()
         } else {

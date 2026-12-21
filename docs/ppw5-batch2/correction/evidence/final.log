@@ -1,0 +1,642 @@
+   Compiling verso v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.45s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 50 tests
+test screens::books::tests::browsing::correction_restores_passive_bottom_docks_and_empty_shelf_capacity ... ok
+test screens::books::tests::browsing::search_draft_rotation_and_cross_collection_reveal_keep_saved_preference ... ok
+test screens::books::tests::browsing::main_and_shelf_latch_initial_pane_axis_and_boundaries_with_real_controls ... ok
+test screens::books::tests::home::changing_library_folders_shows_scanning_on_home_library_card_until_new_scan_finishes ... ok
+test screens::books::tests::browsing::finished_context_preserves_preferences_pages_and_restores_through_home_and_normal_library ... ok
+test screens::books::tests::browsing::hybrid_counts_default_visibility_reclamation_and_conservative_provenance ... ok
+test screens::books::tests::home::featured_full_metadata_hydrates_from_snapshot_without_loading_browsing ... ok
+NOTES_FIT {"count":0,"counter":"Rect { x: 0, y: 0, w: 0, h: 0 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+NOTES_FIT {"count":1,"counter":"Rect { x: 0, y: 0, w: 0, h: 0 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+NOTES_FIT {"count":2,"counter":"Rect { x: 244, y: 436, w: 64, h: 44 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+NOTES_FIT {"count":3,"counter":"Rect { x: 244, y: 436, w: 64, h: 44 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+NOTES_FIT {"count":24,"counter":"Rect { x: 244, y: 436, w: 64, h: 44 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+test screens::books::tests::home::noop_gestures_and_settled_home_status_do_not_redraw_but_presses_do ... ok
+NOTES_FIT {"count":99,"counter":"Rect { x: 244, y: 436, w: 64, h: 44 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+NOTES_FIT {"count":999,"counter":"Rect { x: 244, y: 436, w: 64, h: 44 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+NOTES_FIT {"count":1200,"counter":"Rect { x: 244, y: 436, w: 64, h: 44 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+NOTES_FIT {"count":10000,"counter":"Rect { x: 244, y: 436, w: 64, h: 44 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+NOTES_FIT {"count":1000000,"counter":"Rect { x: 244, y: 436, w: 64, h: 44 }","fit_error":null,"tabs":[[80,436,44,44],[126,436,72,44],[200,436,79,44]],"viewport":[360,480]}
+test screens::settings::interface::tests::correction_option_list_distributes_height_and_keeps_text_inside_the_row ... ok
+NOTES_EXPANDED_FIT {"count":1000000,"fit_error":"Neither owner nor safe parent fits expanded pagination","viewport":[360,480]}
+NOTES_FIT {"count":0,"counter":"Rect { x: 0, y: 0, w: 0, h: 0 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+NOTES_FIT {"count":1,"counter":"Rect { x: 0, y: 0, w: 0, h: 0 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+NOTES_FIT {"count":2,"counter":"Rect { x: 364, y: 316, w: 64, h: 44 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+NOTES_FIT {"count":3,"counter":"Rect { x: 364, y: 316, w: 64, h: 44 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+NOTES_FIT {"count":24,"counter":"Rect { x: 364, y: 316, w: 64, h: 44 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+NOTES_FIT {"count":99,"counter":"Rect { x: 364, y: 316, w: 64, h: 44 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+test screens::books::tests::home::the_stats_card_rolls_over_to_the_week_and_reads_again_on_waking ... okNOTES_FIT {"count":999,"counter":"Rect { x: 364, y: 316, w: 64, h: 44 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+
+NOTES_FIT {"count":1200,"counter":"Rect { x: 364, y: 316, w: 64, h: 44 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+NOTES_FIT {"count":10000,"counter":"Rect { x: 364, y: 316, w: 64, h: 44 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+NOTES_FIT {"count":1000000,"counter":"Rect { x: 364, y: 316, w: 64, h: 44 }","fit_error":null,"tabs":[[392,112,88,44],[392,158,88,44],[392,204,88,44]],"viewport":[480,360]}
+NOTES_FIT {"count":0,"counter":"Rect { x: 0, y: 0, w: 0, h: 0 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+NOTES_FIT {"count":1,"counter":"Rect { x: 0, y: 0, w: 0, h: 0 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+NOTES_FIT {"count":2,"counter":"Rect { x: 838, y: 1497, w: 220, h: 151 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+NOTES_FIT {"count":3,"counter":"Rect { x: 838, y: 1497, w: 220, h: 151 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+NOTES_FIT {"count":24,"counter":"Rect { x: 838, y: 1497, w: 220, h: 151 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+NOTES_FIT {"count":99,"counter":"Rect { x: 838, y: 1497, w: 220, h: 151 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+NOTES_FIT {"count":999,"counter":"Rect { x: 838, y: 1497, w: 220, h: 151 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+NOTES_FIT {"count":1200,"counter":"Rect { x: 838, y: 1497, w: 220, h: 151 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+NOTES_FIT {"count":10000,"counter":"Rect { x: 838, y: 1497, w: 220, h: 151 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+test screens::settings::interface::tests::font_collection_restores_its_page_and_failed_save_preserves_intent ... NOTES_FIT {"count":1000000,"counter":"Rect { x: 838, y: 1497, w: 220, h: 151 }","fit_error":null,"tabs":[[277,1497,151,151],[435,1497,246,151],[688,1497,271,151]],"viewport":[1236,1648]}
+ok
+NOTES_EXPANDED_FIT {"count":1000000,"fit_error":"Neither owner nor safe parent fits expanded pagination","viewport":[1236,1648]}
+NOTES_FIT {"count":0,"counter":"Rect { x: 0, y: 0, w: 0, h: 0 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+test screens::books::tests::home::crash_notice_routes_before_drawer_and_failed_ack_remains_recoverable ... ok
+NOTES_FIT {"count":1,"counter":"Rect { x: 0, y: 0, w: 0, h: 0 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+NOTES_FIT {"count":2,"counter":"Rect { x: 1250, y: 1085, w: 220, h: 151 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+NOTES_FIT {"count":3,"counter":"Rect { x: 1250, y: 1085, w: 220, h: 151 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+NOTES_FIT {"count":24,"counter":"Rect { x: 1250, y: 1085, w: 220, h: 151 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+NOTES_FIT {"count":99,"counter":"Rect { x: 1250, y: 1085, w: 220, h: 151 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+NOTES_FIT {"count":999,"counter":"Rect { x: 1250, y: 1085, w: 220, h: 151 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+NOTES_FIT {"count":1200,"counter":"Rect { x: 1250, y: 1085, w: 220, h: 151 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+NOTES_FIT {"count":10000,"counter":"Rect { x: 1250, y: 1085, w: 220, h: 151 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+NOTES_FIT {"count":1000000,"counter":"Rect { x: 1250, y: 1085, w: 220, h: 151 }","fit_error":null,"tabs":[[1346,385,302,151],[1346,543,302,151],[1346,701,302,151]],"viewport":[1648,1236]}
+test screens::settings::interface::tests::keyboard_choices_keep_hidden_native_layouts_and_restart_durably ... ok
+test screens::settings::layout::tests::compact_footer_keeps_guidance_above_action_and_uses_pagination_budget ... ok
+test screens::folders::tests::folder_browser_arrows_parent_targets_and_page_ownership_fit_both_orientations ... ok
+test screens::settings::layout::tests::landscape_balances_two_columns_without_splitting_a_section ... ok
+test screens::reader::annotations::tests::finalized_notes_geometry_and_import_action_keep_independent_owners ... ok
+test screens::settings::layout::tests::landscape_moves_sections_measured_once ... ok
+test screens::settings::layout::tests::rows_never_overlap_and_notes_keep_room_for_their_tallest_variant ... ok
+test screens::settings::interface::tests::keyboard_layouts_switch_and_the_last_stays_on ... ok
+test screens::settings::interface::tests::picking_saves_the_name_and_file_and_inter_saves_none ... ok
+test screens::settings::shell::batch2_tests::long_picker_reaches_every_option_at_full_height_in_both_orientations ... ok
+test screens::top_drawer::recovery_copy_tests::cause_specific_correction_is_not_repeated_and_punctuation_is_normalized ... ok
+test ui::widgets::pager::universal::tests::compact_rail_passive_numeric_and_unknown_do_not_invent_actions ... ok
+test ui::widgets::pager::universal::tests::correction_respects_host_specific_collapsed_arrow_presentation ... ok
+P01_GEOMETRY {"counter":[180,48],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,48],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,48],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,48],"current":68,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[164,64],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[164,64],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[164,64],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[164,64],"current":100,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[164,64],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[164,64],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[164,64],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[164,64],"current":111,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+test screens::settings::library_management::tests::correction_keeps_settings_arrows_at_bottom_and_distributes_the_last_page ... ok
+P01_GEOMETRY {"counter":[164,64],"current":999,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+test screens::settings::library_management::tests::search_and_rotation_restore_the_accepted_preference_owner ... ok
+PAGINATION_COUNTER {"center_width":48,"next_center":342,"pages":2,"previous_center":258}
+P01_GEOMETRY {"counter":[133,95],"current":1,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+test ui::widgets::pager::universal::tests::integer_validation_draft_isolation_cancel_and_keyboard_first_consumption ... ok
+P01_GEOMETRY {"counter":[133,95],"current":9,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+PAGINATION_COUNTER {"center_width":48,"next_center":342,"pages":3,"previous_center":258}
+PAGINATION_COUNTER {"center_width":48,"next_center":342,"pages":4,"previous_center":258}
+P01_GEOMETRY {"counter":[133,95],"current":10,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+test ui::widgets::pager::universal::tests::measured_adaptation_parent_fallback_and_large_fields_keep_independent_targets ... ok
+PAGINATION_COUNTER {"center_width":48,"next_center":342,"pages":68,"previous_center":258}
+PAGINATION_COUNTER {"center_width":48,"next_center":342,"pages":99,"previous_center":258}
+P01_GEOMETRY {"counter":[133,95],"current":111,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+ALIGN {"advance":26.51953125,"ink":[138,162],"label":"1 / 9"}
+PAGINATION_COUNTER {"center_width":64,"next_center":342,"pages":100,"previous_center":242}
+P01_GEOMETRY {"counter":[133,95],"current":12000,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+ALIGN {"advance":34.283203125,"ink":[134,166],"label":"1 / 68"}
+PAGINATION_COUNTER {"center_width":64,"next_center":342,"pages":999,"previous_center":242}
+P01_GEOMETRY {"counter":[102,126],"current":1,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+ALIGN {"advance":42.046875,"ink":[130,169],"label":"12 / 68"}
+PAGINATION_COUNTER {"center_width":80,"next_center":342,"pages":1200,"previous_center":226}
+P01_GEOMETRY {"counter":[102,126],"current":9,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+ALIGN {"advance":42.046875,"ink":[130,169],"label":"1 / 999"}
+PAGINATION_COUNTER {"center_width":126,"next_center":342,"pages":1234567,"previous_center":180}
+P01_GEOMETRY {"counter":[102,126],"current":10,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+ALIGN {"advance":57.57421875,"ink":[122,177],"label":"111 / 999"}
+test ui::widgets::pager::universal::tests::counts_dots_numeric_boundaries_and_exact_growth_share_chevron_anchors ... ok
+P01_GEOMETRY {"counter":[102,126],"current":111,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+ALIGN {"advance":57.57421875,"ink":[122,177],"label":"888 / 999"}
+PAGINATION_GEOMETRY {"bar_height":155,"chevron_hit_width":73,"counter_width":132,"field":[97,57],"field_hit":[97,73],"level":3,"return_width":122,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[102,126],"current":1234567,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+ALIGN {"advance":80.865234375,"ink":[111,189],"label":"1000 / 12000"}
+PAGINATION_GEOMETRY {"bar_height":155,"chevron_hit_width":73,"counter_width":132,"field":[97,57],"field_hit":[97,73],"level":1,"return_width":235,"viewport":[800,600,167]}
+P01_GEOMETRY {"counter":[196,48],"current":1,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":9,"viewport":[360,480,300]}
+ALIGN {"advance":119.68359375,"ink":[91,208],"label":"1234567 / 1234567"}
+PAGINATION_GEOMETRY {"bar_height":319,"chevron_hit_width":151,"counter_width":272,"field":[198,117],"field_hit":[198,151],"level":3,"return_width":249,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[196,48],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":9,"viewport":[360,480,300]}
+test ui::widgets::pager::universal::tests::numeric_ink_centers_in_its_region_without_consumer_offsets ... ok
+P01_GEOMETRY {"counter":[196,48],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":9,"viewport":[360,480,300]}
+PAGINATION_GEOMETRY {"bar_height":319,"chevron_hit_width":151,"counter_width":272,"field":[198,117],"field_hit":[198,151],"level":1,"return_width":482,"viewport":[1648,1236,300]}
+test ui::widgets::popup_menu::batch2_tests::floating_reference_dropdowns_keep_all_rows_above_the_footer ... ok
+P01_GEOMETRY {"counter":[196,48],"current":1,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":68,"viewport":[360,480,300]}
+PAGINATION_GEOMETRY {"bar_height":481,"chevron_hit_width":227,"counter_width":409,"field":[297,176],"field_hit":[297,227],"level":3,"return_width":375,"viewport":[1860,2480,300]}
+test ui::widgets::popup_menu::batch2_tests::long_legacy_dropdown_retains_targets_instead_of_compressing_rows ... P01_GEOMETRY {"counter":[196,48],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":68,"viewport":[360,480,300]}
+PAGINATION_GEOMETRY {"bar_height":481,"chevron_hit_width":227,"counter_width":409,"field":[297,176],"field_hit":[297,227],"level":1,"return_width":726,"viewport":[2480,1860,300]}
+ok
+test ui::widgets::pager::universal::tests::reference_scaling_is_uniform_across_six_viewports ... ok
+P01_GEOMETRY {"counter":[196,48],"current":10,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":68,"viewport":[360,480,300]}
+test ui::widgets::popup_menu::dismissal_tests::outside_swipes_and_cancellation_never_choose_or_dismiss ... ok
+P01_GEOMETRY {"counter":[196,48],"current":68,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":68,"viewport":[360,480,300]}
+test screens::settings::screen::tests::batch2_picker_selection_redraws_immediately_and_outside_contact_is_exclusive ... ok
+test ui::widgets::popup_menu::tests::a_choice_under_the_items_switches_without_choosing_an_item ... ok
+test ui::widgets::popup_menu::tests::choose_an_item ... ok
+test ui::widgets::popup_menu::tests::opens_beside_the_finger_on_a_short_screen ... ok
+P01_GEOMETRY {"counter":[180,64],"current":1,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":100,"viewport":[360,480,300]}
+test ui::widgets::popup_menu::tests::pressed_items_round_only_the_cards_corners ... ok
+P01_GEOMETRY {"counter":[180,64],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":100,"viewport":[360,480,300]}
+test ui::widgets::popup_menu::tests::six_and_eight_actions_keep_touch_targets_and_route_both_columns ... ok
+P01_GEOMETRY {"counter":[180,64],"current":10,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":100,"viewport":[360,480,300]}
+test ui::widgets::popup_menu::tests::stays_on_screen ... ok
+P01_GEOMETRY {"counter":[180,64],"current":100,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":100,"viewport":[360,480,300]}
+test ui::widgets::popup_menu::tests::tapping_outside_dismisses ... ok
+P01_GEOMETRY {"counter":[180,64],"current":1,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,64],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,64],"current":10,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[360,480,300]}
+test screens::settings::library_management::tests::preference_slice_removes_watch_coverage_only_and_preserves_last_valid_root ... ok
+P01_GEOMETRY {"counter":[180,64],"current":111,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,64],"current":999,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[149,95],"current":1,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[149,95],"current":9,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[149,95],"current":10,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[149,95],"current":111,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[149,95],"current":12000,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[118,126],"current":1,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[118,126],"current":9,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[118,126],"current":10,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[118,126],"current":111,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[118,126],"current":1234567,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[276,48],"current":1,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[276,48],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[276,48],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[276,48],"current":1,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[276,48],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[276,48],"current":10,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[276,48],"current":68,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":1,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":10,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":100,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":1,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":10,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":111,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[260,64],"current":999,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[229,95],"current":1,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[229,95],"current":9,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[229,95],"current":10,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[229,95],"current":111,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[229,95],"current":12000,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[198,126],"current":1,"expanded_level":3,"field":[151,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[246,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[198,126],"current":9,"expanded_level":3,"field":[151,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[246,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[198,126],"current":10,"expanded_level":3,"field":[151,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[246,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[198,126],"current":111,"expanded_level":3,"field":[151,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[246,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[198,126],"current":1234567,"expanded_level":2,"field":[227,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[396,48],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[396,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[396,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":9,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[396,48],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[396,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[396,48],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[396,48],"current":68,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":68,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":100,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":100,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":111,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[380,64],"current":999,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[349,95],"current":1,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[349,95],"current":9,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[349,95],"current":10,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[349,95],"current":111,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[349,95],"current":12000,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[318,126],"current":1,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+test screens::books::tests::home::home_hero_cover_falls_back_then_upgrades_when_ready ... ok
+P01_GEOMETRY {"counter":[318,126],"current":9,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[318,126],"current":10,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[318,126],"current":111,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[318,126],"current":1234567,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[360,480,300]}
+P01_GEOMETRY {"counter":[180,48],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,48],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,48],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,48],"current":68,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":162,"suffix":[356,34],"total":68,"viewport":[480,360,300]}
+test screens::books::tests::home::home_is_summary_only_and_defers_updates_under_touch_and_details ... ok
+P01_GEOMETRY {"counter":[164,64],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[164,64],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[164,64],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[164,64],"current":100,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[164,64],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[164,64],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[164,64],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[164,64],"current":111,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[164,64],"current":999,"expanded_level":1,"field":[298,52],"fit_error":null,"host":264.0,"next_center":246,"previous_center":146,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[133,95],"current":1,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[133,95],"current":9,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[133,95],"current":10,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[133,95],"current":111,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[133,95],"current":12000,"expanded_level":1,"field":[265,68],"fit_error":null,"host":264.0,"next_center":246,"previous_center":115,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[102,126],"current":1,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[102,126],"current":9,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[102,126],"current":10,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[102,126],"current":111,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[102,126],"current":1234567,"expanded_level":2,"field":[227,89],"fit_error":null,"host":264.0,"next_center":246,"previous_center":84,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[196,48],"current":1,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[196,48],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[196,48],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[196,48],"current":1,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[196,48],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[196,48],"current":10,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[196,48],"current":68,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":178,"suffix":[200,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":1,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":10,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":100,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":1,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":9,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":10,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":111,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[180,64],"current":999,"expanded_level":3,"field":[142,52],"fit_error":null,"host":280.0,"next_center":262,"previous_center":162,"suffix":[200,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[149,95],"current":1,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[149,95],"current":9,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[149,95],"current":10,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[149,95],"current":111,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[149,95],"current":12000,"expanded_level":1,"field":[265,68],"fit_error":null,"host":280.0,"next_center":262,"previous_center":131,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[118,126],"current":1,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[118,126],"current":9,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[118,126],"current":10,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[118,126],"current":111,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[118,126],"current":1234567,"expanded_level":2,"field":[227,89],"fit_error":null,"host":280.0,"next_center":262,"previous_center":100,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[276,48],"current":1,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[276,48],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[276,48],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[276,48],"current":1,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[276,48],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[276,48],"current":10,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[276,48],"current":68,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":258,"suffix":[236,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":1,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":10,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":100,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":1,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":9,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":10,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":111,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[260,64],"current":999,"expanded_level":2,"field":[178,52],"fit_error":null,"host":360.0,"next_center":342,"previous_center":242,"suffix":[236,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[229,95],"current":1,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[229,95],"current":9,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[229,95],"current":10,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[229,95],"current":111,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[229,95],"current":12000,"expanded_level":3,"field":[189,68],"fit_error":null,"host":360.0,"next_center":342,"previous_center":211,"suffix":[263,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[198,126],"current":1,"expanded_level":3,"field":[151,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[246,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[198,126],"current":9,"expanded_level":3,"field":[151,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[246,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[198,126],"current":10,"expanded_level":3,"field":[151,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[246,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[198,126],"current":111,"expanded_level":3,"field":[151,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[246,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[198,126],"current":1234567,"expanded_level":2,"field":[227,89],"fit_error":null,"host":360.0,"next_center":342,"previous_center":180,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[396,48],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[396,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[396,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":9,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[396,48],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[396,48],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[396,48],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[396,48],"current":68,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":378,"suffix":[356,34],"total":68,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":100,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":100,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":1,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":9,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":10,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":111,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[380,64],"current":999,"expanded_level":1,"field":[298,52],"fit_error":null,"host":480.0,"next_center":462,"previous_center":362,"suffix":[356,34],"total":999,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[349,95],"current":1,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[349,95],"current":9,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[349,95],"current":10,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[349,95],"current":111,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[349,95],"current":12000,"expanded_level":1,"field":[265,68],"fit_error":null,"host":480.0,"next_center":462,"previous_center":331,"suffix":[339,51],"total":12000,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[318,126],"current":1,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[318,126],"current":9,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[318,126],"current":10,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[318,126],"current":111,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[318,126],"current":1234567,"expanded_level":2,"field":[227,89],"fit_error":null,"host":480.0,"next_center":462,"previous_center":300,"suffix":[322,68],"total":1234567,"viewport":[480,360,300]}
+P01_GEOMETRY {"counter":[300,80],"current":1,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":270,"suffix":[594,57],"total":9,"viewport":[600,800,167]}
+test screens::books::tests::home::home_empty_and_partial_states_anchor_library_card ... ok
+P01_GEOMETRY {"counter":[300,80],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":270,"suffix":[594,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,80],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":270,"suffix":[594,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,80],"current":1,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":270,"suffix":[594,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,80],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":270,"suffix":[594,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,80],"current":10,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":270,"suffix":[594,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,80],"current":68,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":270,"suffix":[594,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":1,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":10,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":100,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":1,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":10,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":111,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[273,107],"current":999,"expanded_level":1,"field":[497,87],"fit_error":null,"host":264.0,"next_center":410,"previous_center":243,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[222,158],"current":1,"expanded_level":1,"field":[443,114],"fit_error":null,"host":264.0,"next_center":410,"previous_center":192,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[222,158],"current":9,"expanded_level":1,"field":[443,114],"fit_error":null,"host":264.0,"next_center":410,"previous_center":192,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[222,158],"current":10,"expanded_level":1,"field":[443,114],"fit_error":null,"host":264.0,"next_center":410,"previous_center":192,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[222,158],"current":111,"expanded_level":1,"field":[443,114],"fit_error":null,"host":264.0,"next_center":410,"previous_center":192,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[222,158],"current":12000,"expanded_level":1,"field":[443,114],"fit_error":null,"host":264.0,"next_center":410,"previous_center":192,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[170,210],"current":1,"expanded_level":2,"field":[381,148],"fit_error":null,"host":264.0,"next_center":410,"previous_center":140,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[170,210],"current":9,"expanded_level":2,"field":[381,148],"fit_error":null,"host":264.0,"next_center":410,"previous_center":140,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[170,210],"current":10,"expanded_level":2,"field":[381,148],"fit_error":null,"host":264.0,"next_center":410,"previous_center":140,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[170,210],"current":111,"expanded_level":2,"field":[381,148],"fit_error":null,"host":264.0,"next_center":410,"previous_center":140,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[170,210],"current":1234567,"expanded_level":2,"field":[381,148],"fit_error":null,"host":264.0,"next_center":410,"previous_center":140,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[327,80],"current":1,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":297,"suffix":[334,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[327,80],"current":9,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":297,"suffix":[334,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[327,80],"current":9,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":297,"suffix":[334,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[327,80],"current":1,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":297,"suffix":[334,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[327,80],"current":9,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":297,"suffix":[334,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[327,80],"current":10,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":297,"suffix":[334,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[327,80],"current":68,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":297,"suffix":[334,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":1,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":9,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":10,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":100,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":1,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":9,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":10,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":111,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[300,107],"current":999,"expanded_level":3,"field":[237,87],"fit_error":null,"host":280.0,"next_center":437,"previous_center":270,"suffix":[334,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[249,158],"current":1,"expanded_level":1,"field":[443,114],"fit_error":null,"host":280.0,"next_center":437,"previous_center":219,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[249,158],"current":9,"expanded_level":1,"field":[443,114],"fit_error":null,"host":280.0,"next_center":437,"previous_center":219,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[249,158],"current":10,"expanded_level":1,"field":[443,114],"fit_error":null,"host":280.0,"next_center":437,"previous_center":219,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[249,158],"current":111,"expanded_level":1,"field":[443,114],"fit_error":null,"host":280.0,"next_center":437,"previous_center":219,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[249,158],"current":12000,"expanded_level":1,"field":[443,114],"fit_error":null,"host":280.0,"next_center":437,"previous_center":219,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[197,210],"current":1,"expanded_level":2,"field":[381,148],"fit_error":null,"host":280.0,"next_center":437,"previous_center":167,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[197,210],"current":9,"expanded_level":2,"field":[381,148],"fit_error":null,"host":280.0,"next_center":437,"previous_center":167,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[197,210],"current":10,"expanded_level":2,"field":[381,148],"fit_error":null,"host":280.0,"next_center":437,"previous_center":167,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[197,210],"current":111,"expanded_level":2,"field":[381,148],"fit_error":null,"host":280.0,"next_center":437,"previous_center":167,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[197,210],"current":1234567,"expanded_level":2,"field":[381,148],"fit_error":null,"host":280.0,"next_center":437,"previous_center":167,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[460,80],"current":1,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":430,"suffix":[394,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[460,80],"current":9,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":430,"suffix":[394,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[460,80],"current":9,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":430,"suffix":[394,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[460,80],"current":1,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":430,"suffix":[394,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[460,80],"current":9,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":430,"suffix":[394,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[460,80],"current":10,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":430,"suffix":[394,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[460,80],"current":68,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":430,"suffix":[394,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":1,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":9,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":10,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":100,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":1,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":9,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":10,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":111,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[433,107],"current":999,"expanded_level":2,"field":[297,87],"fit_error":null,"host":360.0,"next_center":570,"previous_center":403,"suffix":[394,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[382,158],"current":1,"expanded_level":3,"field":[316,114],"fit_error":null,"host":360.0,"next_center":570,"previous_center":352,"suffix":[440,84],"total":12000,"viewport":[600,800,167]}
+test screens::books::tests::browsing::refined_search_shares_header_targets_hides_footer_and_keeps_transient_scope ... ok
+P01_GEOMETRY {"counter":[382,158],"current":9,"expanded_level":3,"field":[316,114],"fit_error":null,"host":360.0,"next_center":570,"previous_center":352,"suffix":[440,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[382,158],"current":10,"expanded_level":3,"field":[316,114],"fit_error":null,"host":360.0,"next_center":570,"previous_center":352,"suffix":[440,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[382,158],"current":111,"expanded_level":3,"field":[316,114],"fit_error":null,"host":360.0,"next_center":570,"previous_center":352,"suffix":[440,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[382,158],"current":12000,"expanded_level":3,"field":[316,114],"fit_error":null,"host":360.0,"next_center":570,"previous_center":352,"suffix":[440,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[330,210],"current":1,"expanded_level":3,"field":[254,148],"fit_error":null,"host":360.0,"next_center":570,"previous_center":300,"suffix":[412,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[330,210],"current":9,"expanded_level":3,"field":[254,148],"fit_error":null,"host":360.0,"next_center":570,"previous_center":300,"suffix":[412,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[330,210],"current":10,"expanded_level":3,"field":[254,148],"fit_error":null,"host":360.0,"next_center":570,"previous_center":300,"suffix":[412,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[330,210],"current":111,"expanded_level":3,"field":[254,148],"fit_error":null,"host":360.0,"next_center":570,"previous_center":300,"suffix":[412,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[330,210],"current":1234567,"expanded_level":2,"field":[381,148],"fit_error":null,"host":360.0,"next_center":570,"previous_center":300,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[660,80],"current":1,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":630,"suffix":[594,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[660,80],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":630,"suffix":[594,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[660,80],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":630,"suffix":[594,57],"total":9,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[660,80],"current":1,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":630,"suffix":[594,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[660,80],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":630,"suffix":[594,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[660,80],"current":10,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":630,"suffix":[594,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[660,80],"current":68,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":630,"suffix":[594,57],"total":68,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":1,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":10,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":100,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":100,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":1,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":9,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":10,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":111,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[633,107],"current":999,"expanded_level":1,"field":[497,87],"fit_error":null,"host":480.0,"next_center":770,"previous_center":603,"suffix":[594,57],"total":999,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[582,158],"current":1,"expanded_level":1,"field":[443,114],"fit_error":null,"host":480.0,"next_center":770,"previous_center":552,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[582,158],"current":9,"expanded_level":1,"field":[443,114],"fit_error":null,"host":480.0,"next_center":770,"previous_center":552,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[582,158],"current":10,"expanded_level":1,"field":[443,114],"fit_error":null,"host":480.0,"next_center":770,"previous_center":552,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[582,158],"current":111,"expanded_level":1,"field":[443,114],"fit_error":null,"host":480.0,"next_center":770,"previous_center":552,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[582,158],"current":12000,"expanded_level":1,"field":[443,114],"fit_error":null,"host":480.0,"next_center":770,"previous_center":552,"suffix":[567,84],"total":12000,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[530,210],"current":1,"expanded_level":2,"field":[381,148],"fit_error":null,"host":480.0,"next_center":770,"previous_center":500,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[530,210],"current":9,"expanded_level":2,"field":[381,148],"fit_error":null,"host":480.0,"next_center":770,"previous_center":500,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[530,210],"current":10,"expanded_level":2,"field":[381,148],"fit_error":null,"host":480.0,"next_center":770,"previous_center":500,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[530,210],"current":111,"expanded_level":2,"field":[381,148],"fit_error":null,"host":480.0,"next_center":770,"previous_center":500,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[530,210],"current":1234567,"expanded_level":2,"field":[381,148],"fit_error":null,"host":480.0,"next_center":770,"previous_center":500,"suffix":[539,112],"total":1234567,"viewport":[600,800,167]}
+P01_GEOMETRY {"counter":[618,165],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,165],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,165],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,165],"current":68,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":100,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":111,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[563,220],"current":999,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[457,326],"current":1,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[457,326],"current":9,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[457,326],"current":10,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[457,326],"current":111,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[457,326],"current":12000,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[351,432],"current":1,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[351,432],"current":9,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[351,432],"current":10,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[351,432],"current":111,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[351,432],"current":1234567,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[673,165],"current":1,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[673,165],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[673,165],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[673,165],"current":1,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[673,165],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[673,165],"current":10,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[673,165],"current":68,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":1,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":10,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":100,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":1,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":10,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":111,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,220],"current":999,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[512,326],"current":1,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[512,326],"current":9,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[512,326],"current":10,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[512,326],"current":111,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[512,326],"current":12000,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[406,432],"current":1,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[406,432],"current":9,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[406,432],"current":10,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[406,432],"current":111,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[406,432],"current":1234567,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[948,165],"current":1,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[948,165],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[948,165],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[948,165],"current":1,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[948,165],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[948,165],"current":10,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[948,165],"current":68,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":1,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":10,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":100,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":1,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":10,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":111,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[893,220],"current":999,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[787,326],"current":1,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[787,326],"current":9,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[787,326],"current":10,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[787,326],"current":111,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[787,326],"current":12000,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[681,432],"current":1,"expanded_level":3,"field":[522,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[847,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[681,432],"current":9,"expanded_level":3,"field":[522,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[847,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[681,432],"current":10,"expanded_level":3,"field":[522,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[847,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[681,432],"current":111,"expanded_level":3,"field":[522,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[847,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[681,432],"current":1234567,"expanded_level":2,"field":[783,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":9,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":68,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":68,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":100,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":100,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":111,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":999,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":1,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":9,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":10,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":111,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":12000,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":1,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":9,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":10,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":111,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":1234567,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1236,1648,300]}
+P01_GEOMETRY {"counter":[618,165],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,165],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,165],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,165],"current":68,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":556,"suffix":[1222,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":100,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":111,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[563,220],"current":999,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":264.0,"next_center":844,"previous_center":501,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[457,326],"current":1,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[457,326],"current":9,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[457,326],"current":10,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[457,326],"current":111,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[457,326],"current":12000,"expanded_level":1,"field":[912,233],"fit_error":null,"host":264.0,"next_center":844,"previous_center":395,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+test screens::books::tests::home::carousel_capacity_gestures_context_and_navigation_are_independent ... ok
+P01_GEOMETRY {"counter":[351,432],"current":1,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[351,432],"current":9,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[351,432],"current":10,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[351,432],"current":111,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[351,432],"current":1234567,"expanded_level":2,"field":[783,304],"fit_error":null,"host":264.0,"next_center":844,"previous_center":289,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[673,165],"current":1,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[673,165],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[673,165],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[673,165],"current":1,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[673,165],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[673,165],"current":10,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[673,165],"current":68,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":611,"suffix":[686,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":1,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":10,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":100,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":1,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":9,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":10,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":111,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[618,220],"current":999,"expanded_level":3,"field":[486,179],"fit_error":null,"host":280.0,"next_center":899,"previous_center":556,"suffix":[686,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[512,326],"current":1,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[512,326],"current":9,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[512,326],"current":10,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[512,326],"current":111,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[512,326],"current":12000,"expanded_level":1,"field":[912,233],"fit_error":null,"host":280.0,"next_center":899,"previous_center":450,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[406,432],"current":1,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[406,432],"current":9,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[406,432],"current":10,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[406,432],"current":111,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[406,432],"current":1234567,"expanded_level":2,"field":[783,304],"fit_error":null,"host":280.0,"next_center":899,"previous_center":344,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[948,165],"current":1,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[948,165],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[948,165],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[948,165],"current":1,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[948,165],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[948,165],"current":10,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[948,165],"current":68,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":886,"suffix":[810,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":1,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":10,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":100,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":1,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":9,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":10,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":111,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[893,220],"current":999,"expanded_level":2,"field":[610,179],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":831,"suffix":[810,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[787,326],"current":1,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[787,326],"current":9,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[787,326],"current":10,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[787,326],"current":111,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[787,326],"current":12000,"expanded_level":3,"field":[651,233],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":725,"suffix":[905,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[681,432],"current":1,"expanded_level":3,"field":[522,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[847,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[681,432],"current":9,"expanded_level":3,"field":[522,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[847,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[681,432],"current":10,"expanded_level":3,"field":[522,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[847,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[681,432],"current":111,"expanded_level":3,"field":[522,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[847,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[681,432],"current":1234567,"expanded_level":2,"field":[783,304],"fit_error":null,"host":360.0,"next_center":1174,"previous_center":619,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":9,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1360,165],"current":68,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1298,"suffix":[1222,117],"total":68,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":100,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":100,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":1,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":9,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":10,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":111,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1305,220],"current":999,"expanded_level":1,"field":[1022,179],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1243,"suffix":[1222,117],"total":999,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":1,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":9,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":10,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":111,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1199,326],"current":12000,"expanded_level":1,"field":[912,233],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1137,"suffix":[1166,173],"total":12000,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":1,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":9,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":10,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":111,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+P01_GEOMETRY {"counter":[1093,432],"current":1234567,"expanded_level":2,"field":[783,304],"fit_error":null,"host":480.0,"next_center":1586,"previous_center":1031,"suffix":[1108,231],"total":1234567,"viewport":[1648,1236,300]}
+test ui::widgets::pager::universal::tests::counter_regions_use_actual_navigation_centerlines_and_stable_tiers ... ok
+
+test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 1980 filtered out; finished in 2.18s

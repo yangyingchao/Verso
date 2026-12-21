@@ -181,6 +181,7 @@ impl Picker {
             self.sheet = sheet;
         }
         let r = self.sheet.rect();
+        let row_h = if paged { (r.h - heading - help - footer) / visible.len().max(1) as i32 } else { row_h };
         for (i, b) in self.rows.iter_mut().enumerate() {
             b.place(
                 if visible.contains(&i) {
@@ -218,7 +219,7 @@ impl Picker {
                 &b.label,
                 t.body.weight(if selected { Weight::SemiBold } else { Weight::Regular }).gray(fg),
                 label,
-                HAlign::Left,
+                if self.fit_preview { HAlign::Left } else { HAlign::Center },
             );
             if self.fit_preview {
                 cx.line(
@@ -243,7 +244,7 @@ impl Picker {
                 HAlign::Left,
             );
         }
-        self.pager.place(Rect::new(r.x + t.px(16.), bottom + help, r.w - t.px(32.), footer), t);
+        self.pager.place(Rect::new(r.x + t.px(16.), r.bottom() - footer, r.w - t.px(32.), footer), t);
         self.pager.draw(cx);
     }
     pub fn gesture(&mut self, g: &Gesture) -> Option<Option<usize>> {
@@ -293,10 +294,22 @@ mod batch2_tests {
             loop {
                 picker.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
                 assert!(screen.contains_rect(&picker.sheet.rect()));
+                assert_eq!(picker.pager.rect().bottom(), screen.bottom(), "pager stays at panel bottom");
+                if picker.pager.page == 0 {
+                    let r = picker.rows[0].rect();
+                    let white_x: Vec<_> = (r.y..r.bottom() - 1)
+                        .flat_map(|y| (r.x..r.right()).map(move |x| (x, y)))
+                        .filter_map(|(x, y)| {
+                            (canvas.gray_data()[(y * w + x) as usize] == crate::ui::theme::PAPER).then_some(x)
+                        })
+                        .collect();
+                    let ink_center = (white_x.iter().min().unwrap() + white_x.iter().max().unwrap()) / 2;
+                    assert!((ink_center - r.center().x).abs() <= t.px(3.), "selected label stays centered");
+                }
                 for i in picker.visible() {
                     let r = picker.rows[i].rect();
                     assert!(picker.sheet.rect().contains_rect(&r));
-                    assert_eq!(r.h, t.px(44.));
+                    assert!(r.h >= t.px(44.));
                     seen.push(i);
                 }
                 if picker.pager.page + 1 == picker.pager.pages {

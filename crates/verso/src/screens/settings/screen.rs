@@ -437,8 +437,6 @@ impl<P: Page> Screen for SettingsPage<P> {
                 }
                 let n = self.pages.collection.displayed.saturating_sub(1).min(all.len() - 1);
                 (visible, layout) = all.into_iter().nth(n).unwrap();
-                let bottom = visible.iter().map(|i| layout.rows[*i].rect.bottom()).max().unwrap_or(self.content.y);
-                self.pages.compact_footer(bottom, t);
             }
             self.placed.clear();
             for (i, (row, placed)) in sections.iter().flat_map(|s| &s.rows).zip(&layout.rows).enumerate() {

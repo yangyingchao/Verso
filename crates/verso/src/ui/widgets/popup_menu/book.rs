@@ -120,7 +120,10 @@ impl PopupMenu {
         self.rect = Rect::new(a.screen.right() - w, a.screen.bottom() - h, w, h);
         a.header = Rect::new(self.rect.x + t.px(16.), self.rect.y + t.px(14.), w - t.px(32.), t.px(title_h));
         a.body = Rect::new(a.header.x, a.header.bottom() + t.px(8.), a.header.w, count as i32 * self.row_h);
-        a.footer = Rect::new(self.rect.x + t.px(16.), a.body.bottom(), w - t.px(32.), footer_h);
+        a.footer = Rect::new(self.rect.x + t.px(16.), self.rect.bottom() - footer_h, w - t.px(32.), footer_h);
+        if footer_h > 0 {
+            a.body.h = a.footer.y - a.body.y;
+        }
         a.pagination.place(
             Placement { owner: a.footer, parent: self.rect, screen: a.screen, centered: false },
             &a.collection,
@@ -149,7 +152,11 @@ impl PopupMenu {
         if k < start || k >= start + self.rows {
             return Rect::default();
         }
-        Rect::new(a.body.x, a.body.y + (k - start) as i32 * self.row_h, a.body.w, self.row_h)
+        let count = (self.items.len() - start).min(self.rows) as i32;
+        let slot = (k - start) as i32;
+        let y = a.body.y + a.body.h * slot / count;
+        let bottom = a.body.y + a.body.h * (slot + 1) / count;
+        Rect::new(a.body.x, y, a.body.w, bottom - y)
     }
     pub(super) fn book_gesture(&mut self, g: &Gesture) -> Option<MenuEvent> {
         let a = self.adaptive.as_mut().unwrap();

@@ -1,5 +1,7 @@
 # PPW5 Refinement — Batch 2
 
+> Historical Batch 2 checkpoint. The [owner correction](correction/README.md) supersedes its arrow allocation, upward footer placement and label alignment; other improvements and evidence remain.
+
 **Host implementation complete; owner review and physical PPW5 verification pending.**
 Baseline: native `c657a80def1b240205619fc885fbb40b56ab4a7f`. Batch 1 host behavior and B1.1 diagnostics remain accepted. Startup performance remains unverified; this work makes no startup improvement claim.
 

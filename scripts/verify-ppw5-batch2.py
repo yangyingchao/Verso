@@ -7,7 +7,7 @@ import sim
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--phase', choices=['before','after'],required=True)
-parser.add_argument('--arrows-only',action='store_true',help='Use retained after snapshots for focused arrow journeys')
+parser.add_argument('--pagination-only',action='store_true',help='Use retained after snapshots for focused pagination journeys')
 parser.add_argument('--binary',type=pathlib.Path)
 parser.add_argument('--out',type=pathlib.Path,default=pathlib.Path('/private/tmp/verso-ppw5-batch2-review'))
 a=parser.parse_args()
@@ -33,7 +33,7 @@ def run(name,wide,screen,steps=(),settings=None):
  print(a.phase,name,state['screen'],flush=True)
  return state
 
-for wide in ([] if a.arrows_only else [False,True]):
+for wide in ([] if a.pagination_only else [False,True]):
  suffix='landscape'if wide else'portrait'
  reading=run('reading-'+suffix,wide,'settings/reading')
  row=next(r for r in reading['rows']if r['id']=='page_numbers')['rect']
@@ -64,28 +64,35 @@ for wide in ([] if a.arrows_only else [False,True]):
   visible=run('reading-next-'+suffix,wide,'settings/reading',prefix)
  else:raise AssertionError('Text shaping not reachable')
 
-if a.arrows_only:
- assert a.phase=='after','Arrow snapshots are supplied by the after phase'
+if a.pagination_only:
+ assert a.phase=='after','Pagination snapshots are supplied by the after phase'
  for wide in [False,True]:
   suffix='landscape'if wide else'portrait'
   library=json.loads((out/f'library-{suffix}.state.json').read_text())['library']
   home=json.loads((out/f'home-{suffix}.state.json').read_text())
+  assert library['previous']==[0,0,0,0] and library['next']==[0,0,0,0]
+  assert library['empty']['count']==12
+  assert len(library['empty']['visible'])==(5 if wide else 3)
+  scale=1236/360;floor=(359 if wide else 479)*scale
+  assert abs(library['pager'][1]+library['pager'][3]-floor)<2
   enter=tap(home['navigation']['library'])+['--settle']
-  prev=tap(library['previous']);nxt=tap(library['next'])
-  for label,steps,want in [('previous-disabled',prev,1),('next',nxt,2),('next-previous',nxt+prev,1),
-                          ('last-next-disabled',nxt*library['pages'],library['pages'])]:
-   state=run('arrows-'+label+'-'+suffix,wide,'home',enter+steps)
+  body=library['body'];x=body[0]+body[2]//2;y=body[1]+body[3]//2
+  nxt=['--swipe',f'{x},{y},{x-200},{y}'];prev=['--swipe',f'{x},{y},{x+200},{y}']
+  for label,steps,want in [('next',nxt,2),('next-previous',nxt+prev,1),('last-next-boundary',nxt*library['pages'],library['pages'])]:
+   state=run('pagination-'+label+'-'+suffix,wide,'home',enter+steps)
    assert state['library']['page']==want,(label,state['library'])
-  counter=library['empty']['pager'];scale=1236/360
-  x=counter[0]+counter[2]/2;y=counter[1]+counter[3]/2
-  if wide:y+=44*scale
-  else:x=counter[0]+counter[2]+18*scale
-  state=run('arrows-empty-next-'+suffix,wide,'home',enter+['--tap',f'{round(x)},{round(y)}'])
+  r=library['empty']['visible'][0]['cell'];x=r[0]+r[2]//2;y=r[1]+r[3]//2
+  state=run('pagination-empty-next-'+suffix,wide,'home',enter+['--swipe',f'{x},{y},{x-200},{y}'])
   assert state['library']['empty']['page']==2 and state['library']['page']==1
-  state=run('arrows-menu-outside-'+suffix,wide,'home',enter+tap(library['header'])+['--tap','1200,600'])
+  state=run('pagination-menu-outside-'+suffix,wide,'home',enter+tap(library['header'])+['--tap','1200,600'])
   assert 'browse_picker'not in state and state['library']['page']==1
+  folders=json.loads((out/f'folders-{suffix}.state.json').read_text())
+  target=['--tap',f'{round(((480 if wide else 360)-34)*scale)},{round(((360 if wide else 480)-22)*scale)}']
+  state=run('pagination-settings-last-'+suffix,wide,'settings/library',target*(folders['pages']-1),
+            settings={'library_folders':[str(books),*[str(root/f'Source {i:02}')for i in range(12)]]})
+  assert state['page']==state['pages']
 
 report={'phase':a.phase,'native_checkpoint':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
         'binary_sha256':hashlib.sha256(sim.VERSO.read_bytes()).hexdigest(),'cases':records}
-(out/('arrow-receipts.json'if a.arrows_only else'receipts.json')).write_text(json.dumps(report,indent=2)+'\n')
+(out/('pagination-receipts.json'if a.pagination_only else'receipts.json')).write_text(json.dumps(report,indent=2)+'\n')
 print('PASS',len(records),'focused simulator scenarios',out)

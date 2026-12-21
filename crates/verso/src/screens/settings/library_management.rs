@@ -222,24 +222,26 @@ impl LibraryManagement {
             .collect();
         self.remove.clear();
         let start = (self.collection.displayed - 1) * capacity;
-        if pages {
-            self.slot.y = (self.body.y + (self.controls.len() - start).min(capacity) as i32 * t.px(44.) + t.px(8.))
-                .min(self.screen.bottom() - t.px(44.));
-        }
+        // Capacity still uses the minimum row; layout shares the remaining body height.
+        let shown = (self.controls.len() - start).min(capacity).max(1) as i32;
+        self.body.h = available - self.slot.h;
         for (i, (control, button)) in self.controls.iter_mut().enumerate().skip(start).take(capacity) {
-            let rect = Rect::new(self.body.x, self.body.y + (i - start) as i32 * t.px(44.), self.body.w, t.px(44.));
+            let slot = (i - start) as i32;
+            let y = self.body.y + self.body.h * slot / shown;
+            let bottom = self.body.y + self.body.h * (slot + 1) / shown;
+            let rect = Rect::new(self.body.x, y, self.body.w, bottom - y);
             button.place(rect, &t);
             if matches!(control, Control::Discovery) {
                 button.enabled = false;
             }
             if matches!(control, Control::Rescan) {
                 button.kind = ButtonKind::Secondary;
-                button.place_with_hit(Rect::new(rect.x, rect.y + t.px(4.), t.px(122.), t.px(36.)), rect);
+                button.place_with_hit(Rect::new(rect.x, rect.center().y - t.px(18.), t.px(122.), t.px(36.)), rect);
             }
             if let Control::Root(path) = control {
                 button.enabled = false;
                 let mut remove = IconButton::new(Icon::Close);
-                remove.place(Rect::new(rect.right() - t.px(44.), rect.y, t.px(44.), t.px(44.)));
+                remove.place(Rect::new(rect.right() - t.px(44.), rect.center().y - t.px(22.), t.px(44.), t.px(44.)));
                 remove.enabled = !Store::library_folders_overridden()
                     && self.roots.iter().any(|p| p != path && std::fs::read_dir(p).is_ok());
                 self.remove.push((path.clone(), remove));
@@ -556,6 +558,30 @@ impl Screen for LibraryManagement {
 mod tests {
     use super::*;
     use crate::screens::settings::screen::tests::{env, tap};
+
+    #[test]
+    fn correction_keeps_settings_arrows_at_bottom_and_distributes_the_last_page() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path().join("state"));
+        store
+            .update_settings(|s| s.library_folders = Some((0..13).map(|i| format!("/source/{i}").into()).collect()))
+            .unwrap();
+        let t = Theme::for_dpi(300);
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            let mut page = LibraryManagement::new(&t, screen, env(&store));
+            let ticket = page.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Last).unwrap();
+            page.collection.accept(ticket);
+            page.reload(&t);
+            super::super::screen::tests::draw(&mut page, &t, screen);
+            assert_eq!(page.slot.bottom(), screen.bottom());
+            assert_eq!(page.body.bottom(), page.slot.y);
+            assert!(!page.pager.geometry.previous.is_empty() && !page.pager.geometry.next.is_empty());
+            let start = (page.collection.displayed - 1) * page.capacity;
+            let buttons: Vec<_> = page.controls.iter().skip(start).take(page.capacity).map(|(_, b)| b.rect()).collect();
+            assert!(buttons.iter().all(|r| screen.contains_rect(r)));
+            assert!(buttons.last().unwrap().bottom() >= page.body.bottom() - page.theme(&t).px(4.));
+        }
+    }
 
     #[test]
     fn search_and_rotation_restore_the_accepted_preference_owner() {

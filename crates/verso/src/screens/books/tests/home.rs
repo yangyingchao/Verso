@@ -115,7 +115,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     assert_eq!(books.home_message(), Some(HomeMessage::Finding));
     assert_eq!(
         books.home_view.library_card,
-        crate::ui::layout::ReferenceViewport::new(screen).rect(135., 435., 70., 44.)
+        crate::ui::layout::ReferenceViewport::new(screen).rect(181., 435., 70., 44.)
     );
     let empty_card = books.home_view.library_card;
     let empty_notice = books.home_view.notice_rect;
@@ -435,6 +435,15 @@ fn carousel_capacity_gestures_context_and_navigation_are_independent() -> anyhow
             Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
         assert_eq!(books.books.len(), count);
         assert_eq!(books.home_view.collection.bounds.total(), Some(3));
+        {
+            let (mut canvas, mut text, mut icons) = renderers(w, h);
+            books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+            let geometry = books.home_view.pagination.geometry;
+            assert!(geometry.previous.is_empty() && geometry.next.is_empty());
+            assert!(
+                geometry.counter.bottom() >= screen.bottom() - t.with_reference(ReferenceViewport::new(screen)).px(2.)
+            );
+        }
         let featured = books.home_view.continue_id.clone();
         assert!(!books.books.iter().any(|b| Some(&b.id) == featured.as_ref()));
         assert_eq!(&books.books[..4].iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), &["3", "2", "1", "0"]);
@@ -489,7 +498,7 @@ fn carousel_capacity_gestures_context_and_navigation_are_independent() -> anyhow
         assert_eq!(books.grid.page, 0);
         if w < h {
             let v = ReferenceViewport::new(screen);
-            assert_eq!(books.home_view.home_tab, v.rect(63., 435., 70., 44.));
+            assert_eq!(books.home_view.home_tab, v.rect(109., 435., 70., 44.));
         }
         // Partial last pages preserve the normal column pitch and cover size.
         books.home.books.retain(|e| {

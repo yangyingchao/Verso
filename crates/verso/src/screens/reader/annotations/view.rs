@@ -100,7 +100,8 @@ impl View {
             } else {
                 crate::ui::widgets::pager::universal::Variant::Compact
             })
-            .with_compact_wrap(),
+            .with_compact_wrap()
+            .with_collapsed_arrows(),
             navigation: Collection::new(44, 1, Bounds::Known(1), 1),
             swipe: Default::default(),
             pagination_swipe: Default::default(),
@@ -357,7 +358,8 @@ impl View {
         } else {
             crate::ui::widgets::pager::universal::Variant::Compact
         })
-        .with_compact_wrap();
+        .with_compact_wrap()
+        .with_collapsed_arrows();
         self.direct = resume.direct;
         let subset = resume
             .subset

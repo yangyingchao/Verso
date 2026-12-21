@@ -60,11 +60,6 @@ impl Pages {
         self.heights = vec![self.list.h; count.max(1)];
         self.collection.reconfigure(self.key, revision, 1, Bounds::Known(count.max(1)));
     }
-    pub fn compact_footer(&mut self, bottom: i32, t: &Theme) {
-        if self.ranges.len() > 1 {
-            self.slot.y = (bottom + t.px(8.)).min(self.area.bottom() - t.px(44.));
-        }
-    }
     fn intent(&mut self, intent: Intent, cx: &mut EventCx) {
         match intent {
             Intent::Open => self.collection.open(),

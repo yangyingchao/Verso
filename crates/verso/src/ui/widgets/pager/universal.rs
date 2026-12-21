@@ -88,6 +88,7 @@ pub struct UniversalPagination {
     can_expand: bool,
     wrap_compact: bool,
     trailing_dots: bool,
+    collapsed_arrows: bool,
 }
 impl Default for UniversalPagination {
     fn default() -> Self {
@@ -115,7 +116,13 @@ impl UniversalPagination {
             can_expand: false,
             wrap_compact: false,
             trailing_dots: false,
+            collapsed_arrows: false,
         }
+    }
+    /// A host such as Notes can retain arrows without changing passive Home/Library docks.
+    pub fn with_collapsed_arrows(mut self) -> Self {
+        self.collapsed_arrows = true;
+        self
     }
     /// Compact hosts with a fixed slot may reuse the rail's exact-number line wrapping.
     /// This does not move the collapsed owner or invoke expanded UP01 fallback.
@@ -222,8 +229,8 @@ impl UniversalPagination {
             self.cancel_edit();
             return;
         }
-        let compact = self.variant == Variant::Compact;
-        let rail = self.variant == Variant::Rail;
+        let compact = matches!(self.variant, Variant::Compact | Variant::Rail);
+        let arrows = !compact || self.collapsed_arrows;
         self.dots = self.variant != Variant::PassiveNumeric && total.is_some_and(|n| n <= 3);
         self.can_expand = self.variant != Variant::PassiveNumeric && !self.dots && total.is_some();
         if !self.can_expand {
@@ -238,12 +245,12 @@ impl UniversalPagination {
         let center_w = if self.variant == Variant::Compact && self.dots && self.trailing_dots {
             let n = total.unwrap_or(2);
             t.px(6. * n as f32 + 7. * (n - 1) as f32)
-        } else if compact || rail {
-            if rail {
+        } else if compact {
+            if self.variant == Variant::Rail {
                 t.px(46.0)
             } else {
                 if self.wrap_compact {
-                    t.px(64.0).max(measured).min((owner.w - t.px(72.)).max(0))
+                    t.px(64.0).max(measured).min(owner.w - if arrows { t.px(72.) } else { 0 })
                 } else {
                     t.px(64.0).max(measured)
                 }
@@ -251,30 +258,25 @@ impl UniversalPagination {
         } else {
             Self::indicator_width(t, text, c.requested, total)
         };
-        let width = center_w + if rail { 0 } else { t.px(72.0) };
-        let height = t.px(if rail { 132. } else { 44. });
+        let width = center_w + if arrows { t.px(72.0) } else { 0 };
         let collapsed = if centered {
-            owner.center_box(width, height)
+            owner.center_box(width, t.px(44.0))
         } else {
-            Rect::new(owner.right() - width, owner.bottom() - height, width, height)
+            Rect::new(owner.right() - width, owner.bottom() - t.px(44.0), width, t.px(44.0))
         };
         let rail_fits = !(self.variant == Variant::Rail || (self.variant == Variant::Compact && self.wrap_compact))
             || Self::rail_lines(&label, center_w, t, text).is_some();
         if !rail_fits {
             self.fit_error = Some("Exact numbers cannot fit the fixed Library rail at the approved typography".into());
-        } else if width > owner.w || owner.h < height {
+        } else if width > owner.w || owner.h < t.px(44.0) {
             self.fit_error = Some("Exact pagination does not fit the owning allocation".into());
         } else {
             self.geometry.collapsed = collapsed;
-            if rail {
-                self.geometry.previous = Rect::new(collapsed.center().x - t.px(18.), collapsed.y, t.px(36.), t.px(44.));
-                self.geometry.counter = Rect::new(collapsed.x, collapsed.y + t.px(44.), center_w, t.px(44.));
-                self.geometry.next =
-                    Rect::new(collapsed.center().x - t.px(18.), collapsed.y + t.px(88.), t.px(36.), t.px(44.));
-            } else {
-                self.geometry.counter = Rect::new(collapsed.x + t.px(36.), collapsed.y, center_w, collapsed.h);
-                self.geometry.previous = Rect::new(collapsed.x, collapsed.y, t.px(36.), collapsed.h);
-                self.geometry.next = Rect::new(collapsed.right() - t.px(36.), collapsed.y, t.px(36.), collapsed.h);
+            self.geometry.counter =
+                Rect::new(collapsed.x + if arrows { t.px(36.0) } else { 0 }, collapsed.y, center_w, collapsed.h);
+            if arrows {
+                self.geometry.previous = Rect::new(collapsed.x, collapsed.y, t.px(36.0), collapsed.h);
+                self.geometry.next = Rect::new(collapsed.right() - t.px(36.0), collapsed.y, t.px(36.0), collapsed.h);
             }
         }
         if c.expanded && self.can_expand {
@@ -582,8 +584,10 @@ impl UniversalPagination {
                 cx.line(message, st, rect, HAlign::Center);
             }
         } else if !geo.collapsed.is_empty() {
-            self.previous.draw(cx);
-            self.next.draw(cx);
+            if !matches!(self.variant, Variant::Compact | Variant::Rail) || self.collapsed_arrows {
+                self.previous.draw(cx);
+                self.next.draw(cx);
+            }
             if self.dots {
                 Self::draw_indicator(cx, geo.counter, c.displayed, c.bounds.total(), true);
             } else {
@@ -762,6 +766,25 @@ mod tests {
         assert!(p.geometry.field.w > t.px(52.0));
     }
     #[test]
+    fn correction_respects_host_specific_collapsed_arrow_presentation() {
+        let t = theme(360, 480, 300);
+        let c = Collection::new(1, 6, Bounds::Known(68), 1);
+        for variant in [Variant::Compact, Variant::Rail, Variant::Standard] {
+            let mut passive = UniversalPagination::new(variant);
+            layout(&mut passive, &c, &t, 136., 360.);
+            assert_eq!(passive.geometry.previous.is_empty(), variant != Variant::Standard);
+            assert_eq!(passive.geometry.next.is_empty(), variant != Variant::Standard);
+            assert_eq!(passive.geometry.collapsed.bottom(), t.px(480.));
+        }
+        let mut notes = UniversalPagination::new(Variant::Compact).with_compact_wrap().with_collapsed_arrows();
+        layout(&mut notes, &c, &t, 136., 360.);
+        assert!(notes.fit_error.is_none());
+        assert_eq!(notes.geometry.previous.w, t.px(36.));
+        assert_eq!(notes.geometry.counter.w, t.px(64.));
+        assert_eq!(notes.geometry.next.h, t.px(44.));
+    }
+
+    #[test]
     fn compact_rail_passive_numeric_and_unknown_do_not_invent_actions() {
         let t = theme(360, 480, 300);
         for variant in [Variant::Compact, Variant::Rail, Variant::PassiveNumeric, Variant::Standard] {
@@ -772,7 +795,7 @@ mod tests {
                 assert!(p.geometry.bar.is_empty());
                 assert_eq!(p.can_expand, variant != Variant::PassiveNumeric && bounds == Bounds::Known(68));
                 assert_eq!(p.dots, variant != Variant::PassiveNumeric && bounds == Bounds::Known(2));
-                assert!(!p.geometry.previous.is_empty());
+                assert_eq!(p.geometry.previous.is_empty(), matches!(variant, Variant::Compact | Variant::Rail));
                 if bounds.total().is_none() {
                     assert!(!p.next.enabled);
                     assert_eq!(c.target(Navigation::Last), None);
