@@ -1,0 +1,54 @@
+{
+  "connection_recovery": null,
+  "controls": [
+    {
+      "label": "Show empty folders",
+      "rect": [
+        55,
+        179,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Series badges",
+      "rect": [
+        55,
+        330,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Progress style",
+      "rect": [
+        55,
+        481,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Progress by book length",
+      "rect": [
+        55,
+        632,
+        1538,
+        151
+      ]
+    }
+  ],
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "page": 2,
+  "pages": 3,
+  "removal": [],
+  "roots": [
+    "/private/tmp/ppw5-owner-layout/storage/documents"
+  ],
+  "screen": "Library & Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

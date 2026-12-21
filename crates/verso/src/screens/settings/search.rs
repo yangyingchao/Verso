@@ -551,36 +551,20 @@ mod tests {
     }
 
     #[test]
-    fn home_progress_aliases_keep_real_owner_current_context_and_result_page() {
+    fn removed_home_progress_is_absent_and_remaining_owner_keeps_result_page() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("data"));
         let t = Theme::for_dpi(300);
-        for (mode, value) in ["Page position", "Pages left", "Time left"].iter().enumerate() {
-            store.update_settings(|s| s.home_progress_mode = mode).unwrap();
-            let entries = index(&t, SCREEN, &env(&store));
-            for query in ["page", "page position", "pages left", "time left"] {
-                let entry = find(&entries, query)
-                    .into_iter()
-                    .map(|i| &entries[i])
-                    .find(|e| e.name == "Home progress")
-                    .expect("semantic alias");
-                assert_eq!((entry.page, entry.row), (PageId::Library, Some("progress")));
-                assert!(entry.sub().contains(value));
-            }
-        }
-        // A later result collection survives opening its real owner, return and rotation.
-        // Category ownership changes may alter ranking. Keep exercising a real later
-        // collection page without making an unrelated row ordering the contract.
-        let (query, home, page) = ["p", "t", "l", "r"]
-            .into_iter()
-            .find_map(|query| {
-                let initial = SettingsSearch::restore(&t, SCREEN, env(&store), query, 1);
-                let home = initial.results.iter().position(|&i| initial.index[i].name == "Home progress")?;
-                let page = home / (initial.per * initial.columns.len()) + 1;
-                (page > 1).then_some((query, home, page))
-            })
-            .expect("a real semantic query keeps Home progress on a later result page");
-        assert!(page > 1, "exercise a later result page");
+        let entries = index(&t, SCREEN, &env(&store));
+        assert!(
+            entries.iter().all(|e| e.name != "Home progress" && (e.page, e.row) != (PageId::Library, Some("progress")))
+        );
+        // The remaining Home setting still reopens its real owner and
+        // returns to its current result collection.
+        let query = "recent";
+        let initial = SettingsSearch::restore(&t, SCREEN, env(&store), query, 1);
+        let home = initial.results.iter().position(|&i| initial.index[i].name == "Show recent books on Home").unwrap();
+        let page = home / (initial.per * initial.columns.len()) + 1;
         let mut search = SettingsSearch::restore(&t, SCREEN, env(&store), query, page);
         let before = search.shown();
         let target = search.result_rect(home - search.first());

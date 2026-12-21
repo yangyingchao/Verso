@@ -1,0 +1,65 @@
+{
+  "completion_failed": false,
+  "connection_recovery": null,
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "recovery": null,
+  "screen": "SetupScreen",
+  "settings_drawer_origin": false,
+  "step": "Turning",
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "turning": {
+    "back": [
+      55,
+      1040,
+      288,
+      151
+    ],
+    "bookmark": [
+      1044,
+      762,
+      549,
+      151
+    ],
+    "diagram": [
+      55,
+      220,
+      934,
+      700
+    ],
+    "feedback": [
+      55,
+      927,
+      934,
+      110
+    ],
+    "next": [
+      1250,
+      1051,
+      343,
+      151
+    ],
+    "options": [
+      [
+        1044,
+        268,
+        549,
+        151
+      ],
+      [
+        1044,
+        419,
+        549,
+        151
+      ],
+      [
+        1044,
+        570,
+        549,
+        151
+      ]
+    ]
+  }
+}

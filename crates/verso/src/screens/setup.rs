@@ -234,13 +234,21 @@ impl SetupScreen {
         let landscape = screen.w > screen.h;
         let selected = TapZones::ALL.iter().position(|&z| z == settings.tap_zones).unwrap_or(0);
         let mut zones = Segmented::texts(&["Standard", "Left-handed", "Halves"], selected);
-        let (sketch, options_y) =
-            if landscape { (at(16., 66., 224., 168.), 248.) } else { (at(102., 68., 156., 208.), 294.) };
-        zones.place(at(16., options_y, width - 32., 44.));
-        let switches =
-            if landscape { at(260., 190., width - 276., 44.) } else { at(16., options_y + 52., width - 32., 44.) };
-        let caption =
-            if landscape { at(260., 66., width - 276., 44.) } else { at(16., options_y + 96., width - 32., 22.) };
+        let (sketch, switches, caption) = if landscape {
+            zones.place_tabs(at(304., 78., width - 320., 132.), true);
+            (at(16., 64., 272., 204.), at(304., 222., width - 320., 44.), at(16., 270., 272., 32.))
+        } else {
+            let options_y = height - 153.;
+            zones.place(at(16., options_y, width - 32., 44.));
+            let diagram_h = options_y - 76.;
+            let diagram_w = diagram_h * 0.75;
+            (
+                at((width - diagram_w) / 2., 64., diagram_w, diagram_h),
+                at(16., options_y + 52., width - 32., 44.),
+                // Existing tap feedback uses the unused space between Back/Next.
+                at(104., height - 61., width - 224., 48.),
+            )
+        };
         let mut corner = Toggle::control(settings.bookmark_corner);
         corner.place_with_hit(
             switches.right(),
@@ -491,7 +499,7 @@ impl SetupScreen {
 
     fn draw_turning(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        for (i, r) in self.zones.rect().columns(3, 0).into_iter().enumerate() {
+        for (i, r) in self.zones.segments().enumerate() {
             let mut segment = Button::choice(["Standard", "Left-handed", "Halves"][i], i == self.zones.selected);
             segment.place_with_hit(r, r);
             segment.content_padding(0);
@@ -796,7 +804,8 @@ impl Screen for SetupScreen {
 
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
-        serde_json::json!({"screen":"SetupScreen","step":format!("{:?}",self.current()),"completion_failed":self.completion_failed,
+        let rect = |r: Rect| [r.x, r.y, r.w, r.h];
+        serde_json::json!({"turning":(self.current()==Page::Turning).then(||serde_json::json!({"diagram":rect(self.sketch),"options":self.zones.segments().map(rect).collect::<Vec<_>>(),"bookmark":rect(self.switches),"feedback":rect(self.caption),"back":rect(self.back.hit_rect()),"next":rect(self.next.hit_rect())})),"screen":"SetupScreen","step":format!("{:?}",self.current()),"completion_failed":self.completion_failed,
             "recovery":self.completion_recovery.as_ref().map(|v| serde_json::json!({"panel": [v.sheet.rect().x,v.sheet.rect().y,v.sheet.rect().w,v.sheet.rect().h],
                 "back":[v.buttons[0].rect().x,v.buttons[0].rect().y,v.buttons[0].rect().w,v.buttons[0].rect().h],
                 "retry":[v.buttons[1].rect().x,v.buttons[1].rect().y,v.buttons[1].rect().w,v.buttons[1].rect().h]}))})
@@ -1042,6 +1051,54 @@ mod tests {
     }
 
     #[test]
+    fn owner_layout_turning_controls_and_diagram_keep_mapping_and_navigation() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store::at(temp.path().join("state"));
+        let base = Theme::for_dpi(300);
+        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+            let mut s = SetupScreen::build(&base, screen, store.clone(), Waker::new(|| {}), None, false);
+            s.go(2);
+            let t = &s.theme;
+            let options: Vec<_> = s.zones.segments().collect();
+            assert_eq!(options.len(), 3);
+            assert!(options.iter().all(|r| r.h >= t.px(44.) && r.w >= t.px(44.) && screen.contains_rect(r)));
+            if screen.w < screen.h {
+                assert!(options.iter().all(|r| r.y == options[0].y));
+                assert!(s.sketch.h > t.px(208.));
+                assert!(s.sketch.bottom() < options[0].y);
+                assert!(s.switches.y >= options[0].bottom());
+                assert!((s.back.rect().y - s.switches.bottom()).abs() <= 1);
+                assert!((4 * s.sketch.w - 3 * s.sketch.h).abs() <= 3);
+            } else {
+                assert!(options.iter().all(|r| r.x == options[0].x && r.x > s.sketch.right()));
+                assert!(options.windows(2).all(|r| r[0].bottom() == r[1].y));
+                assert!(s.switches.y > options[2].bottom());
+                assert_eq!(s.switches.x, options[0].x);
+                assert!(s.sketch.w > t.px(224.));
+                assert!((3 * s.sketch.w - 4 * s.sketch.h).abs() <= 3);
+            }
+            assert!(s.sketch.bottom() < s.back.rect().y && s.switches.bottom() <= s.back.rect().y);
+            for (i, r) in options.iter().enumerate() {
+                with_cx(&base, |cx| {
+                    s.on_gesture(Gesture::Down(r.center()), cx);
+                    s.on_gesture(Gesture::Tap(r.center()), cx);
+                });
+                assert_eq!(store.settings().tap_zones, TapZones::ALL[i]);
+            }
+            assert!(s.corner.hit_rect().intersect(&s.back.hit_rect()).is_none());
+            assert!(s.corner.hit_rect().intersect(&s.next.hit_rect()).is_none());
+            let before = store.settings().bookmark_corner;
+            let corner = s.corner.rect().center();
+            with_cx(&base, |cx| {
+                s.on_gesture(Gesture::Down(corner), cx);
+                s.on_gesture(Gesture::Tap(corner), cx);
+            });
+            assert_eq!(store.settings().bookmark_corner, !before);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn refined_pages_preserve_values_and_ready_toggle_saves_in_both_orientations() -> anyhow::Result<()> {
         for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
             let dir = tempfile::tempdir()?;
@@ -1208,7 +1265,7 @@ mod tests {
                 assert!(
                     text.width(&action.label, t.text(TypeRole::Label)) + t.px(44.) as f32 <= action.rect().w as f32
                 );
-                let segment = s.zones.rect().columns(3, 0)[0];
+                let segment = s.zones.segments().next().unwrap();
                 for label in ["Standard", "Left-handed", "Halves"] {
                     assert!(text.width(label, t.body.size(t.px_f32(11.))) <= segment.w as f32);
                 }

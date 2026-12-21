@@ -317,7 +317,9 @@ impl FolderPicker {
                 theme,
             );
             let y = screen.y + theme.px(44.) + if self.up { theme.px(44.) } else { 0 };
-            self.path = Rect::new(screen.x + theme.margin, y, width - 2 * theme.margin, theme.px(38.));
+            // The path is static text. Reserve the 44 px minimum for the
+            // folder rows, parent navigation and footer actions.
+            self.path = Rect::new(screen.x + theme.margin, y, width - 2 * theme.margin, theme.px(24.));
             self.add = Button::control("Add this folder", ButtonKind::Primary);
             self.add.place(
                 Rect::new(
@@ -363,7 +365,13 @@ impl FolderPicker {
             row
         }));
         self.list = List::new(rows);
-        self.list.place(self.list_rect, t.row, t.margin);
+        let row_h = if self.reference.is_some() {
+            let capacity = (self.list_rect.h / t.row).max(1);
+            (self.list_rect.h / capacity).max(t.row)
+        } else {
+            t.row
+        };
+        self.list.place(self.list_rect, row_h, t.margin);
         let pages = self.list.paging().pages();
         self.pager.set(0, pages);
         self.collection.reconfigure(
@@ -490,7 +498,7 @@ impl Screen for FolderPicker {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":"FolderPicker","path":self.current,"up":self.up,"up_label":self.up_button.label,"up_rect":rect(self.up_button.rect()),"path_rect":rect(self.path),"eligible":self.add.enabled,"note":self.note_text,"note_visible":self.reference.is_none()||(!self.add.enabled&&self.note_text!=PARENT_OVERLAP),"capacity":self.list.paging().per_page,"footer":rect(self.pager.rect()),"pages":self.list.paging().pages(),"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
+        serde_json::json!({"screen":"FolderPicker","path":self.current,"up":self.up,"up_label":self.up_button.label,"up_rect":rect(self.up_button.rect()),"path_rect":rect(self.path),"eligible":self.add.enabled,"note":self.note_text,"note_visible":self.reference.is_none()||(!self.add.enabled&&self.note_text!=PARENT_OVERLAP),"capacity":self.list.paging().per_page,"rows":self.list.visible().map(|(_,r)|rect(r)).collect::<Vec<_>>(),"footer":rect(self.pager.rect()),"pages":self.list.paging().pages(),"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if let Some(v) = &mut self.confirmation {
@@ -682,7 +690,7 @@ mod tests {
             assert!(!picker.add.enabled);
             assert_eq!(picker.pager.rect().bottom(), screen.bottom() - t.px(60.));
             let capacity = picker.list.paging().per_page;
-            assert!(capacity == if screen.w < screen.h { 6 } else { 3 });
+            assert!(capacity == if screen.w < screen.h { 7 } else { 4 });
             assert!(picker.list_rect.h >= capacity as i32 * t.px(44.));
             let short = root.join("Folder 00");
             picker.open(short, &t);

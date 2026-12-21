@@ -286,8 +286,17 @@ impl Segmented {
     /// Unified outlined single-choice group, using the foundation input owner.
     /// Internal segment edges stay square; only the shared outside has corners.
     pub fn draw_joined(&self, cx: &mut DrawCx) {
+        self.draw_joined_group(cx, true);
+    }
+
+    /// Choices that share their popup's existing outer boundary.
+    pub fn draw_joined_in_popup(&self, cx: &mut DrawCx) {
+        self.draw_joined_group(cx, false);
+    }
+
+    fn draw_joined_group(&self, cx: &mut DrawCx, outer_border: bool) {
         let t = cx.theme;
-        let radius = t.px_f32(3.);
+        let radius = if outer_border { t.px_f32(3.) } else { 0. };
         cx.canvas.fill_rounded_rect(self.rect, radius, PAPER);
         for (i, (r, item)) in self.segments().zip(&self.items).enumerate() {
             let active = i == self.selected || self.down_on == Some(i);
@@ -315,7 +324,9 @@ impl Segmented {
                 );
             }
         }
-        cx.canvas.stroke_rounded_rect(self.rect, radius, t.px_f32(1.), INK);
+        if outer_border {
+            cx.canvas.stroke_rounded_rect(self.rect, radius, t.px_f32(1.), INK);
+        }
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {

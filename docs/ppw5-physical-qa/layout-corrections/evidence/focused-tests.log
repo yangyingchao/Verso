@@ -1,0 +1,93 @@
+   Compiling verso v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.19s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 3 tests
+test ui::widgets::popup_menu::tests::owner_layout_progress_uses_one_outer_border_and_two_scope_dividers ... ok
+test screens::setup::tests::owner_layout_turning_controls_and_diagram_keep_mapping_and_navigation ... ok
+test screens::books::tests::home::owner_layout_home_progress_saves_mode_and_scope_independently_and_closes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 2056 filtered out; finished in 0.59s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 5 tests
+test screens::folders::tests::folders_display_relative_to_storage_or_home ... ok
+test screens::folders::tests::browsing_stays_inside_the_root_and_adds_or_narrows_folders ... ok
+test screens::folders::tests::physical_qa_folder_capacity_uses_suppressed_note_space_with_fixed_footer ... ok
+test screens::folders::tests::folder_browser_arrows_parent_targets_and_page_ownership_fit_both_orientations ... ok
+test screens::folders::tests::confirmed_root_narrowing_is_atomic_stale_safe_and_preserves_files_and_data ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 2054 filtered out; finished in 0.06s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.09s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 11 tests
+test screens::setup::tests::welcome_takes_the_untested_notice_and_marks_it_seen ... ok
+test screens::setup::tests::welcome_defers_discovery_and_add_uses_effective_store_snapshot ... ok
+test screens::setup::tests::conditional_steps_and_reference_progress_survive_rotation ... ok
+test screens::setup::tests::supported_fonts_fit_setup_actions_and_turning_guidance_in_both_orientations ... ok
+test screens::setup::tests::run_again_shows_current_values_and_stays_done ... ok
+test screens::setup::tests::completion_failure_stays_open_retries_and_restart_keeps_saved_choices ... ok
+test screens::setup::tests::your_page_saves_each_change_and_its_picker_takes_every_tap ... ok
+test screens::setup::tests::owner_layout_turning_controls_and_diagram_keep_mapping_and_navigation ... ok
+test screens::setup::tests::refined_pages_preserve_values_and_ready_toggle_saves_in_both_orientations ... ok
+test screens::setup::tests::choices_save_at_once_and_only_finishing_ends_setup ... ok
+test screens::setup::tests::from_koreader_shows_with_koreader_and_waits_for_the_chosen_folders ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 2048 filtered out; finished in 0.32s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 3 tests
+test screens::settings::library_management::tests::correction_keeps_settings_arrows_at_bottom_and_intrinsic_last_page_rows ... ok
+test screens::settings::library_management::tests::search_and_rotation_restore_the_accepted_preference_owner ... ok
+test screens::settings::library_management::tests::preference_slice_removes_watch_coverage_only_and_preserves_last_valid_root ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 2056 filtered out; finished in 0.09s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 6 tests
+test screens::settings::search::tests::keywords_find_rows_after_names_and_text_is_folded ... ok
+test screens::settings::search::tests::removed_home_progress_is_absent_and_remaining_owner_keeps_result_page ... ok
+test screens::settings::search::tests::a_result_opens_its_row_and_back_keeps_the_query ... ok
+test screens::settings::search::tests::every_page_and_row_is_found_by_its_name ... ok
+test screens::settings::search::tests::landscape_restore_uses_both_new_columns_for_the_result_page ... ok
+test screens::settings::search::tests::hidden_rows_are_not_found ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 2053 filtered out; finished in 0.04s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 10 tests
+test ui::widgets::popup_menu::tests::choose_an_item ... ok
+test ui::widgets::popup_menu::tests::opens_beside_the_finger_on_a_short_screen ... ok
+test ui::widgets::popup_menu::tests::a_choice_under_the_items_switches_without_choosing_an_item ... ok
+test ui::widgets::popup_menu::tests::pressed_items_round_only_the_cards_corners ... ok
+test ui::widgets::popup_menu::tests::stays_on_screen ... ok
+test ui::widgets::popup_menu::tests::tapping_outside_dismisses ... ok
+test ui::widgets::popup_menu::tests::physical_qa_grouped_progress_preserves_six_combinations_targets_and_dismissal ... ok
+test ui::widgets::popup_menu::tests::six_and_eight_actions_keep_touch_targets_and_route_both_columns ... ok
+test ui::widgets::popup_menu::tests::owner_layout_progress_uses_one_outer_border_and_two_scope_dividers ... ok
+test ui::widgets::popup_menu::tests::physical_qa_all_floating_menu_edges_stay_black_inside_viewport ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 2049 filtered out; finished in 0.18s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
+
+running 6 tests
+test ui::widgets::segmented::tests::tapping_a_segment_selects_it ... ok
+test ui::widgets::segmented::tests::hits_the_right_segment ... ok
+test ui::widgets::segmented::tests::proportional_segments_fit_auto_rotate_on_oasis1 ... ok
+test ui::widgets::segmented::tests::single_word_shrinks_to_stay_on_one_line_and_rejects_unreadable_words ... ok
+test ui::widgets::segmented::tests::pill_padding_fits_and_hits_across_screens ... ok
+test ui::widgets::segmented::tests::draws_inset_pill_and_line_dividers ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 2053 filtered out; finished in 0.01s

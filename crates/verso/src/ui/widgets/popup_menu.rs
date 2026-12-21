@@ -181,7 +181,7 @@ impl PopupMenu {
         menu.home_progress = true;
         menu.checked = Some(mode.min(2));
         menu.rows = 3;
-        menu.rect.h = t.px(232.);
+        menu.rect.h = 4 * menu.row_h + 2 * t.px(1.5);
         let gap = t.px(3.);
         let fits_below = anchor.bottom() + gap + menu.rect.h <= screen.bottom() - t.px(44.);
         let fits_above = anchor.y - gap - menu.rect.h >= screen.y + t.px(44.);
@@ -191,8 +191,9 @@ impl PopupMenu {
         }
         menu.place_adjacent(anchor, screen, t);
         let mut control = Segmented::control(&["Chapter", "Book"], usize::from(!chapter));
+        let inset = t.px(1.5);
         let rect =
-            Rect::new(menu.rect.x + t.px(8.), menu.rect.bottom() - t.px(48.), menu.rect.w - t.px(16.), t.px(44.));
+            Rect::new(menu.rect.x + inset, menu.rect.y + inset + 3 * menu.row_h, menu.rect.w - 2 * inset, menu.row_h);
         control.place(rect);
         menu.choice = Some(Choice { label: "Scope".into(), control, rect, touched: false });
         menu
@@ -316,7 +317,13 @@ impl PopupMenu {
             return self.book_item_rect(k);
         }
         if self.reference {
-            let inset = if self.library_sort { theme.px(16.) } else { theme.hairline };
+            let inset = if self.library_sort {
+                theme.px(16.)
+            } else if self.home_progress {
+                theme.px(1.5)
+            } else {
+                theme.hairline
+            };
             let columns = if self.library_sort { 1 } else { self.columns() };
             let width = (self.rect.w - 2 * inset) / columns as i32;
             return Rect::new(
@@ -325,7 +332,7 @@ impl PopupMenu {
                     + theme.px(if self.library_sort {
                         51.
                     } else if self.home_progress {
-                        26.
+                        1.5
                     } else {
                         1.
                     })
@@ -420,24 +427,9 @@ impl PopupMenu {
                     HAlign::Left,
                 );
             }
-            if self.home_progress {
-                let role = t.text(crate::ui::theme::TypeRole::Metadata);
-                cx.line(
-                    "Display",
-                    role,
-                    Rect::new(self.rect.x + t.px(12.), self.rect.y + t.px(3.), self.rect.w - t.px(24.), t.px(23.)),
-                    HAlign::Left,
-                );
-                cx.line(
-                    "Scope",
-                    role,
-                    Rect::new(self.rect.x + t.px(12.), self.rect.y + t.px(160.), self.rect.w - t.px(24.), t.px(23.)),
-                    HAlign::Left,
-                );
-            }
             for (k, (icon, label)) in self.items.iter().enumerate() {
                 let r = self.item_rect(k, &t);
-                if k > 0 {
+                if k > 0 && !self.home_progress {
                     cx.fill(
                         Rect::new(
                             r.x + if self.browse_picker || self.library_sort { 0 } else { t.px(16.) },
@@ -510,7 +502,12 @@ impl PopupMenu {
                 );
             }
             if let Some(choice) = &self.choice {
-                choice.control.draw_joined(cx);
+                if self.home_progress {
+                    choice.control.draw_joined_in_popup(cx);
+                    cx.hline(choice.rect.y, choice.rect.x, choice.rect.right(), t.hairline, INK);
+                } else {
+                    choice.control.draw_joined(cx);
+                }
             }
             // Draw last so selected and pressed rows cannot cover an edge.
             // Sort & view is a docked sheet and keeps its existing treatment.
@@ -644,6 +641,34 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn owner_layout_progress_uses_one_outer_border_and_two_scope_dividers() {
+        use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+        let screen = Rect::new(0, 0, 1236, 1648);
+        let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        for chapter in [false, true] {
+            let menu = PopupMenu::home_progress(Rect::new(600, 200, 200, 151), screen, &t, 0, chapter);
+            let (mut canvas, mut text, mut icons, mut hints) =
+                (Canvas::new(1236, 1648), TextRenderer::new(), IconRenderer::default(), vec![]);
+            menu.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+            let pixel = |x: i32, y: i32| canvas.gray_data()[(y * screen.w + x) as usize];
+            let scope = menu.choice_rect().unwrap();
+            let white = if chapter { scope.x + 3 * scope.w / 4 } else { scope.x + scope.w / 4 };
+            assert_eq!(pixel(white, scope.bottom() - 2), PAPER, "no inner bottom border");
+            assert_eq!(
+                pixel(if chapter { scope.right() - 2 } else { scope.x + 1 }, scope.center().y),
+                PAPER,
+                "no inner side border"
+            );
+            assert_eq!(pixel(white, scope.y), INK, "one horizontal divider");
+            assert_eq!(pixel(scope.center().x, scope.y + scope.h / 4), INK, "one vertical divider");
+            let rows = menu.item_rects(&t);
+            assert_eq!(pixel(rows[2].x + t.px(20.), rows[2].y), PAPER, "no divider between display options");
+            assert_eq!(scope.y, rows[2].bottom(), "no heading gap");
+            assert!(menu.rect.h < t.px(185.));
         }
     }
 

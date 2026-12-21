@@ -1,0 +1,27 @@
+{
+  "parent_commit": "debf899057eadd48892b6f47f486f9a4bd861ac9",
+  "rust_sources": {
+    "crates/verso/src/screens/books/tests/home.rs": "c50ddae65aca9c6f7df5ca0dd194db9d06304541f49c1d6d5cb5321b501cbef2",
+    "crates/verso/src/screens/folders.rs": "ae4c0d9497668de03cc0f383cf6d6382f204ada6320d52ae4c8696563ccc2d16",
+    "crates/verso/src/screens/settings/library_management.rs": "3a8e3c16f7e72b1d4fbe11f0ed81a1a394c979c8d89134281316f016998f375f",
+    "crates/verso/src/screens/settings/search.rs": "6b29671cff35b64f6d58cf159fe40fd030b1c77bd8149e773822ad9ac412bc54",
+    "crates/verso/src/screens/setup.rs": "95d4cc83d096310b115765b2ee0ea146a2fb82dfcc5c57852fe66c01bab7a792",
+    "crates/verso/src/ui/widgets/popup_menu.rs": "c20be93a2b830c66978b628e2bea63951b3afcbef1af90032c404f192c0fda98",
+    "crates/verso/src/ui/widgets/segmented.rs": "413bc67a8a15227c68fff3ba97ab733fa92701e1e90189ac86f5f6dfa2441299"
+  },
+  "host_binary_sha256": "c50a8282441e85a7ecf2847c5cc2b0f1cd01dfff3675b86020c86163e8299650",
+  "focused_unique_tests": 42,
+  "native_after_frames": 11,
+  "preservation": {
+    "canonical_ids": 166,
+    "unique_ids": 166,
+    "immutable_feedback_records": 292,
+    "unchanged_design_files": {
+      "src/catalog.ts": "973179315eb353b9d12614720f6f6b06b1526dd99df1b5d291e7efef7b3a8385",
+      "artifacts/i4f/ledger-index.json": "420ac237d6e0e1ae21031773296e32ea5df3cb8663c2ff49a02b836ca6574e88"
+    }
+  },
+  "network_updates": false,
+  "arm_built": false,
+  "kindle_installed": false
+}

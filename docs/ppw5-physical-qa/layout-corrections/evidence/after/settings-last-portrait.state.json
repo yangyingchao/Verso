@@ -1,0 +1,27 @@
+{
+  "connection_recovery": null,
+  "controls": [
+    {
+      "label": "Show recent books on Home",
+      "rect": [
+        55,
+        179,
+        1126,
+        151
+      ]
+    }
+  ],
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "page": 2,
+  "pages": 2,
+  "removal": [],
+  "roots": [
+    "/private/tmp/ppw5-owner-layout/storage/documents"
+  ],
+  "screen": "Library & Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

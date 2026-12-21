@@ -601,3 +601,75 @@ fn crash_notice_routes_before_drawer_and_failed_ack_remains_recoverable() -> any
     }
     Ok(())
 }
+
+#[test]
+fn owner_layout_home_progress_saves_mode_and_scope_independently_and_closes() -> anyhow::Result<()> {
+    for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+        let (store, root) = collection_fixture("owner-layout-progress")?;
+        let id = store.library().books[0].id.clone();
+        store.save_book(
+            &id,
+            &BookState {
+                position: crate::document::Position("exact".into()),
+                last_opened: 10,
+                page: 4,
+                ..Default::default()
+            },
+        )?;
+        store.rebuild_home_summary(&store.library())?;
+        let t = Theme::for_dpi(300);
+        let mut books =
+            Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
+        let (mut canvas, mut text, mut icons, mut hints) = (
+            crate::gfx::Canvas::new(screen.w as u32, screen.h as u32),
+            crate::gfx::TextRenderer::new(),
+            crate::gfx::IconRenderer::default(),
+            vec![],
+        );
+        for mode in 0..3 {
+            for chapter in [false, true] {
+                store.update_settings(|s| {
+                    s.home_progress_mode = (mode + 1) % 3;
+                    s.home_chapter_scope = !chapter;
+                })?;
+                books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+                let trigger = books.home_view.progress_hit;
+                assert!(!trigger.is_empty() && books.is_home());
+                with_cx(&t, screen, |cx| tap(&mut books, trigger.center(), cx));
+                let Some(Overlay::HomeProgress(menu)) = &books.overlay else { panic!("Home popup") };
+                let target = menu.item_rects(&t)[mode];
+                with_cx(&t, screen, |cx| tap(&mut books, target.center(), cx));
+                assert!(books.overlay.is_none());
+                assert_eq!(store.settings().home_progress_mode, mode);
+                assert_eq!(store.settings().home_chapter_scope, !chapter);
+                with_cx(&t, screen, |cx| tap(&mut books, trigger.center(), cx));
+                let Some(Overlay::HomeProgress(menu)) = &books.overlay else { panic!("scope") };
+                let scope = menu.choice_rect().unwrap();
+                let target = Point::new(scope.x + (2 * i32::from(!chapter) + 1) * scope.w / 4, scope.center().y);
+                with_cx(&t, screen, |cx| tap(&mut books, target, cx));
+                assert!(books.overlay.is_none());
+                assert_eq!(store.settings().home_progress_mode, mode);
+                assert_eq!(store.settings().home_chapter_scope, chapter);
+                with_cx(&t, screen, |cx| tap(&mut books, trigger.center(), cx));
+                with_cx(&t, screen, |cx| tap(&mut books, target, cx));
+                assert!(books.overlay.is_none(), "current Scope also closes promptly");
+                with_cx(&t, screen, |cx| tap(&mut books, trigger.center(), cx));
+                let exit = books.exit.rect();
+                with_cx(&t, screen, |cx| {
+                    books.on_gesture(Gesture::Down(exit.center()), cx);
+                    assert!(matches!(books.on_gesture(Gesture::Tap(exit.center()), cx), Action::None));
+                });
+                assert!(books.overlay.is_none(), "outside tap dismisses without Quit");
+                with_cx(&t, screen, |cx| {
+                    books.on_gesture(Gesture::Down(exit.center()), cx);
+                    assert!(matches!(books.on_gesture(Gesture::Tap(exit.center()), cx), Action::Pop));
+                });
+                assert_eq!(store.settings().home_progress_mode, mode);
+                assert_eq!(store.settings().home_chapter_scope, chapter);
+            }
+        }
+        drop(books);
+        std::fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}

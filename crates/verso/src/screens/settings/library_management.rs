@@ -23,7 +23,6 @@ enum Control {
     Style,
     Length,
     Recent,
-    Progress,
     TextFiles,
     ProgressImport,
 }
@@ -38,7 +37,6 @@ impl Control {
             Self::Style => "style",
             Self::Length => "length",
             Self::Recent => "recent",
-            Self::Progress => "progress",
             Self::TextFiles => "text_files",
             Self::ProgressImport => "progress_import",
         }
@@ -49,7 +47,7 @@ impl Control {
             Self::Root(_) | Self::Add => 0,
             Self::TextFiles | Self::ProgressImport => 1,
             Self::Empty | Self::Series | Self::Style | Self::Length => 2,
-            Self::Recent | Self::Progress => 3,
+            Self::Recent => 3,
         }
     }
 
@@ -62,7 +60,6 @@ impl Control {
             Self::Style => "Progress style".into(),
             Self::Length => "Progress by book length".into(),
             Self::Recent => "Show recent books on Home".into(),
-            Self::Progress => "Home progress".into(),
             Self::TextFiles => "Text files".into(),
             Self::ProgressImport => "Import KOReader reading progress".into(),
         }
@@ -80,7 +77,6 @@ fn controls(store: &Store) -> Vec<Control> {
         Control::Style,
         Control::Length,
         Control::Recent,
-        Control::Progress,
     ]);
     controls
 }
@@ -106,9 +102,6 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
                     model::Row::link(c.id(), label).value(PageId::TextFiles.summary(store)).opens(PageId::TextFiles)
                 }
                 Control::ProgressImport => model::Row::link(c.id(), label).opens(PageId::ProgressImport),
-                Control::Progress => model::Row::link(c.id(), label)
-                    .value(["Page position", "Pages left", "Time left"][s.home_progress_mode.min(2)])
-                    .keywords(&["page position", "pages left", "time left", "remaining"]),
                 _ => model::Row::link(c.id(), label),
             }
         })
@@ -129,7 +122,6 @@ pub(super) struct LibraryManagement {
     body: Rect,
     slot: Rect,
     remove: Vec<(std::path::PathBuf, IconButton)>,
-    progress: Option<crate::ui::widgets::PopupMenu>,
     focus: Option<RowId>,
 }
 impl LibraryManagement {
@@ -161,7 +153,6 @@ impl LibraryManagement {
             body: Rect::default(),
             slot: Rect::default(),
             remove: Vec::new(),
-            progress: None,
             focus,
         };
         this.reload(t);
@@ -269,7 +260,7 @@ impl Screen for LibraryManagement {
         "Library & Home"
     }
     fn can_auto_turn(&self) -> bool {
-        self.progress.is_none()
+        true
     }
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.settings.push(SettingsScreen::PageState {
@@ -334,32 +325,11 @@ impl Screen for LibraryManagement {
                         HAlign::Left,
                     );
                 }
-                Control::Style | Control::Progress => {
+                Control::Style => {
                     cx.line(&button.label, t.body, Rect { w: r.w - t.px(110.), ..r }, HAlign::Left);
-                    let value = if matches!(control, Control::Style) {
-                        if s.library_progress_style == crate::store::ProgressStyle::Solid { "Solid" } else { "Dotted" }
-                    } else {
-                        ["Page position", "Pages left", "Time left"][s.home_progress_mode.min(2)]
-                    };
-                    let progress = matches!(control, Control::Progress);
-                    if progress {
-                        cx.icon(
-                            Icon::ChevronRight,
-                            Rect::new(r.right() - t.px(12.), r.y, t.px(12.), r.h),
-                            t.px(12.),
-                            INK,
-                        );
-                    }
-                    cx.line(
-                        value,
-                        t.body.weight(if matches!(control, Control::Style) {
-                            crate::gfx::Weight::SemiBold
-                        } else {
-                            crate::gfx::Weight::Regular
-                        }),
-                        Rect { w: r.w - if progress { t.px(16.) } else { 0 }, ..r },
-                        HAlign::Right,
-                    );
+                    let value =
+                        if s.library_progress_style == crate::store::ProgressStyle::Solid { "Solid" } else { "Dotted" };
+                    cx.line(value, t.body.weight(crate::gfx::Weight::SemiBold), r, HAlign::Right);
                 }
                 Control::TextFiles | Control::ProgressImport => {
                     cx.line(&button.label, t.body, Rect { w: r.w - t.px(20.), ..r }, HAlign::Left);
@@ -377,14 +347,11 @@ impl Screen for LibraryManagement {
             cx.text,
         );
         self.pager.draw(&mut cx, &self.collection);
-        if let Some(menu) = &mut self.progress {
-            menu.draw_adaptive(&mut cx);
-        }
     }
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":self.name(),"progress_picker":self.progress.as_ref().map(|m|serde_json::json!({"panel":rect(m.rect()),"scope":m.choice_rect().map(rect),"actions":m.items.iter().zip(m.item_rects(&self.theme(&Theme::for_dpi(300)))).map(|((_,label),r)|serde_json::json!({"label":label,"rect":rect(r)})).collect::<Vec<_>>()})),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls.iter().skip((self.collection.displayed-1)*self.capacity).take(self.capacity).map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
+        serde_json::json!({"screen":self.name(),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls.iter().skip((self.collection.displayed-1)*self.capacity).take(self.capacity).map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if !self.collection.expanded {
@@ -409,22 +376,6 @@ impl Screen for LibraryManagement {
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         self.focus = None;
-        if let Some(menu) = &mut self.progress {
-            if let Some(event) = menu.on_gesture(&g, cx.theme) {
-                if matches!(
-                    event,
-                    crate::ui::widgets::MenuEvent::Chosen(0..=2) | crate::ui::widgets::MenuEvent::Switched(0..=1)
-                ) && let Err(e) = self.env.store.update_settings(|s| match event {
-                    crate::ui::widgets::MenuEvent::Chosen(i) => s.home_progress_mode = i,
-                    crate::ui::widgets::MenuEvent::Switched(i) => s.home_chapter_scope = i == 0,
-                    _ => {}
-                }) {
-                    cx.toast(format!("Couldn't save Home progress: {e:#}"), None);
-                }
-                self.progress = None;
-            }
-            return Action::None;
-        }
         if self.back.on_gesture(&g) {
             return Action::Pop;
         }
@@ -492,17 +443,6 @@ impl Screen for LibraryManagement {
                         if matches!(control, Control::TextFiles) { PageId::TextFiles } else { PageId::ProgressImport };
                     return Action::Push(page.open(cx.theme, cx.screen, &self.env));
                 }
-                Control::Progress => {
-                    let anchor = self.controls.iter().find(|(c, _)| matches!(c, Control::Progress)).unwrap().1.rect();
-                    let settings = self.env.store.settings();
-                    self.progress = Some(crate::ui::widgets::PopupMenu::home_progress(
-                        anchor,
-                        self.screen,
-                        &t,
-                        settings.home_progress_mode,
-                        settings.home_chapter_scope,
-                    ));
-                }
                 Control::Root(_) => {}
                 _ => {
                     if let Err(e) = self.env.store.update_settings(|s| match control {
@@ -534,50 +474,6 @@ impl Screen for LibraryManagement {
 mod tests {
     use super::*;
     use crate::screens::settings::screen::tests::{env, tap};
-
-    #[test]
-    fn physical_qa_progress_groups_save_independently_and_outside_tap_stays_owned() -> anyhow::Result<()> {
-        let temp = tempfile::tempdir()?;
-        let store = Store::at(temp.path().join("state"));
-        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
-            for mode in 0..3 {
-                for chapter in [false, true] {
-                    store.update_settings(|s| {
-                        s.home_progress_mode = (mode + 1) % 3;
-                        s.home_chapter_scope = !chapter;
-                    })?;
-                    let t = Theme::for_dpi(300);
-                    let mut page = LibraryManagement::restore(&t, screen, env(&store), 1, Some("progress"));
-                    let trigger = page.controls.iter().find(|(c, _)| c.id() == "progress").unwrap().1.rect();
-                    tap(&mut page, &t, screen, trigger);
-                    let r = page.progress.as_ref().unwrap().item_rects(&page.theme(&t))[mode];
-                    tap(&mut page, &t, screen, r);
-                    assert!(page.progress.is_none());
-                    assert_eq!(store.settings().home_progress_mode, mode);
-                    assert_eq!(store.settings().home_chapter_scope, !chapter);
-                    tap(&mut page, &t, screen, trigger);
-                    let r = page.progress.as_ref().unwrap().choice_rect().unwrap();
-                    let scope = usize::from(!chapter);
-                    let r = Rect::new(r.x + scope as i32 * r.w / 2, r.y, r.w / 2, r.h);
-                    tap(&mut page, &t, screen, r);
-                    assert!(page.progress.is_none());
-                    assert_eq!(store.settings().home_progress_mode, mode);
-                    assert_eq!(store.settings().home_chapter_scope, chapter);
-                    tap(&mut page, &t, screen, trigger);
-                    tap(&mut page, &t, screen, r);
-                    assert!(page.progress.is_none(), "choosing the current Scope also closes promptly");
-                    assert_eq!(store.settings().home_progress_mode, mode);
-                    assert_eq!(store.settings().home_chapter_scope, chapter);
-                    tap(&mut page, &t, screen, trigger);
-                    let back = page.back.rect();
-                    assert!(matches!(tap(&mut page, &t, screen, back).0, Action::None));
-                    assert!(page.progress.is_none());
-                    assert!(matches!(tap(&mut page, &t, screen, back).0, Action::Pop));
-                }
-            }
-        }
-        Ok(())
-    }
 
     #[test]
     fn correction_keeps_settings_arrows_at_bottom_and_intrinsic_last_page_rows() {
@@ -616,25 +512,22 @@ mod tests {
         let t = Theme::for_dpi(300);
         let portrait = Rect::new(0, 0, 1236, 1648);
         let landscape = Rect::new(0, 0, 1648, 1236);
-        let mut page = LibraryManagement::restore(&t, portrait, env(&store), 1, Some("progress"));
+        let mut page = LibraryManagement::restore(&t, portrait, env(&store), 1, Some("recent"));
         assert_eq!(page.collection.displayed, 2);
         let mut state = RelayoutState::default();
         page.relayout_state(&mut state);
-        assert_eq!(
-            state.settings,
-            [SettingsScreen::PageState { id: PageId::Library, page: 2, focus: Some("progress") }]
-        );
-        let wide = LibraryManagement::restore(&t, landscape, env(&store), 2, Some("progress"));
-        let index = wide.controls.iter().position(|(c, _)| c.id() == "progress").unwrap();
+        assert_eq!(state.settings, [SettingsScreen::PageState { id: PageId::Library, page: 2, focus: Some("recent") }]);
+        let wide = LibraryManagement::restore(&t, landscape, env(&store), 2, Some("recent"));
+        let index = wide.controls.iter().position(|(c, _)| c.id() == "recent").unwrap();
         assert_eq!(wide.collection.displayed, index / wide.capacity + 1);
         let registry = sections(&store);
         let registered: Vec<_> = registry.iter().flat_map(|s| &s.rows).map(|r| r.id).collect();
         let actual: Vec<_> =
             page.controls.iter().filter(|(c, _)| !matches!(c, Control::Root(_))).map(|(c, _)| c.id()).collect();
         assert_eq!(registered, actual);
-        let button = page.controls.iter().find(|(c, _)| c.id() == "progress").unwrap().1.rect();
+        let button = page.controls.iter().find(|(c, _)| c.id() == "recent").unwrap().1.rect();
         tap(&mut page, &t, portrait, button);
-        assert!(page.progress.is_some());
+        assert!(!store.settings().home_recent_books);
         assert!(page.focus.is_none());
     }
 
@@ -664,20 +557,17 @@ mod tests {
         tap(&mut page, &t, screen, disabled);
         assert_eq!(store.library_folders().as_slice(), std::slice::from_ref(&b));
         assert!(a.join("sentinel.epub").exists());
-        // Reveal the actual owning page; discovery rows may add later pages.
-        let progress_page =
-            page.controls.iter().position(|(c, _)| matches!(c, Control::Progress)).unwrap() / page.capacity + 1;
+        // The remaining complete value row still owns its entire target.
+        let style_page =
+            page.controls.iter().position(|(c, _)| matches!(c, Control::Style)).unwrap() / page.capacity + 1;
         page.collection
-            .navigate(crate::ui::widgets::pager::collection::Navigation::Page(progress_page))
+            .navigate(crate::ui::widgets::pager::collection::Navigation::Page(style_page))
             .map(|ticket| page.collection.accept(ticket));
         page.reload(&t);
-        let progress = page.controls.iter().find(|(c, _)| matches!(c, Control::Progress)).unwrap().1.rect();
-        tap(&mut page, &t, screen, Rect { w: 1, ..progress });
-        assert!(page.progress.is_some(), "the complete value row opens the incumbent picker");
-        let choice = page.progress.as_ref().unwrap().item_rects(&page.theme(&t))[1];
-        tap(&mut page, &t, screen, choice);
-        assert!(page.progress.is_none());
-        assert_eq!(store.settings().home_progress_mode, 1);
+        let style = page.controls.iter().find(|(c, _)| matches!(c, Control::Style)).unwrap().1.rect();
+        let old_style = store.settings().library_progress_style;
+        tap(&mut page, &t, screen, Rect { w: 1, ..style });
+        assert!(store.settings().library_progress_style != old_style);
         let before = page.collection.displayed;
         store.update_settings(|s| s.series_badges = !s.series_badges)?;
         page.reload(&t);
