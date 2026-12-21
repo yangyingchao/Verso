@@ -1,0 +1,83 @@
+{
+  "connection_recovery": null,
+  "controls": [
+    {
+      "label": "/private/tmp/ppw5-packing/Library 0",
+      "rect": [
+        55,
+        151,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Add Library folder",
+      "rect": [
+        55,
+        302,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Text files",
+      "rect": [
+        55,
+        467,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Import KOReader reading progress",
+      "rect": [
+        55,
+        618,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Show empty folders",
+      "rect": [
+        55,
+        783,
+        1538,
+        151
+      ]
+    },
+    {
+      "label": "Series badges",
+      "rect": [
+        55,
+        934,
+        1538,
+        151
+      ]
+    }
+  ],
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "page": 1,
+  "pages": 2,
+  "removal": [
+    {
+      "enabled": false,
+      "path": "/private/tmp/ppw5-packing/Library 0",
+      "rect": [
+        1442,
+        150,
+        151,
+        151
+      ]
+    }
+  ],
+  "roots": [
+    "/private/tmp/ppw5-packing/Library 0"
+  ],
+  "screen": "Library & Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

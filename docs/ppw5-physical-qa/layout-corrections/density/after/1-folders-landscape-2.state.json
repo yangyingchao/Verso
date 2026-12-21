@@ -1,0 +1,45 @@
+{
+  "connection_recovery": null,
+  "controls": [
+    {
+      "label": "Progress style",
+      "rect": [
+        55,
+        151,
+        1538,
+        220
+      ]
+    },
+    {
+      "label": "Progress by book length",
+      "rect": [
+        55,
+        371,
+        1538,
+        220
+      ]
+    },
+    {
+      "label": "Show recent books on Home",
+      "rect": [
+        55,
+        618,
+        1538,
+        220
+      ]
+    }
+  ],
+  "drawer": null,
+  "exit_feedback": false,
+  "notice_suspended": false,
+  "page": 2,
+  "pages": 2,
+  "removal": [],
+  "roots": [
+    "/private/tmp/ppw5-packing/Library 0"
+  ],
+  "screen": "Library & Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null
+}

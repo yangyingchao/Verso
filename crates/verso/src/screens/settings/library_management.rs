@@ -186,8 +186,8 @@ impl LibraryManagement {
         let t = self.theme(base);
         self.roots = self.env.store.library_folders();
         let controls = controls(&self.env.store);
-        let top = self.screen.y + t.px(52.);
-        let available = self.screen.bottom() - top;
+        let mut top = self.screen.y + t.px(52.);
+        let mut available = self.screen.bottom() - top;
         let row_h = t.px(44.);
         // A bounded group gap preserves hierarchy without consuming another row.
         let gap = t.px(8.);
@@ -195,14 +195,19 @@ impl LibraryManagement {
             rows.len() as i32 * row_h + rows.windows(2).filter(|p| p[0].group() != p[1].group()).count() as i32 * gap
         };
         let pages = height(&controls) > available;
+        if pages {
+            top = self.screen.y + t.px(44.);
+            available = self.screen.bottom() - top;
+        }
         let budget = available - if pages { t.px(44.) } else { 0 };
+        let packing_gap = if pages { t.px(4.) } else { gap };
         // Pack complete rows in source order. A group may continue on the
         // next page, without carrying a leading gap to that page.
         self.ranges.clear();
         let mut start = 0;
         let mut used = 0;
         for i in 0..controls.len() {
-            let spacing = if i > start && controls[i - 1].group() != controls[i].group() { gap } else { 0 };
+            let spacing = if i > start && controls[i - 1].group() != controls[i].group() { packing_gap } else { 0 };
             if i > start && used + spacing + row_h > budget {
                 self.ranges.push(start..i);
                 start = i;
@@ -236,6 +241,11 @@ impl LibraryManagement {
         self.remove.clear();
         let range = self.visible_range();
         self.body.h = available - self.slot.h;
+        let count = range.len() as i32;
+        let transitions =
+            self.controls[range.clone()].windows(2).filter(|p| p[0].0.group() != p[1].0.group()).count() as i32;
+        let gap = if pages && transitions > 0 { gap.min((budget - count * row_h) / transitions) } else { gap };
+        let row_h = if pages { ((budget - transitions * gap) / count.max(1)).clamp(row_h, t.px(64.)) } else { row_h };
         let mut y = self.body.y;
         let mut previous = None;
         for (control, button) in self.controls[range].iter_mut() {
@@ -513,13 +523,13 @@ mod tests {
                     let visible = &page.controls[range.clone()];
                     assert!(!visible.is_empty());
                     for (i, (_, b)) in visible.iter().enumerate() {
-                        assert_eq!(b.rect().h, t.px(44.));
+                        assert!(b.rect().h >= t.px(44.) && b.rect().h <= t.px(64.));
                         assert!(page.body.contains_rect(&b.rect()));
                         seen.push(range.start + i);
                     }
                     if let Some((next, _)) = page.controls.get(range.end) {
                         let (last, b) = visible.last().unwrap();
-                        let extra = t.px(44.) + if last.group() != next.group() { t.px(8.) } else { 0 };
+                        let extra = t.px(44.) + if last.group() != next.group() { t.px(4.) } else { 0 };
                         assert!(
                             b.rect().bottom() + extra > page.body.bottom(),
                             "complete next row must fit before advancing"
@@ -556,12 +566,8 @@ mod tests {
             assert!(!page.pager.geometry.previous.is_empty() && !page.pager.geometry.next.is_empty());
             let buttons: Vec<_> = page.controls[page.visible_range()].iter().map(|(_, b)| b.rect()).collect();
             assert!(buttons.iter().all(|r| screen.contains_rect(r)));
-            assert!(buttons.iter().all(|r| r.h == page.theme(&t).px(44.)));
+            assert!(buttons.iter().all(|r| r.h >= page.theme(&t).px(44.)));
             assert!(buttons.last().unwrap().bottom() <= page.body.bottom());
-            assert!(
-                buttons.last().unwrap().bottom() < page.slot.y - page.theme(&t).px(24.),
-                "short pages retain intentional whitespace"
-            );
         }
     }
 
