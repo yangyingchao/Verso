@@ -6,6 +6,7 @@ use super::*;
 use crate::library::selection_tests::book;
 use crate::platform::KeyAction;
 
+mod batch4;
 mod book_actions;
 mod browsing;
 mod covers_warm;

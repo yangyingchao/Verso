@@ -100,34 +100,119 @@ pub(super) fn draw_preview(
     }
     cx.canvas.stroke_rounded_rect(r, t.px_f32(2.), t.hairline as f32, INK);
 }
-pub(super) fn draw_margin_diagram(cx: &mut DrawCx, r: Rect, margin: usize) {
+/// Map the same physical margin/bar model used by the Reader into this diagram.
+/// Each axis uses the actual viewport extent, not an arbitrary fixed inset.
+pub(super) fn configured_geometry(r: Rect, screen: Rect, dpi: f32, layout: &PageLayout) -> (Rect, [Rect; 4]) {
+    let g = layout.geometry(screen.w, screen.h, dpi);
+    let x = |v| r.x + (v as f64 * r.w as f64 / screen.w as f64).round() as i32;
+    let y = |v| r.y + (v as f64 * r.h as f64 / screen.h as f64).round() as i32;
+    let text = Rect::new(x(g.side), y(g.top), x(screen.w - g.side) - x(g.side), y(screen.h - g.bottom) - y(g.top));
+    let bands = [
+        Rect::new(r.x, r.y, r.w, text.y - r.y),
+        Rect::new(r.x, text.bottom(), r.w, r.bottom() - text.bottom()),
+        Rect::new(r.x, text.y, text.x - r.x, text.h),
+        Rect::new(text.right(), text.y, r.right() - text.right(), text.h),
+    ];
+    (text, bands)
+}
+
+pub(super) fn draw_configured(
+    cx: &mut DrawCx,
+    r: Rect,
+    screen: Rect,
+    layout: &PageLayout,
+    data: &BarData,
+    selected: Option<usize>,
+    rtl: bool,
+) {
     let t = cx.theme;
-    cx.canvas.fill_rect(r, PAPER);
-    let side = t.px(22.);
-    let band = t.px(14.);
-    let areas = match margin {
-        0 => vec![Rect::new(r.x, r.y, r.w, band)],
-        1 => vec![Rect::new(r.x, r.bottom() - band, r.w, band)],
-        _ => vec![Rect::new(r.x, r.y, side, r.h), Rect::new(r.right() - side, r.y, side, r.h)],
-    };
-    for a in areas {
-        cx.canvas.fill_rect(a, 0xee);
-        cx.canvas.stroke_rounded_rect(a, 0., t.hairline as f32, INK);
-        arrows(cx, Rect::new(a.x, r.center().y - t.px(4.), a.w, t.px(8.)));
+    let (text, bands) = configured_geometry(r, screen, t.dpi, layout);
+    cx.fill(r, PAPER);
+    for (i, band) in bands.into_iter().enumerate() {
+        cx.fill(band, if selected == Some(i.min(2)) { ROW } else { 0xf7 });
     }
-    let text = r.inset_xy(side + t.px(6.), t.px(12.));
-    let mut y = text.y + t.px(12.);
-    for (i, f) in [0.86, 1., 1., 0.72, 0.86, 1., 0.66].iter().enumerate() {
-        let indent = if i == 0 || i == 4 { t.px(6.) } else { 0 };
-        cx.canvas.fill_rect(Rect::new(text.x + indent, y, ((text.w - indent) as f32 * f) as i32, t.px(2.)), SECONDARY);
-        y += t.px(6.5);
+    let mut y = text.y + t.px(2.);
+    for (i, f) in [0.86, 1., 1., 0.72, 0.86, 1., 0.66].into_iter().cycle().enumerate() {
+        if y + t.px(2.) > text.bottom() {
+            break;
+        }
+        let indent = if i % 4 == 0 { text.w / 10 } else { 0 };
+        cx.fill(Rect::new(text.x + indent, y, ((text.w - indent) as f32 * f) as i32, t.px(2.)), SECONDARY);
+        y += t.px(6.);
+    }
+    let g = layout.geometry(screen.w, screen.h, t.dpi);
+    let map = |a: Rect| {
+        Rect::new(
+            r.x + (a.x as f64 * r.w as f64 / screen.w as f64).round() as i32,
+            r.y + (a.y as f64 * r.h as f64 / screen.h as f64).round() as i32,
+            (a.w as f64 * r.w as f64 / screen.w as f64).round() as i32,
+            (a.h as f64 * r.h as f64 / screen.h as f64).round() as i32,
+        )
+    };
+    for (bar, area) in [(&layout.top, g.top_bar), (&layout.bottom, g.bottom_bar)] {
+        if let Some(area) = area {
+            for (i, cell) in map(area).columns(3, 0).into_iter().enumerate() {
+                if let Some(value) = bar.slots[i].and_then(|item| data.text(item)) {
+                    cx.line(
+                        &format!("{}{}", value.head, value.tail),
+                        // Bar bands shrink with the real page geometry too;
+                        // fixed preview type would spill past the outline.
+                        t.text(TypeRole::Body).size((cell.h as f32 * 0.65).min(t.px_f32(5.))),
+                        cell,
+                        [HAlign::Left, HAlign::Center, HAlign::Right][i],
+                    );
+                }
+            }
+        }
+    }
+    if let Some(area) = g.progress_line {
+        let area = map(area);
+        let line = Rect::new(area.x, area.center().y, area.w, t.hairline);
+        cx.fill(line, DIVIDER);
+        let w = line.w * data.progress.min(10000) as i32 / 10000;
+        cx.fill(Rect { x: if rtl { line.right() - w } else { line.x }, w, ..line }, INK);
+        if layout.chapter_marks && data.pages > 0 {
+            for entry in data.toc {
+                let offset = (line.w - t.hairline).max(0) * entry.page.min(data.pages) as i32 / data.pages as i32;
+                let x = if rtl { line.right() - t.hairline - offset } else { line.x + offset };
+                cx.fill(Rect::new(x, area.y, t.hairline, area.h), INK);
+            }
+        }
+    }
+    if let Some(which) = selected {
+        for (i, band) in bands.into_iter().enumerate().filter(|(i, _)| *i == which || which == 2 && *i == 3) {
+            if i >= 2 {
+                arrows(cx, Rect::new(band.x, band.center().y - t.px(4.), band.w, t.px(8.)));
+            } else {
+                let x = band.center().x;
+                cx.canvas.fill_rect(Rect::new(x, band.y, t.hairline, band.h), INK);
+                let size = t.px(7.).min(band.h).max(1);
+                for (y, icon) in [(band.y, Icon::ChevronUp), (band.bottom() - size, Icon::ChevronDown)] {
+                    cx.icon(icon, Rect::new(x - size / 2, y, size, size), size, INK);
+                }
+            }
+        }
     }
     cx.canvas.stroke_rounded_rect(r, t.px_f32(2.), t.hairline as f32, INK);
 }
+
+pub(super) fn draw_margin_diagram(
+    cx: &mut DrawCx,
+    r: Rect,
+    screen: Rect,
+    layout: &PageLayout,
+    data: &BarData,
+    margin: usize,
+) {
+    draw_configured(cx, r, screen, layout, data, Some(margin), false);
+}
 fn arrows(cx: &mut DrawCx, r: Rect) {
     let t = cx.theme;
-    let edge = t.px(3.);
-    cx.hline(r.center().y, r.x + edge, r.right() - edge, t.hairline, INK);
-    cx.icon(Icon::ArrowLeft, Rect::new(r.x, r.y, t.px(9.), r.h), t.px(9.), INK);
-    cx.icon(Icon::ChevronRight, Rect::new(r.right() - t.px(9.), r.y, t.px(9.), r.h), t.px(9.), INK);
+    let edge = (r.w / 4).min(t.px(3.)).max(1);
+    let cy = r.center().y;
+    cx.hline(cy, r.x, r.right(), t.hairline, INK);
+    for offset in 0..edge {
+        cx.canvas.fill_rect(Rect::new(r.x + offset, cy - offset, t.hairline, 2 * offset + 1), INK);
+        cx.canvas.fill_rect(Rect::new(r.right() - 1 - offset, cy - offset, t.hairline, 2 * offset + 1), INK);
+    }
 }

@@ -1,0 +1,121 @@
+{
+  "connection_recovery": null,
+  "crash_notice": null,
+  "drawer": null,
+  "home": {
+    "body": [
+      52,
+      747,
+      1349,
+      486
+    ],
+    "browsing_ready": false,
+    "candidates": [
+      "c19b8d7b27bf3371"
+    ],
+    "capacity": 5,
+    "complete": true,
+    "dots": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "featured": {
+      "author": "PPW5 fixture",
+      "cover": [
+        52,
+        211,
+        312,
+        469
+      ],
+      "full_metadata": false,
+      "id": "44c0ad2b1643dffb",
+      "subtitle": "",
+      "title": "Book 00"
+    },
+    "index_books": 0,
+    "metadata_snapshot_books": null,
+    "page": 1,
+    "pages": 1,
+    "progress_hit": [
+      419,
+      467,
+      852,
+      151
+    ],
+    "prompt": null,
+    "reader_context": null,
+    "visible": [
+      {
+        "cell": [
+          52,
+          747,
+          243,
+          470
+        ],
+        "cover": [
+          52,
+          747,
+          240,
+          360
+        ],
+        "id": "c19b8d7b27bf3371"
+      }
+    ]
+  },
+  "library_page": 1,
+  "navigation": {
+    "clock": [
+      52,
+      3,
+      233,
+      152
+    ],
+    "home": [
+      1469,
+      467,
+      158,
+      151
+    ],
+    "library": [
+      1469,
+      618,
+      158,
+      151
+    ],
+    "quit": [
+      1476,
+      3,
+      151,
+      152
+    ],
+    "refresh": [
+      1325,
+      3,
+      151,
+      152
+    ],
+    "search": [
+      1023,
+      3,
+      151,
+      152
+    ],
+    "stats": [
+      1174,
+      3,
+      151,
+      152
+    ]
+  },
+  "notice_suspended": false,
+  "screen": "Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "viewport": [
+    1648,
+    1236
+  ]
+}

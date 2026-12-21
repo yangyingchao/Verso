@@ -1,0 +1,394 @@
+{
+  "connection_recovery": null,
+  "crash_notice": null,
+  "drawer": null,
+  "library": {
+    "available": 3,
+    "body": [
+      52,
+      618,
+      1133,
+      851
+    ],
+    "browse": "Folders",
+    "capacity": 8,
+    "empty": {
+      "accessible_name": "Empty folders",
+      "body": [
+        52,
+        316,
+        1133,
+        302
+      ],
+      "count": 12,
+      "page": 1,
+      "pager": [
+        965,
+        467,
+        220,
+        151
+      ],
+      "pages": 4,
+      "visible": [
+        {
+          "cell": [
+            52,
+            316,
+            367,
+            151
+          ],
+          "path": "/private/tmp/ppw5-b4-review/storage/documents/Empty 00"
+        },
+        {
+          "cell": [
+            436,
+            316,
+            366,
+            151
+          ],
+          "path": "/private/tmp/ppw5-b4-review/storage/documents/Empty 01"
+        },
+        {
+          "cell": [
+            819,
+            316,
+            366,
+            151
+          ],
+          "path": "/private/tmp/ppw5-b4-review/storage/documents/Empty 02"
+        }
+      ]
+    },
+    "expanded": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "fit_error": null,
+    "folder": "/private/tmp/ppw5-b4-review/storage/documents",
+    "group": null,
+    "header": [
+      52,
+      161,
+      830,
+      151
+    ],
+    "next": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "overflow": [
+      1033,
+      161,
+      152,
+      151
+    ],
+    "page": 1,
+    "pager": [
+      1075,
+      1494,
+      110,
+      151
+    ],
+    "pages": 3,
+    "previous": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "return": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "scanning": false,
+    "search": null,
+    "series": null,
+    "sort": "Title",
+    "sort_target": [
+      882,
+      161,
+      151,
+      151
+    ],
+    "temporary_reveal": false,
+    "view": "Tiles",
+    "visible": [
+      {
+        "cell": [
+          52,
+          618,
+          263,
+          415
+        ],
+        "count": null,
+        "cover": [
+          52,
+          618,
+          206,
+          309
+        ],
+        "id": "44c0ad2b1643dffb",
+        "name": "Book 00",
+        "target": "Some(Book(\"44c0ad2b1643dffb\"))"
+      },
+      {
+        "cell": [
+          342,
+          618,
+          263,
+          415
+        ],
+        "count": null,
+        "cover": [
+          342,
+          618,
+          206,
+          309
+        ],
+        "id": "c19b8d7b27bf3371",
+        "name": "Book 01",
+        "target": "Some(Book(\"c19b8d7b27bf3371\"))"
+      },
+      {
+        "cell": [
+          632,
+          618,
+          263,
+          415
+        ],
+        "count": null,
+        "cover": [
+          632,
+          618,
+          206,
+          309
+        ],
+        "id": "d044b20bc7b4d68b",
+        "name": "Book 02",
+        "target": "Some(Book(\"d044b20bc7b4d68b\"))"
+      },
+      {
+        "cell": [
+          922,
+          618,
+          263,
+          415
+        ],
+        "count": null,
+        "cover": [
+          922,
+          618,
+          206,
+          309
+        ],
+        "id": "1056c9dcf7095e0b",
+        "name": "Book 03",
+        "target": "Some(Book(\"1056c9dcf7095e0b\"))"
+      },
+      {
+        "cell": [
+          52,
+          1054,
+          263,
+          415
+        ],
+        "count": null,
+        "cover": [
+          52,
+          1054,
+          206,
+          309
+        ],
+        "id": "3fec7db0024d3c60",
+        "name": "Book 04",
+        "target": "Some(Book(\"3fec7db0024d3c60\"))"
+      },
+      {
+        "cell": [
+          342,
+          1054,
+          263,
+          415
+        ],
+        "count": null,
+        "cover": [
+          342,
+          1054,
+          206,
+          309
+        ],
+        "id": "32582d4bde7dde9b",
+        "name": "Book 05",
+        "target": "Some(Book(\"32582d4bde7dde9b\"))"
+      },
+      {
+        "cell": [
+          632,
+          1054,
+          263,
+          415
+        ],
+        "count": null,
+        "cover": [
+          632,
+          1054,
+          206,
+          309
+        ],
+        "id": "d8b61c5a7f92d2ef",
+        "name": "Book 06",
+        "target": "Some(Book(\"d8b61c5a7f92d2ef\"))"
+      },
+      {
+        "cell": [
+          922,
+          1054,
+          263,
+          415
+        ],
+        "count": null,
+        "cover": [
+          922,
+          1054,
+          206,
+          309
+        ],
+        "id": "ffcadd67941567b0",
+        "name": "Book 07",
+        "target": "Some(Book(\"ffcadd67941567b0\"))"
+      }
+    ]
+  },
+  "library_options": {
+    "actions": [
+      {
+        "icon": "Settings",
+        "label": "Library preferences",
+        "rect": [
+          474,
+          315,
+          708,
+          151
+        ]
+      },
+      {
+        "icon": "Folder",
+        "label": "Show empty folders",
+        "rect": [
+          474,
+          466,
+          708,
+          151
+        ]
+      },
+      {
+        "icon": "Refresh",
+        "label": "Rescan library",
+        "rect": [
+          474,
+          617,
+          708,
+          151
+        ]
+      },
+      {
+        "icon": "Folder",
+        "label": "Folder path",
+        "rect": [
+          474,
+          768,
+          708,
+          151
+        ]
+      },
+      {
+        "icon": "FolderPlus",
+        "label": "New folder…",
+        "rect": [
+          474,
+          919,
+          708,
+          151
+        ]
+      }
+    ],
+    "panel": [
+      471,
+      312,
+      714,
+      782
+    ]
+  },
+  "library_page": 1,
+  "navigation": {
+    "clock": [
+      52,
+      3,
+      233,
+      152
+    ],
+    "home": [
+      374,
+      1494,
+      241,
+      151
+    ],
+    "library": [
+      621,
+      1494,
+      241,
+      151
+    ],
+    "open_library": [
+      137,
+      591,
+      962,
+      151
+    ],
+    "quit": [
+      1064,
+      3,
+      151,
+      152
+    ],
+    "refresh": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "search": [
+      611,
+      3,
+      151,
+      152
+    ],
+    "stats": [
+      762,
+      3,
+      151,
+      152
+    ],
+    "transfer": [
+      913,
+      3,
+      151,
+      152
+    ]
+  },
+  "notice_suspended": false,
+  "screen": "Library",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "viewport": [
+    1236,
+    1648
+  ]
+}

@@ -179,7 +179,7 @@ impl TopDrawer {
                     .size(t.px_f32(11.))
                     .weight(Weight::Medium)
                     .tabular_numbers()
-                    .gray(colors.secondary),
+                    .gray(crate::ui::theme::LABEL),
                 clock,
                 HAlign::Center,
             );
@@ -231,12 +231,6 @@ impl TopDrawer {
         let r = &self.rotation;
         cx.line("Orientation", t.text(TypeRole::ScreenTitle).size(t.px_f32(16.)), r.title, HAlign::Left);
         cx.fill(Rect::new(r.panel.x, r.title.bottom(), r.panel.w, t.px(1.)), colors.divider);
-        cx.line(
-            "Choose your reading direction.",
-            t.text(TypeRole::Metadata).size(t.px_f32(11.)).gray(colors.secondary),
-            r.hint,
-            HAlign::Left,
-        );
         for (i, option) in r.arrows.iter().take(3).enumerate() {
             self.draw_reading_preview(cx, *option, i);
         }

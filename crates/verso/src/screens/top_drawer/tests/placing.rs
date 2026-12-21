@@ -194,6 +194,20 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
                 assert_eq!(canvas.gray_data()[(outside.y * w + outside.x) as usize], 0x77);
                 let value = d.capture_state();
                 let clock = value["clock"]["rect"].as_array().unwrap();
+                let (x, y, w, h) = (
+                    clock[0].as_i64().unwrap() as i32,
+                    clock[1].as_i64().unwrap() as i32,
+                    clock[2].as_i64().unwrap() as i32,
+                    clock[3].as_i64().unwrap() as i32,
+                );
+                assert_eq!(
+                    (y..y + h)
+                        .flat_map(|y| (x..x + w).map(move |x| (x, y)))
+                        .map(|(x, y)| canvas.gray_data()[(y * canvas.width() as i32 + x) as usize])
+                        .min(),
+                    Some(crate::ui::theme::LABEL),
+                    "clock uses strongest approved black"
+                );
                 assert_eq!(
                     clock[0].as_i64().unwrap() * 2 + clock[2].as_i64().unwrap(),
                     d.layout.panel.center().x as i64 * 2

@@ -514,15 +514,19 @@ impl ReaderLayout {
         }
         let at = |x, y, w, h| v.rect(x, y, w, h);
 
-        draw_preview(
-            &mut c,
-            self.preview,
-            &self.layout,
-            data,
-            if self.embedded.is_none() && !self.state.child && wide { Some(self.state.margin) } else { None },
-            self.state.rtl,
-            self.embedded.is_some() && !self.state.child,
-        );
+        if self.embedded.is_some() {
+            draw_preview(&mut c, self.preview, &self.layout, data, None, self.state.rtl, !self.state.child);
+        } else {
+            preview::draw_configured(
+                &mut c,
+                self.preview,
+                self.screen,
+                &self.layout,
+                data,
+                (self.embedded.is_none() && !self.state.child && wide).then_some(self.state.margin),
+                self.state.rtl,
+            );
+        }
         if self.state.child {
             if wide {
                 c.canvas.fill_rect(at(183., 36., 1., 324.), RULE);
@@ -728,7 +732,14 @@ impl ReaderLayout {
                     }
                 }
                 if !wide {
-                    draw_margin_diagram(&mut c, at(18., 294., 116., 92.), self.state.margin);
+                    draw_margin_diagram(
+                        &mut c,
+                        at(18., 294., 116., 92.),
+                        self.screen,
+                        &self.layout,
+                        data,
+                        self.state.margin,
+                    );
                 }
                 let r = if wide { at(0., 298., 480., 62.) } else { at(0., 418., 360., 62.) };
                 c.canvas.fill_rect(Rect { h: t.hairline, ..r }, DIVIDER);

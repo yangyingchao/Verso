@@ -1,0 +1,91 @@
+{
+  "connection_recovery": null,
+  "crash_notice": null,
+  "drawer": null,
+  "home": {
+    "body": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "browsing_ready": false,
+    "candidates": [],
+    "capacity": 5,
+    "complete": true,
+    "dots": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "featured": null,
+    "index_books": 0,
+    "metadata_snapshot_books": null,
+    "page": 1,
+    "pages": 0,
+    "progress_hit": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "prompt": "Open Library to find a book.",
+    "reader_context": null,
+    "visible": []
+  },
+  "library_page": 1,
+  "navigation": {
+    "clock": [
+      52,
+      3,
+      233,
+      152
+    ],
+    "home": [
+      1469,
+      467,
+      158,
+      151
+    ],
+    "library": [
+      1469,
+      618,
+      158,
+      151
+    ],
+    "quit": [
+      1476,
+      3,
+      151,
+      152
+    ],
+    "refresh": [
+      1325,
+      3,
+      151,
+      152
+    ],
+    "search": [
+      1023,
+      3,
+      151,
+      152
+    ],
+    "stats": [
+      1174,
+      3,
+      151,
+      152
+    ]
+  },
+  "notice_suspended": false,
+  "screen": "Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "viewport": [
+    1648,
+    1236
+  ]
+}

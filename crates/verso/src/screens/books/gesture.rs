@@ -64,12 +64,16 @@ impl Books {
         }
         if self.selection.is_none() && self.transfer_action.on_gesture(g) {
             self.flush_navigation();
-            return Action::Push(Box::new(crate::screens::transfer::TransferScreen::new(
+            self.overlay = Some(Overlay::TransferPrompt(ConfirmDelete::with_action(
                 cx.theme,
                 self.screen,
-                self.store.clone(),
-                self.worker.waker(),
+                (),
+                "File transfer",
+                "Start a Wi-Fi file-transfer session? This may turn on Wi-Fi and make Verso available on your local network.".into(),
+                "Start transfer",
+                Icon::Transfer,
             )));
+            return Action::None;
         }
         if self.selection.is_none() && self.search_action.on_gesture(g) {
             self.toggle_search(cx);
@@ -143,6 +147,12 @@ impl Books {
         }
         let message = if self.is_home() && self.selection.is_none() { self.home_message() } else { None };
         let no_books = message == Some(HomeMessage::NoBooks);
+        self.home_view.open_library.enabled = message == Some(HomeMessage::OpenLibrary);
+        if self.home_view.open_library.on_gesture(g) {
+            self.open_library(cx);
+            self.apply_pending(cx);
+            return Action::None;
+        }
         let choose = no_books
             || message == Some(HomeMessage::FolderMissing)
             || (self.selection.is_none() && self.missing_shown());
@@ -170,23 +180,30 @@ impl Books {
             let mut items = if self.carrying() {
                 Vec::new()
             } else {
-                vec![(None, "Library preferences".into()), (None, "Rescan library".into())]
+                vec![
+                    (Some(Icon::Settings), "Library preferences".into()),
+                    (Some(Icon::Folder), "Show empty folders".into()),
+                    (Some(Icon::Refresh), "Rescan library".into()),
+                ]
             };
             if !self.errors.is_empty() {
-                items.push((None, "Scan diagnostics".into()));
+                items.push((Some(Icon::Info), "Scan diagnostics".into()));
             }
             if self.search.is_none() && !self.in_groups() && self.navigation.folder.is_some() {
-                items.push((None, "Folder path".into()));
+                items.push((Some(Icon::Folder), "Folder path".into()));
                 if self.new_folder.enabled {
-                    items.push((None, "New folder…".into()));
+                    items.push((Some(Icon::FolderPlus), "New folder…".into()));
                 }
             }
-            self.overlay = Some(Overlay::LibraryOptions(PopupMenu::reference(
-                items,
-                self.browsing.overflow.rect(),
-                self.screen,
-                &t,
-            )));
+            let mut menu = PopupMenu::reference(items, self.browsing.overflow.rect(), self.screen, &t)
+                .with_reference_icons(self.screen, &t);
+            menu.set_checked(
+                menu.items
+                    .iter()
+                    .position(|(_, label)| label == "Show empty folders")
+                    .filter(|_| self.store.settings().show_empty_folders),
+            );
+            self.overlay = Some(Overlay::LibraryOptions(menu));
             return Action::None;
         }
         if self.show_sort() && self.sort_button.on_gesture(g) {
@@ -441,6 +458,16 @@ impl Books {
             } else if synopsis.visual_state() != before {
                 cx.redraw();
             }
+        } else if let Some(Overlay::TransferPrompt(prompt)) = &mut self.overlay {
+            if let Some(start) = prompt.on_gesture(&g) {
+                self.overlay = None;
+                cx.redraw();
+                if start {
+                    return Action::OpenTransfer;
+                }
+            } else {
+                cx.redraw();
+            }
         } else if let Some(Overlay::Details(details)) = &mut self.overlay {
             let before = (details.sheet.is_pressed(), details.pager.visual_state());
             if let Some(book) = &mut details.book {
@@ -468,6 +495,12 @@ impl Books {
                 let label = if let MenuEvent::Chosen(i) = event { menu.items[i].1.clone() } else { String::new() };
                 self.overlay = None;
                 match label.as_str() {
+                    "Show empty folders" => {
+                        match self.store.update_settings(|s| s.show_empty_folders = !s.show_empty_folders) {
+                            Ok(_) => self.refresh(cx.theme),
+                            Err(e) => cx.toast(format!("Couldn't save Show empty folders: {e:#}"), None),
+                        }
+                    }
                     "Library preferences" => {
                         self.flush_navigation();
                         return Action::OpenSettings(Some(crate::screens::settings::PageId::Library));

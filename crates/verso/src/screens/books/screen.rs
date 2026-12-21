@@ -143,6 +143,10 @@ impl Screen for Books {
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.reader_advanced_typography = self.reader.as_ref().map(Reader::advanced_typography);
         state.open_book = self.open_book_id().map(str::to_owned);
+        state.reader_cover = self
+            .reader
+            .as_ref()
+            .and_then(|reader| Some((reader.book_id().to_owned(), self.reader_path.clone()?, reader.loading_cover()?)));
         state.reader_search = self.reader.as_ref().and_then(Reader::search_resume);
         state.reader_lookup = self.reader.as_ref().and_then(Reader::lookup_resume);
         state.reader_image = self.reader.as_ref().and_then(Reader::image_resume);
@@ -475,6 +479,7 @@ impl Screen for Books {
                 | Overlay::SearchScope(menu),
             ) => menu.draw_adaptive(cx),
             Some(Overlay::Details(details)) => details.draw_book(cx, &self.store, &mut self.thumbnails),
+            Some(Overlay::TransferPrompt(prompt)) => prompt.draw(cx),
             Some(Overlay::Synopsis(synopsis)) => synopsis.draw(cx),
             Some(Overlay::Confirm(confirm)) => confirm.draw(cx),
             Some(Overlay::Clash(clash)) => clash.draw(cx),
@@ -997,7 +1002,7 @@ impl Screen for Books {
         let t = Theme::for_dpi(300);
         let mut state = serde_json::json!({"screen": self.name(), "viewport": [self.screen.w, self.screen.h],
             "library_page": self.pager.page + 1,
-            "navigation": { "home": rect(self.home_view.home_tab), "library": rect(self.home_view.library_card), "clock": rect(self.battery_rect), "search": rect(self.search_action.rect()), "stats": rect(self.home_view.stats_card), "refresh": rect(self.rescan_action.rect()), "quit": rect(self.exit.rect()) }});
+            "navigation": { "home": rect(self.home_view.home_tab), "library": rect(self.home_view.library_card), "clock": rect(self.battery_rect), "search": rect(self.search_action.rect()), "stats": rect(self.home_view.stats_card), "refresh": rect(self.rescan_action.rect()), "transfer":rect(self.transfer_action.rect()), "open_library":rect(self.home_view.open_library.hit_rect()), "quit": rect(self.exit.rect()) }});
         state["crash_notice"] = serde_json::json!(self.crash_notice.as_ref().map(|n| &n.filename));
         if let Some(Overlay::Crash(crash)) = &self.overlay {
             state["crash_recovery"] = serde_json::json!({"content":crash.message,"ack":rect(crash.view.delete.rect()),"later":rect(crash.view.cancel.rect())});
@@ -1031,6 +1036,13 @@ impl Screen for Books {
         }
         if let Some(Overlay::Browse(menu)) = &self.overlay {
             state["browse_picker"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>()});
+        }
+        if let Some(Overlay::LibraryOptions(menu)) = &self.overlay {
+            state["library_options"] = serde_json::json!({"panel":rect(menu.rect()),
+                "actions":menu.items.iter().zip(menu.item_rects(&self.library_theme(&t))).map(|((icon,label),r)|serde_json::json!({"icon":icon.map(|i|format!("{i:?}")),"label":label,"rect":rect(r)})).collect::<Vec<_>>()});
+        }
+        if let Some(Overlay::TransferPrompt(prompt)) = &self.overlay {
+            state["transfer_prompt"] = serde_json::json!({"panel":rect(prompt.sheet.rect()),"start":rect(prompt.delete.hit_rect()),"cancel":rect(prompt.cancel.hit_rect())});
         }
         if let Some(Overlay::SearchScope(menu)) = &self.overlay {
             state["scope_picker"] = serde_json::json!({"panel":rect(menu.rect()),"rows":menu.item_rects(&self.library_theme(&t)).iter().map(|r|rect(*r)).collect::<Vec<_>>()});

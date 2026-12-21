@@ -26,7 +26,7 @@ fn home_is_summary_only_and_defers_updates_under_touch_and_details() -> anyhow::
     assert!(!books.browsing_ready);
     assert!(books.index.books.is_empty() && books.states.is_empty() && books.collections.folders.is_empty());
     assert_eq!(books.home_view.continue_id.as_deref(), Some("5"));
-    assert_eq!(books.books.len(), 5);
+    assert_eq!(books.books.len(), 12);
     with_cx(&t, screen, |cx| {
         let point = books.home_view.continue_rect.center();
         books.on_gesture(Gesture::Down(point), cx);
@@ -196,10 +196,10 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
         ));
     });
 
-    // The shelf: two rows while nothing was opened, one under the first
-    // book opened, gone with the second.
+    // First use stays empty; real history enables the bounded three-page row
+    // with recent priority and eligible unopened backfill.
     let index = store.library();
-    for (opened, continues, shown) in [(0, false, 0), (1, true, 12), (2, true, 1)] {
+    for (opened, continues, shown) in [(0, false, 0), (1, true, 12), (2, true, 12)] {
         if opened > 0 {
             let state = BookState {
                 position: crate::document::Position("p".into()),
@@ -224,7 +224,7 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     books.home = store.home_summary().unwrap();
     books.refresh(&t);
     assert!(books.home_view.continue_id.is_none() && books.home_view.divider_y.is_none());
-    assert_eq!(books.books.len(), 3);
+    assert_eq!(books.books.len(), 12);
     assert!(books.header.y < t.top_bar + t.mm(5.0), "Recent books starts near the top without Continue reading");
     assert_eq!(books.home_view.library_card, empty_card);
     assert_eq!(books.home_view.notice_rect, empty_notice);

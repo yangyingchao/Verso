@@ -171,7 +171,6 @@ pub struct DrawerLayout {
 struct RotationPanel {
     panel: Rect,
     title: Rect,
-    hint: Rect,
     arrows: [Rect; 4],
     presses: [Press; 4],
     auto: Option<(Rect, [Rect; 4], [Press; 4])>,

@@ -1,0 +1,207 @@
+{
+  "connection_recovery": null,
+  "crash_notice": null,
+  "drawer": null,
+  "home": {
+    "body": [
+      52,
+      747,
+      1349,
+      486
+    ],
+    "browsing_ready": false,
+    "candidates": [
+      "c19b8d7b27bf3371",
+      "c48636180b2f96fb",
+      "aa5d077e5681bc40",
+      "17398849e157dac7",
+      "b66e14a0fdaf5318",
+      "149f14ea49f0ca7a",
+      "aa978d3463f86414",
+      "65cf0d47a801b6a7",
+      "2191947211a4741c",
+      "c8e2e7f5eb67af86",
+      "8a1929bf51bc39fe",
+      "a5fc8abbd4d929fc",
+      "c9ab9ff78a511757",
+      "5695ab24a720ca6d",
+      "4e1c5bf0b8c9d0db"
+    ],
+    "capacity": 5,
+    "complete": true,
+    "dots": [
+      1469,
+      1082,
+      158,
+      151
+    ],
+    "featured": {
+      "author": "PPW5 fixture",
+      "cover": [
+        52,
+        211,
+        312,
+        469
+      ],
+      "full_metadata": true,
+      "id": "44c0ad2b1643dffb",
+      "subtitle": "",
+      "title": "Book 00"
+    },
+    "index_books": 0,
+    "metadata_snapshot_books": 24,
+    "page": 3,
+    "pages": 3,
+    "progress_hit": [
+      419,
+      467,
+      852,
+      151
+    ],
+    "prompt": null,
+    "reader_context": null,
+    "visible": [
+      {
+        "cell": [
+          52,
+          747,
+          243,
+          470
+        ],
+        "cover": [
+          52,
+          747,
+          240,
+          360
+        ],
+        "id": "8a1929bf51bc39fe"
+      },
+      {
+        "cell": [
+          329,
+          747,
+          243,
+          470
+        ],
+        "cover": [
+          329,
+          747,
+          240,
+          360
+        ],
+        "id": "a5fc8abbd4d929fc"
+      },
+      {
+        "cell": [
+          606,
+          747,
+          243,
+          470
+        ],
+        "cover": [
+          606,
+          747,
+          240,
+          360
+        ],
+        "id": "c9ab9ff78a511757"
+      },
+      {
+        "cell": [
+          883,
+          747,
+          242,
+          470
+        ],
+        "cover": [
+          883,
+          747,
+          240,
+          360
+        ],
+        "id": "5695ab24a720ca6d"
+      },
+      {
+        "cell": [
+          1159,
+          747,
+          242,
+          470
+        ],
+        "cover": [
+          1159,
+          747,
+          240,
+          360
+        ],
+        "id": "4e1c5bf0b8c9d0db"
+      }
+    ]
+  },
+  "library_page": 1,
+  "navigation": {
+    "clock": [
+      52,
+      3,
+      233,
+      152
+    ],
+    "home": [
+      1469,
+      467,
+      158,
+      151
+    ],
+    "library": [
+      1469,
+      618,
+      158,
+      151
+    ],
+    "open_library": [
+      220,
+      498,
+      961,
+      151
+    ],
+    "quit": [
+      1476,
+      3,
+      151,
+      152
+    ],
+    "refresh": [
+      1325,
+      3,
+      151,
+      152
+    ],
+    "search": [
+      1023,
+      3,
+      151,
+      152
+    ],
+    "stats": [
+      1174,
+      3,
+      151,
+      152
+    ],
+    "transfer": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "notice_suspended": false,
+  "screen": "Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "viewport": [
+    1648,
+    1236
+  ]
+}

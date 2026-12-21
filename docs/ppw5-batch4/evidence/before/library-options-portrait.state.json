@@ -1,0 +1,366 @@
+{
+  "connection_recovery": null,
+  "crash_notice": null,
+  "drawer": null,
+  "library": {
+    "available": 2,
+    "body": [
+      52,
+      316,
+      1133,
+      1169
+    ],
+    "browse": "Folders",
+    "capacity": 12,
+    "empty": {
+      "accessible_name": "Empty folders",
+      "body": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "count": 0,
+      "page": 1,
+      "pager": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "pages": 0,
+      "visible": []
+    },
+    "expanded": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "fit_error": null,
+    "folder": "/private/tmp/ppw5-b4-review/storage/documents",
+    "group": null,
+    "header": [
+      52,
+      161,
+      830,
+      151
+    ],
+    "next": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "overflow": [
+      1033,
+      161,
+      152,
+      151
+    ],
+    "page": 1,
+    "pager": [
+      1120,
+      1494,
+      65,
+      151
+    ],
+    "pages": 2,
+    "previous": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "return": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "scanning": false,
+    "search": null,
+    "series": null,
+    "sort": "Title",
+    "sort_target": [
+      882,
+      161,
+      151,
+      151
+    ],
+    "temporary_reveal": false,
+    "view": "Tiles",
+    "visible": [
+      {
+        "cell": [
+          52,
+          316,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          52,
+          316,
+          186,
+          279
+        ],
+        "id": "44c0ad2b1643dffb",
+        "name": "Book 00",
+        "target": "Some(Book(\"44c0ad2b1643dffb\"))"
+      },
+      {
+        "cell": [
+          342,
+          316,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          342,
+          316,
+          186,
+          279
+        ],
+        "id": "c19b8d7b27bf3371",
+        "name": "Book 01",
+        "target": "Some(Book(\"c19b8d7b27bf3371\"))"
+      },
+      {
+        "cell": [
+          632,
+          316,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          632,
+          316,
+          186,
+          279
+        ],
+        "id": "d044b20bc7b4d68b",
+        "name": "Book 02",
+        "target": "Some(Book(\"d044b20bc7b4d68b\"))"
+      },
+      {
+        "cell": [
+          922,
+          316,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          922,
+          316,
+          186,
+          279
+        ],
+        "id": "1056c9dcf7095e0b",
+        "name": "Book 03",
+        "target": "Some(Book(\"1056c9dcf7095e0b\"))"
+      },
+      {
+        "cell": [
+          52,
+          708,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          52,
+          708,
+          186,
+          279
+        ],
+        "id": "3fec7db0024d3c60",
+        "name": "Book 04",
+        "target": "Some(Book(\"3fec7db0024d3c60\"))"
+      },
+      {
+        "cell": [
+          342,
+          708,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          342,
+          708,
+          186,
+          279
+        ],
+        "id": "32582d4bde7dde9b",
+        "name": "Book 05",
+        "target": "Some(Book(\"32582d4bde7dde9b\"))"
+      },
+      {
+        "cell": [
+          632,
+          708,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          632,
+          708,
+          186,
+          279
+        ],
+        "id": "d8b61c5a7f92d2ef",
+        "name": "Book 06",
+        "target": "Some(Book(\"d8b61c5a7f92d2ef\"))"
+      },
+      {
+        "cell": [
+          922,
+          708,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          922,
+          708,
+          186,
+          279
+        ],
+        "id": "ffcadd67941567b0",
+        "name": "Book 07",
+        "target": "Some(Book(\"ffcadd67941567b0\"))"
+      },
+      {
+        "cell": [
+          52,
+          1100,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          52,
+          1100,
+          186,
+          279
+        ],
+        "id": "d24ed4f1f3b2f674",
+        "name": "Book 08",
+        "target": "Some(Book(\"d24ed4f1f3b2f674\"))"
+      },
+      {
+        "cell": [
+          342,
+          1100,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          342,
+          1100,
+          186,
+          279
+        ],
+        "id": "0c6254e95eb16bb8",
+        "name": "Book 09",
+        "target": "Some(Book(\"0c6254e95eb16bb8\"))"
+      },
+      {
+        "cell": [
+          632,
+          1100,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          632,
+          1100,
+          186,
+          279
+        ],
+        "id": "4e1c5bf0b8c9d0db",
+        "name": "Book 10",
+        "target": "Some(Book(\"4e1c5bf0b8c9d0db\"))"
+      },
+      {
+        "cell": [
+          922,
+          1100,
+          263,
+          385
+        ],
+        "count": null,
+        "cover": [
+          922,
+          1100,
+          186,
+          279
+        ],
+        "id": "5695ab24a720ca6d",
+        "name": "Book 11",
+        "target": "Some(Book(\"5695ab24a720ca6d\"))"
+      }
+    ]
+  },
+  "library_page": 1,
+  "navigation": {
+    "clock": [
+      52,
+      3,
+      233,
+      152
+    ],
+    "home": [
+      374,
+      1494,
+      241,
+      151
+    ],
+    "library": [
+      621,
+      1494,
+      241,
+      151
+    ],
+    "quit": [
+      1064,
+      3,
+      151,
+      152
+    ],
+    "refresh": [
+      913,
+      3,
+      151,
+      152
+    ],
+    "search": [
+      611,
+      3,
+      151,
+      152
+    ],
+    "stats": [
+      762,
+      3,
+      151,
+      152
+    ]
+  },
+  "notice_suspended": false,
+  "screen": "Library",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "viewport": [
+    1236,
+    1648
+  ]
+}

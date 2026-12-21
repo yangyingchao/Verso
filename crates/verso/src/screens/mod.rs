@@ -113,6 +113,9 @@ pub struct RelayoutState {
     pub reader_finished: bool,
     /// The open book's id.
     pub open_book: Option<String>,
+    /// Already decoded loading art, carried only through this in-memory rebuild.
+    /// Both identity and path must match the reopened book; never serialized.
+    pub reader_cover: Option<(String, std::path::PathBuf, crate::library::covers::CoverImage)>,
     /// The open book's next-in-folder book, preserved across relayout.
     pub next_book: Option<crate::library::Book>,
     /// Library (its saved folder and page) rather than Home.

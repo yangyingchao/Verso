@@ -35,6 +35,7 @@ pub(super) struct HomeView {
     pub prompt: Rect,
     pub transfer: Button,
     pub folders: Button,
+    pub open_library: Button,
     /// Home's message and Library subtitle as last drawn.
     pub drawn: Option<(Option<HomeMessage>, String)>,
     /// The notice's spot, kept free on Home whether or not there is one.
@@ -56,7 +57,7 @@ pub(super) struct HomeView {
 }
 impl HomeView {
     /// Its cards, notice and buttons, pressed, for `NormalVisual`.
-    pub fn visual_state(&self) -> [bool; 6] {
+    pub fn visual_state(&self) -> [bool; 7] {
         [
             self.notice_press.is_down(),
             self.library_card_press.is_down(),
@@ -64,6 +65,7 @@ impl HomeView {
             self.continue_press.is_down(),
             self.transfer.is_pressed(),
             self.folders.is_pressed(),
+            self.open_library.is_pressed(),
         ]
     }
     pub fn new() -> Self {
@@ -82,6 +84,7 @@ impl HomeView {
             prompt: Rect::default(),
             transfer: Button::new("Send books over Wi-Fi", ButtonKind::Primary).with_icon(Icon::Transfer),
             folders: Button::new("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
+            open_library: Button::control("Open Library", ButtonKind::Primary).with_icon(Icon::Folder),
             drawn: None,
             notice_rect: Rect::default(),
             notice_press: Press::default(),
@@ -173,13 +176,12 @@ impl Books {
             cx.redraw();
         }
     }
-    /// Home's grid: the recents, or the shelf while there are none. Never both.
+    /// Home's grid: recent priority with eligible unread backfill after real history.
     pub(super) fn home_grid_books(&self, recents: usize, shelf: usize) -> Vec<Book> {
-        let mut entries = self.home.recents(recents);
-        // Preserve the existing recommendations once real reading history exists.
-        if entries.is_empty() && self.home.books.iter().any(|entry| entry.status.last_opened > 0) {
-            entries = self.home.shelf(shelf);
+        if !self.home.books.iter().any(|entry| entry.status.last_opened > 0) {
+            return Vec::new();
         }
+        let entries = self.home.recommendations(recents.max(shelf));
         entries.iter().map(|e| e.book.clone()).collect()
     }
     pub(super) fn refresh_home(&mut self, base: &Theme) {
@@ -267,6 +269,8 @@ impl Books {
             super::browsing::dock_slot(self.screen, self.home_view.collection.bounds.total(), &t);
         self.place_books_shell(base);
         self.home_view.prompt = if landscape { v.rect(24., 70., 384., 210.) } else { v.rect(24., 70., 312., 320.) };
+        let action = if landscape { v.rect(64., 145., 280., 44.) } else { v.rect(40., 172., 280., 44.) };
+        self.home_view.open_library.place_with_hit(action, action);
         self.home_view
             .transfer
             .place(if landscape { v.rect(64., 240., 280., 44.) } else { v.rect(40., 300., 280., 44.) }, &t);
@@ -287,9 +291,10 @@ impl Books {
             v.rect(15., if landscape { 45. } else { 435. }, if landscape { 393. } else { 90. }, 0.);
         self.battery_rect = v.rect(15., 1., 68., 44.);
         self.search_action.place(if landscape { v.rect(298., 1., 44., 44.) } else { v.rect(178., 1., 44., 44.) });
-        self.rescan_action.place(if landscape { v.rect(386., 1., 44., 44.) } else { v.rect(266., 1., 44., 44.) });
+        let adjacent = if landscape { v.rect(386., 1., 44., 44.) } else { v.rect(266., 1., 44., 44.) };
+        self.rescan_action.place(if self.is_home() { adjacent } else { Rect::default() });
+        self.transfer_action.place(if self.is_home() { Rect::default() } else { adjacent });
         self.exit.place(if landscape { v.rect(430., 1., 44., 44.) } else { v.rect(310., 1., 44., 44.) });
-        self.transfer_action.place(Rect::default());
         self.settings_action.place(Rect::default());
     }
     pub(super) fn reset_home_page(&mut self) {
@@ -446,7 +451,10 @@ impl Books {
         for (icon, rect) in [
             (self.search_action.icon, self.search_action.rect()),
             (Icon::BarChart, self.home_view.stats_card),
-            (Icon::Refresh, self.rescan_action.rect()),
+            (
+                if self.is_home() { Icon::Refresh } else { Icon::Transfer },
+                if self.is_home() { self.rescan_action.rect() } else { self.transfer_action.rect() },
+            ),
             (Icon::Exit, self.exit.rect()),
         ] {
             cx.icon(
@@ -605,6 +613,9 @@ impl Books {
             if message == HomeMessage::NoBooks {
                 self.home_view.transfer.enabled = true;
                 self.home_view.transfer.draw(cx);
+            }
+            if message == HomeMessage::OpenLibrary {
+                self.home_view.open_library.draw(cx);
             }
             if matches!(message, HomeMessage::NoBooks | HomeMessage::FolderMissing) {
                 self.home_view.folders.enabled = !Store::library_folders_overridden();

@@ -64,9 +64,9 @@ impl RotationPanel {
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
         let auto = auto_rotate.map(|_| {
-            let label = v.rect(x + 16., if wide { 192. } else { 216. }, width - 32., 18.);
+            let label = v.rect(x + 16., if wide { 160. } else { 184. }, width - 32., 18.);
             let cells = std::array::from_fn(|i| {
-                v.rect(x + 16. + i as f32 * (width - 32.) / 4., if wide { 216. } else { 240. }, (width - 32.) / 4., 44.)
+                v.rect(x + 16. + i as f32 * (width - 32.) / 4., if wide { 184. } else { 208. }, (width - 32.) / 4., 44.)
             });
             (label, cells, std::array::from_fn(|_| Press::default()))
         });
@@ -78,19 +78,18 @@ impl RotationPanel {
                 if wide {
                     360.
                 } else if auto.is_some() {
-                    297.
+                    265.
                 } else {
-                    208.
+                    176.
                 },
             ),
             title: v.rect(x + 16., 0., width - 32., 36.),
-            hint: v.rect(x + 16., 48., width - 32., 15.),
             arrows: std::array::from_fn(|i| {
                 if i == 3 {
                     return Rect::default();
                 }
                 let cell = (width - 32. - 12.) / 3.;
-                v.rect(x + 16. + i as f32 * (cell + 6.), 79., cell, if wide { 88. } else { 112. })
+                v.rect(x + 16. + i as f32 * (cell + 6.), 47., cell, if wide { 88. } else { 112. })
             }),
             presses: std::array::from_fn(|_| Press::default()),
             auto,

@@ -165,7 +165,7 @@ fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner
         );
         tap_tile(&mut d, Tile::Orientation);
         assert!(d.rotation.auto.is_none());
-        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 208 });
+        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 176 });
         for (edge, to) in [
             (Edge::Right, Orientation::LandscapeFlipped),
             (Edge::Bottom, Orientation::PortraitFlipped),
@@ -177,7 +177,7 @@ fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner
             assert_eq!(tap(&mut d, rect.center()), Some(DrawerEvent::Orientation(to)));
         }
         d = d.with_auto_rotate(&t, Some(AutoRotate::All));
-        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 297 });
+        assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 265 });
         for mode in AutoRotate::ALL {
             let rect = d.auto_rotate_choice(mode).unwrap();
             assert_eq!(rect.h, 44);

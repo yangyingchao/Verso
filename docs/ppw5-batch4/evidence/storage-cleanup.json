@@ -1,0 +1,79 @@
+{
+  "scope": "Session-owned disposable B4 captures/generated EPUBs/baseline and candidate copies; reproducible compiler cache/codegen objects only.",
+  "disk_free_before_bytes": 35214499840,
+  "disk_free_after_bytes": 42071908352,
+  "removed_paths": [
+    {
+      "path": "/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/target/debug/incremental",
+      "logical_bytes": 2206443577
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-review",
+      "logical_bytes": 8134261
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-unit",
+      "logical_bytes": 192393
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-baseline",
+      "logical_bytes": 87499080
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-candidate",
+      "logical_bytes": 87587528
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-build.log",
+      "logical_bytes": 171
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-after.log",
+      "logical_bytes": 2495
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-check.log",
+      "logical_bytes": 171
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-before.log",
+      "logical_bytes": 1607
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-diff.log",
+      "logical_bytes": 0
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-focused.log",
+      "logical_bytes": 9029
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-before-margins.log",
+      "logical_bytes": 181
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-preview.log",
+      "logical_bytes": 608
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-fmt.log",
+      "logical_bytes": 0
+    },
+    {
+      "path": "/private/tmp/ppw5-b4-focused-initial.log",
+      "logical_bytes": 11692
+    }
+  ],
+  "reproducible_codegen": {
+    "pattern": "target/debug/build/verso/*/out/*.rcgu.o",
+    "count": 5632,
+    "logical_bytes": 9404995328
+  },
+  "preserved_binary_sha256": {
+    "target/debug/verso": "15acd650d487178a1fb8e236ed14bc6683feb85a63c0223a130c529a6937333a",
+    "target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e": "558cb253e1ddefc7ba4a00f3fe852eed40925706f74a06a726e9741f01736988"
+  },
+  "retained_evidence": "28 baseline + 44 final production journeys; 8 controlled loading PNGs; four comparison sheets.",
+  "owner_data": "Original archives, owner books/settings/source edits and sealed Kindle payloads excluded from all deletion paths.",
+  "disk_free_delta_bytes": 6857408512
+}

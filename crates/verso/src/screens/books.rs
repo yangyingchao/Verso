@@ -134,7 +134,7 @@ struct NormalVisual {
     /// The top bar's and Library header's icon buttons, pressed.
     header: [bool; 9],
     browse: bool,
-    home: [bool; 6],
+    home: [bool; 7],
     scanning: bool,
     overlay: bool,
     selection: Option<(bool, usize, [bool; 5])>,
@@ -164,6 +164,7 @@ enum Overlay {
     Browse(PopupMenu),
     SearchScope(PopupMenu),
     LibraryOptions(PopupMenu),
+    TransferPrompt(ConfirmDelete<()>),
     Details(Details),
     /// A book's synopsis, opened from its menu.
     Synopsis(Synopsis),

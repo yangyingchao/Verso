@@ -10,6 +10,65 @@ fn host() -> ReaderLayout {
     ReaderLayout::new(&Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648), &PageLayout::default(), &Default::default())
 }
 #[test]
+fn b4_margin_preview_projects_the_actual_selected_model_and_retains_saved_values() {
+    for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+        let t = Theme::for_dpi(300);
+        for values in [
+            Margins { sides: 2, top: 2, bottom: 2 },
+            Margins::default(),
+            Margins { sides: 15, top: 12, bottom: 7 },
+            Margins { sides: 20, top: 20, bottom: 20 },
+        ] {
+            let layout = PageLayout { margins: values, ..Default::default() };
+            let mut editor = ReaderLayout::new(&t, screen, &layout, &Default::default());
+            let r = editor.preview;
+            let (text, bands) = preview::configured_geometry(r, screen, t.dpi, &editor.layout);
+            let actual = layout.geometry(screen.w, screen.h, t.dpi);
+            let sx = r.w as f64 / screen.w as f64;
+            let sy = r.h as f64 / screen.h as f64;
+            assert_eq!(text.x - r.x, (actual.side as f64 * sx).round() as i32);
+            assert_eq!(text.y - r.y, (actual.top as f64 * sy).round() as i32);
+            assert_eq!(r.bottom() - text.bottom(), (actual.bottom as f64 * sy).round() as i32);
+            assert_eq!(bands[2].w, bands[3].w);
+            assert!(r.contains_rect(&text));
+            assert_eq!(editor.layout, layout, "opening preview does not change effective margins");
+            let mut canvas = crate::gfx::Canvas::new(screen.w as u32, screen.h as u32);
+            canvas.fill(0x88);
+            let (mut text_renderer, mut icons, mut hints) =
+                (crate::gfx::TextRenderer::new(), crate::gfx::IconRenderer::default(), Vec::new());
+            preview::draw_configured(
+                &mut DrawCx::new(&mut canvas, &mut text_renderer, &mut icons, &editor.theme, &mut hints),
+                r,
+                screen,
+                &layout,
+                &BarData::default(),
+                Some(2),
+                false,
+            );
+            // The canvas centers its antialiased outline stroke on r's edge.
+            let outline = r.inset_xy(-editor.theme.hairline, -editor.theme.hairline);
+            for y in r.y - 16..r.bottom() + 16 {
+                for x in r.x - 16..r.right() + 16 {
+                    if !outline.contains(crate::geom::Point::new(x, y)) {
+                        assert_eq!(
+                            canvas.gray_data()[(y * screen.w + x) as usize],
+                            0x88,
+                            "preview must not draw outside its outline"
+                        );
+                    }
+                }
+            }
+            let before = text;
+            editor.state.margin = 2;
+            editor.step(Step::More);
+            let (after, _) = preview::configured_geometry(r, screen, t.dpi, &editor.layout);
+            if values.sides < MAX_MARGIN_MM {
+                assert!(after.w < before.w);
+            }
+        }
+    }
+}
+#[test]
 fn onboarding_controls_form_one_bounded_group_with_comfortable_targets() {
     for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
         let base = Theme::for_dpi(300);

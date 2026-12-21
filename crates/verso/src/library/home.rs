@@ -13,7 +13,7 @@ pub const MAX_PINNED: usize = 4;
 pub const RECENT_CANDIDATES: usize = 16;
 /// Up to three landscape pages of eligible never-opened books.
 pub const SHELF: usize = 15;
-/// One resume book plus either the recents or the shelf.
+/// One resume book plus the bounded recommendation candidates.
 pub const MAX_BOOKS: usize = if RECENT_CANDIDATES > SHELF { RECENT_CANDIDATES + 1 } else { SHELF + 1 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,7 +171,9 @@ fn resume_of(books: &[Entry]) -> Option<&Entry> {
         .max_by(|a, b| (a.status.last_opened, &a.book.id).cmp(&(b.status.last_opened, &b.book.id)))
 }
 impl Summary {
-    pub const VERSION: u32 = 9;
+    // Derived display-cache invalidation only: earlier summaries discarded
+    // unread candidates when any recent existed. Rebuild through the same worker.
+    pub const VERSION: u32 = 10;
     pub fn set_library_counts(&mut self, (roots, folders, books): (usize, usize, usize)) {
         self.library_root_count = roots;
         self.library_folders = folders;
@@ -207,6 +209,19 @@ impl Summary {
             .take(limit.min(15))
             .collect()
     }
+    /// Existing recent priority, then eligible unread books in the cached shelf order.
+    /// Never fabricates reading history; first-use presentation stays with Home.
+    pub fn recommendations(&self, limit: usize) -> Vec<&Entry> {
+        let limit = limit.min(SHELF);
+        let mut entries = self.recents(limit);
+        if entries.is_empty() {
+            return self.shelf(limit);
+        }
+        entries.extend(
+            self.books.iter().filter(|e| e.can_start() && !e.can_recent()).take(limit.saturating_sub(entries.len())),
+        );
+        entries
+    }
     /// Books to start with, newest first: only while there are no recents.
     pub fn shelf(&self, limit: usize) -> Vec<&Entry> {
         if !self.recents(1).is_empty() {
@@ -214,8 +229,9 @@ impl Summary {
         }
         self.books.iter().filter(|entry| entry.can_start()).take(limit).collect()
     }
-    /// Keeps the recents and the resume book. Without recents it also keeps
-    /// never-opened books, so an empty selection means an empty library.
+    /// Keeps recents and resume priority, then fills the same bounded display
+    /// cache with unopened candidates. Ineligible tail records retain truthful
+    /// nonempty-library feedback but never become recommendation cards.
     pub fn select(candidates: impl IntoIterator<Item = Entry>) -> Self {
         let mut books: Vec<_> = candidates.into_iter().filter(|entry| entry.book.available).collect();
         // Sort by recent-row priority: pinned books first (by pinned_at), then by last_opened.
@@ -237,13 +253,24 @@ impl Summary {
             recent += usize::from(keep_recent);
             keep_recent || is_resume(entry)
         });
-        if books.iter().all(is_resume) {
+        {
             // Newest first, the order pre-layout prepares unopened books in.
             let newest = |e: &Entry| (e.book.stamp.modified_secs, e.book.stamp.modified_nanos);
             rest.sort_by(|a, b| {
                 (!a.can_start(), newest(b), &a.book.path).cmp(&(!b.can_start(), newest(a), &b.book.path))
             });
-            books.extend(rest.into_iter().take(SHELF));
+            // A shelf of unread books must not erase real history when the
+            // only previously opened book is now Finished, hidden or DNF.
+            let history = rest.iter().find(|e| e.status.last_opened > 0).cloned();
+            let history_slot = usize::from(history.is_some() && !books.iter().any(|e| e.status.last_opened > 0));
+            let remaining = MAX_BOOKS.saturating_sub(books.len() + history_slot).min(SHELF);
+            books.extend(rest.into_iter().take(remaining));
+            if !books.iter().any(|e| e.status.last_opened > 0)
+                && books.len() < MAX_BOOKS
+                && let Some(history) = history
+            {
+                books.push(history);
+            }
         }
         Self { books, ..Default::default() }
     }
@@ -253,6 +280,94 @@ impl Summary {
 mod tests {
     use super::*;
     use crate::{document::Position, library::selection_tests::book};
+
+    #[test]
+    fn b4_recommendations_backfill_three_pages_without_duplicates_or_ineligible_books() {
+        for count in [0, 3, 40] {
+            let featured = Entry::new(
+                &book(100),
+                &BookState { position: Position("p".into()), last_opened: 100, ..Default::default() },
+            );
+            let recent = Entry::new(
+                &book(99),
+                &BookState { position: Position("p".into()), last_opened: 99, ..Default::default() },
+            );
+            let mut candidates: Vec<_> = (0..count).map(|id| Entry::new(&book(id), &BookState::default())).collect();
+            candidates.extend([featured.clone(), recent.clone(), featured]);
+            for (n, change) in [(110, 0), (111, 1), (112, 2), (113, 3), (114, 4)] {
+                let mut e = Entry::new(&book(n), &BookState::default());
+                match change {
+                    0 => e.book.available = false,
+                    1 => e.status.finished = true,
+                    2 => e.status.did_not_finish = true,
+                    3 => e.status.hidden_from_continue = true,
+                    _ => e.book.error = Some("unreadable".into()),
+                }
+                candidates.push(e);
+            }
+            let summary = Summary::select(candidates);
+            assert!(summary.valid() && summary.books.len() <= MAX_BOOKS);
+            for capacity in [4, 5] {
+                let entries = summary.recommendations(capacity * 3);
+                assert_eq!(entries.len(), (count + 1).min(capacity * 3));
+                assert_eq!(entries[0].book.id, recent.book.id);
+                assert!(entries.iter().all(|e| e.book.id != "100" && (e.can_recent() || e.can_start())));
+                let unique: HashSet<_> = entries.iter().map(|e| &e.book.id).collect();
+                assert_eq!(entries.len(), unique.len());
+            }
+            assert_eq!(Summary::select(summary.books.clone()), summary);
+        }
+        for status in [
+            BookState { last_opened: 20, finished: true, ..Default::default() },
+            BookState { last_opened: 20, hidden_from_continue: true, ..Default::default() },
+            BookState { last_opened: 20, did_not_finish: true, ..Default::default() },
+        ] {
+            let summary = Summary::select(
+                (0..24).map(|i| Entry::new(&book(i), &BookState::default())).chain([Entry::new(&book(100), &status)]),
+            );
+            assert!(summary.valid() && summary.books.iter().any(|e| e.status.last_opened > 0));
+            assert_eq!(summary.recommendations(15).len(), 15);
+            assert!(summary.recommendations(15).iter().all(|e| e.book.id != "100"));
+            assert_eq!(Summary::select(summary.books.clone()), summary);
+        }
+        let pinned = (80..84).map(|i| Entry::new(&book(i), &BookState { pinned_at: i as u64, ..Default::default() }));
+        let summary = Summary::select(
+            (0..24)
+                .map(|i| Entry::new(&book(i), &BookState::default()))
+                .chain(pinned)
+                .chain([Entry::new(&book(100), &BookState { last_opened: 20, finished: true, ..Default::default() })]),
+        );
+        let entries = summary.recommendations(15);
+        assert_eq!(entries.len(), 15);
+        assert_eq!(
+            entries.iter().map(|e| &e.book.id).collect::<HashSet<_>>().len(),
+            15,
+            "unread pins appear only once"
+        );
+        assert_eq!(entries[..4].iter().map(|e| e.book.id.as_str()).collect::<Vec<_>>(), ["83", "82", "81", "80"]);
+        assert!(summary.valid() && summary.books.iter().any(|e| e.status.last_opened > 0));
+        assert_eq!(Summary::select(summary.books.clone()), summary);
+    }
+    #[test]
+    fn b4_old_recent_only_display_cache_is_rebuilt_without_changing_book_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::at(dir.path().join("state"));
+        let index = crate::library::LibraryIndex { books: (0..24).map(book).collect(), ..Default::default() };
+        let original = BookState { position: Position("p".into()), last_opened: 20, ..Default::default() };
+        store.save_book(&index.books[0].id, &original).unwrap();
+        let mut summary = store.rebuild_home_summary(&index).unwrap();
+        summary.version = 9;
+        summary.books.truncate(1);
+        std::fs::write(store.root().join("home.json"), serde_json::to_vec(&summary).unwrap()).unwrap();
+        let reopened = crate::store::Store::at(store.root());
+        assert!(reopened.home_summary().is_none(), "v9 cache cannot hide newly eligible cards");
+        let rebuilt = reopened.rebuild_home_summary(&index).unwrap();
+        assert_eq!(rebuilt.recommendations(15).len(), 15);
+        assert_eq!(
+            serde_json::to_value(reopened.book(&index.books[0].id)).unwrap(),
+            serde_json::to_value(original).unwrap()
+        );
+    }
 
     #[test]
     fn older_resume_is_retained_while_hidden_finished_and_dnf_books_are_excluded() {
@@ -333,10 +448,12 @@ mod tests {
         finished_other.insert(0, done);
         let with_finished = Summary::select(finished_other);
         assert!(with_finished.recents(4).is_empty() && with_finished.shelf(8).len() == 6);
-        // A second unfinished book becomes a recent and hides the shelf.
+        // A second unfinished book becomes a recent; unread backfill remains.
         let mut books = one.books.clone();
         books.insert(0, opened(6, 9));
-        assert_eq!(ids(&Summary::select(books)), ["6", "7"]);
+        let with_recents = Summary::select(books);
+        assert_eq!(&ids(&with_recents)[..2], ["6", "7"]);
+        assert_eq!(with_recents.recommendations(15).len(), 7, "one recent plus six eligible unopened books");
         // Full: the resume book and a whole shelf.
         let full = Summary::select(unopened.iter().cloned().chain([opened(20, 5)]));
         assert!(full.valid() && full.books.len() <= MAX_BOOKS && full.recents(4).is_empty());

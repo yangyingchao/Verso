@@ -1,0 +1,177 @@
+{
+  "connection_recovery": null,
+  "crash_notice": null,
+  "drawer": null,
+  "home": {
+    "body": [
+      52,
+      199,
+      1126,
+      1295
+    ],
+    "browsing_ready": false,
+    "candidates": [
+      "c48636180b2f96fb",
+      "aa5d077e5681bc40",
+      "17398849e157dac7",
+      "b66e14a0fdaf5318",
+      "149f14ea49f0ca7a",
+      "aa978d3463f86414",
+      "65cf0d47a801b6a7",
+      "2191947211a4741c",
+      "c8e2e7f5eb67af86",
+      "8a1929bf51bc39fe",
+      "a5fc8abbd4d929fc",
+      "c9ab9ff78a511757"
+    ],
+    "capacity": 4,
+    "complete": true,
+    "dots": [
+      1075,
+      1494,
+      110,
+      151
+    ],
+    "featured": null,
+    "index_books": 0,
+    "metadata_snapshot_books": null,
+    "page": 1,
+    "pages": 3,
+    "progress_hit": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "prompt": null,
+    "reader_context": null,
+    "visible": [
+      {
+        "cell": [
+          52,
+          199,
+          262,
+          501
+        ],
+        "cover": [
+          52,
+          199,
+          261,
+          391
+        ],
+        "id": "c48636180b2f96fb"
+      },
+      {
+        "cell": [
+          341,
+          199,
+          261,
+          501
+        ],
+        "cover": [
+          341,
+          199,
+          261,
+          391
+        ],
+        "id": "aa5d077e5681bc40"
+      },
+      {
+        "cell": [
+          629,
+          199,
+          261,
+          501
+        ],
+        "cover": [
+          629,
+          199,
+          261,
+          391
+        ],
+        "id": "17398849e157dac7"
+      },
+      {
+        "cell": [
+          917,
+          199,
+          261,
+          501
+        ],
+        "cover": [
+          917,
+          199,
+          261,
+          391
+        ],
+        "id": "b66e14a0fdaf5318"
+      }
+    ]
+  },
+  "library_page": 1,
+  "navigation": {
+    "clock": [
+      52,
+      3,
+      233,
+      152
+    ],
+    "home": [
+      374,
+      1494,
+      241,
+      151
+    ],
+    "library": [
+      621,
+      1494,
+      241,
+      151
+    ],
+    "open_library": [
+      137,
+      591,
+      962,
+      151
+    ],
+    "quit": [
+      1064,
+      3,
+      151,
+      152
+    ],
+    "refresh": [
+      913,
+      3,
+      151,
+      152
+    ],
+    "search": [
+      611,
+      3,
+      151,
+      152
+    ],
+    "stats": [
+      762,
+      3,
+      151,
+      152
+    ],
+    "transfer": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "notice_suspended": false,
+  "screen": "Home",
+  "settings_drawer_origin": false,
+  "sync_confirmation": null,
+  "transient_notice": null,
+  "viewport": [
+    1236,
+    1648
+  ]
+}

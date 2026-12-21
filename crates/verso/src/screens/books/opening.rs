@@ -128,9 +128,19 @@ impl Books {
             .or_else(|| find(&self.store.library()));
         match book {
             Some(book) => {
+                let cover = state
+                    .reader_cover
+                    .as_ref()
+                    .filter(|(saved_id, path, _)| saved_id == &book.id && path == &book.path)
+                    .map(|(_, _, cover)| cover.clone());
                 if let Err(error) = self.open_book_with_advanced(book, t, state.reader_advanced_typography) {
                     self.errors.push(format!("Could not reopen saved book state: {error:#}"));
                     return;
+                }
+                if let Some(reader) = &mut self.reader
+                    && reader.loading_cover().is_none()
+                {
+                    reader.opening_cover(cover);
                 }
                 // Restore the existing next-book fallback before rebuilding the
                 // Finished actions; otherwise the sheet loses Next after rotation.

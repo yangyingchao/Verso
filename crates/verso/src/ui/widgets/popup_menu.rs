@@ -44,6 +44,7 @@ pub struct PopupMenu {
     checked: Option<usize>,
     choice: Option<Choice>,
     reference: bool,
+    reference_icons: bool,
     library_sort: bool,
     browse_picker: bool,
     scope_name: Option<String>,
@@ -122,6 +123,7 @@ impl PopupMenu {
             checked: None,
             choice,
             reference: false,
+            reference_icons: false,
             library_sort: false,
             browse_picker: false,
             scope_name: None,
@@ -143,6 +145,17 @@ impl PopupMenu {
         menu.reference = true;
         menu.fit_reference(screen, theme);
         menu
+    }
+
+    /// Library quick actions keep the shared row/positioning rules, with room
+    /// for a leading icon and trailing check. Other pickers keep their width.
+    pub fn with_reference_icons(mut self, screen: Rect, theme: &Theme) -> Self {
+        self.reference_icons = true;
+        let right = self.rect.right();
+        self.rect.w = theme.px(208.);
+        self.rect.x = right - self.rect.w;
+        self.fit_reference(screen, theme);
+        self
     }
 
     /// Approved six-row Library picker, anchored to the leading browse title.
@@ -342,7 +355,7 @@ impl PopupMenu {
                     HAlign::Left,
                 );
             }
-            for (k, (_, label)) in self.items.iter().enumerate() {
+            for (k, (icon, label)) in self.items.iter().enumerate() {
                 let r = self.item_rect(k, &t);
                 if k > 0 {
                     cx.fill(
@@ -394,6 +407,14 @@ impl PopupMenu {
                     );
                     continue;
                 }
+                let label_rect = if self.reference_icons {
+                    if let Some(icon) = icon {
+                        cx.icon(*icon, Rect::new(r.x + t.px(16.), r.y, t.px(16.), r.h), t.px(16.), fg);
+                    }
+                    Rect::new(r.x + t.px(40.), r.y, r.w - t.px(68.), r.h)
+                } else {
+                    r.inset_xy(t.px(if self.library_sort || self.browse_picker { 12. } else { 16. }), 0)
+                };
                 cx.line(
                     label,
                     t.text(crate::ui::theme::TypeRole::Label)
@@ -404,7 +425,7 @@ impl PopupMenu {
                             crate::gfx::Weight::Regular
                         })
                         .gray(fg),
-                    r.inset_xy(t.px(if self.library_sort || self.browse_picker { 12. } else { 16. }), 0),
+                    label_rect,
                     HAlign::Left,
                 );
             }
@@ -600,6 +621,62 @@ mod dismissal_tests {
         ] {
             m.on_gesture(&Gesture::Down(p), &t);
             assert_eq!(m.on_gesture(&end, &t), None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod batch4_tests {
+    use super::*;
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+
+    #[test]
+    fn quick_action_icons_render_with_selection_contrast_and_all_six_targets_fit() {
+        for (w, h) in [(1236, 1648), (1648, 1236)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(300).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            let labels = [
+                "Library preferences",
+                "Show empty folders",
+                "Rescan library",
+                "Scan diagnostics",
+                "Folder path",
+                "New folder…",
+            ];
+            let items = [Icon::Settings, Icon::Folder, Icon::Refresh, Icon::Info, Icon::Folder, Icon::FolderPlus]
+                .into_iter()
+                .zip(labels)
+                .map(|(icon, label)| (Some(icon), label.into()))
+                .collect();
+            let mut menu =
+                PopupMenu::reference(items, Rect::new(w - t.px(44.), h - t.px(44.), t.px(44.), t.px(44.)), screen, &t)
+                    .with_reference_icons(screen, &t);
+            menu.set_checked(Some(1));
+            let mut canvas = Canvas::new(w as u32, h as u32);
+            let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
+            menu.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+            assert!(screen.contains_rect(&menu.rect));
+            assert!(menu.rect.bottom() <= h - t.px(44.));
+            for (i, r) in menu.item_rects(&t).into_iter().enumerate() {
+                let style = t.text(crate::ui::theme::TypeRole::Label).size(t.px_f32(12.)).weight(if i == 1 {
+                    crate::gfx::Weight::SemiBold
+                } else {
+                    crate::gfx::Weight::Regular
+                });
+                assert!(
+                    text.width(labels[i], style) <= (r.w - t.px(68.)) as f32,
+                    "complete label fits beside icon/check"
+                );
+                let icon = Rect::new(r.x + t.px(16.), r.center().y - t.px(8.), t.px(16.), t.px(16.));
+                assert!(menu.rect.contains_rect(&r) && r.h >= t.px(44.));
+                let pixels: Vec<_> = (icon.y..icon.bottom())
+                    .flat_map(|y| (icon.x..icon.right()).map(move |x| (x, y)))
+                    .map(|(x, y)| canvas.gray_data()[(y * w + x) as usize])
+                    .collect();
+                assert!(pixels.iter().any(|p| if i == 1 { *p == PAPER } else { *p == INK }));
+                menu.on_gesture(&Gesture::Down(r.center()), &t);
+                assert_eq!(menu.on_gesture(&Gesture::Tap(r.center()), &t), Some(MenuEvent::Chosen(i)));
+            }
         }
     }
 }

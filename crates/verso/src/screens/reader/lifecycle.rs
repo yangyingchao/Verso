@@ -201,6 +201,9 @@ impl Reader {
     pub fn opening_cover(&mut self, cover: Option<crate::library::covers::CoverImage>) {
         self.lifecycle_cover = cover;
     }
+    pub(in crate::screens) fn loading_cover(&self) -> Option<crate::library::covers::CoverImage> {
+        self.lifecycle_cover.clone()
+    }
     pub(super) fn draw_opening(&mut self, cx: &mut crate::ui::widget::DrawCx) {
         use crate::gfx::{HAlign, Icon};
         use crate::ui::layout::ReferenceViewport;
