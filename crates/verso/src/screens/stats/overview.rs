@@ -1,7 +1,7 @@
 //! Frozen 63A–C editorial Overview. All buckets/totals/streaks come from
 //! aggregate::History; tick density alone adapts. Goal and streak scope is today.
 use super::*;
-use crate::ui::widgets::{IconButton, Step, Stepper};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Step, Stepper};
 const MAX_GOAL: u32 = crate::store::MAX_DAILY_GOAL_MINS;
 const SPANS: [Span; 4] = [Span::Week, Span::Month, Span::Year, Span::AllTime];
 const LABELS: [&str; 4] = ["Week", "Month", "Year", "All-time"];
@@ -13,7 +13,7 @@ pub(super) struct Overview {
     selector: Press,
     choices: [Press; 4],
     change: Press,
-    done: Press,
+    done: Button,
     retry: Press,
     pub prev: IconButton,
     pub next: IconButton,
@@ -27,13 +27,13 @@ pub(super) struct Overview {
     daily: Rect,
     selector_rect: Rect,
     choices_rect: Rect,
-    change_rect: Rect,
-    done_rect: Rect,
+    pub(super) change_rect: Rect,
+    pub(super) done_rect: Rect,
     retry_rect: Rect,
     wide: bool,
 }
 impl Overview {
-    pub fn new(period: Period, goal: u32) -> Self {
+    pub fn new(t: &Theme, period: Period, goal: u32) -> Self {
         Self {
             period,
             goal,
@@ -42,21 +42,11 @@ impl Overview {
             selector: Press::default(),
             choices: Default::default(),
             change: Press::default(),
-            done: Press::default(),
+            done: Button::control("Done", ButtonKind::Secondary),
             retry: Press::default(),
             prev: IconButton::new(Icon::PaginationPrevious),
             next: IconButton::new(Icon::PaginationNext),
-            stepper: Stepper::new(
-                crate::ui::widgets::SideLabel {
-                    text: "−".into(),
-                    style: TextStyle::new(18., Weight::Regular, Family::Sans),
-                },
-                crate::ui::widgets::SideLabel {
-                    text: "+".into(),
-                    style: TextStyle::new(18., Weight::Regular, Family::Sans),
-                },
-                "",
-            ),
+            stepper: Stepper::control("", t),
             area: Rect::default(),
             nav: Rect::default(),
             label: Rect::default(),
@@ -100,13 +90,13 @@ impl Overview {
             );
         }
         self.change_rect = Rect::new(self.daily.right() - t.px(88.), self.daily.y, t.px(88.), t.px(44.));
-        self.done_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y, t.px(44.), t.px(44.));
+        self.done_rect = Rect::new(self.daily.right() - t.px(64.), self.daily.y, t.px(64.), t.px(44.));
         self.retry_rect = Rect::new(self.daily.right() - t.px(44.), self.daily.y - t.px(44.), t.px(44.), t.px(44.));
-        self.stepper = Stepper::control("", t);
-        self.stepper.place_control(
-            Rect::new(self.daily.right() - t.px(140.), self.daily.y + t.px(44.), t.px(140.), t.px(44.)),
-            t,
-        );
+        self.done.place_with_hit(self.done_rect.center_box(self.done_rect.w, t.px(34.)), self.done_rect);
+        // Preserve the pressed side across frames; 40px glyphs sit in full targets.
+        let step = Rect::new(self.daily.right() - t.px(140.), self.daily.y + t.px(44.), t.px(140.), t.px(44.));
+        self.stepper.place_control(step, t);
+        self.stepper.place(step, t.control_target());
     }
     fn controls(&mut self, cx: &mut DrawCx, h: &History) {
         let t = cx.theme;
@@ -119,9 +109,9 @@ impl Overview {
         };
         let width = samples.iter().map(|s| cx.text.width(s, style).ceil() as i32).max().unwrap() + t.px(6.);
         let right = self.nav.right() + t.px(9.);
-        self.next.place(Rect::new(right - t.px(36.), self.nav.y, t.px(36.), t.px(44.)));
-        self.label = Rect::new(right - t.px(36.) - width, self.nav.y, width, t.px(44.));
-        self.prev.place(Rect::new(self.label.x - t.px(36.), self.nav.y, t.px(36.), t.px(44.)));
+        self.next.place(Rect::new(right - t.px(44.), self.nav.y, t.px(44.), t.px(44.)));
+        self.label = Rect::new(right - t.px(44.) - width, self.nav.y, width, t.px(44.));
+        self.prev.place(Rect::new(self.label.x - t.px(44.), self.nav.y, t.px(44.), t.px(44.)));
         self.prev.size = Some(t.px(15.));
         self.next.size = Some(t.px(15.));
         self.prev.enabled = h.step(self.period, false).is_some();
@@ -169,7 +159,7 @@ impl Overview {
             }
             return None;
         }
-        if self.done.on_gesture(g, self.done_rect) == Some(PressEvent::Tap) {
+        if self.done.on_gesture(g) {
             self.picker = false;
             return None;
         }
@@ -288,7 +278,7 @@ impl Overview {
         let secs = h.map(|h| h.totals_on(h.today()).secs);
         if self.picker {
             cx.line("Daily reading goal", serif(t, 17., Weight::Medium), Rect { h: t.px(44.), ..r }, HAlign::Left);
-            cx.line("Done", sans(t, 12., Weight::SemiBold), self.done_rect, HAlign::Center);
+            self.done.draw(cx);
             self.stepper.can_less = self.goal > 0;
             self.stepper.can_more = self.goal < MAX_GOAL;
             self.stepper.draw(cx);

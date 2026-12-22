@@ -52,10 +52,20 @@ impl Dictionaries {
         let actions_h = if buttons.is_empty() { 0 } else { t.px(56.) };
         // Resource tools are action rows at the root. Word forms keeps contextual rescan.
         let tools_h = if matches!(self.view, View::WordForms | View::Installed) { t.px(44.) } else { 0 };
-        self.rescan = Button::control("Rescan dictionaries", ButtonKind::Text);
-        self.folders = Button::control("Folders", ButtonKind::Text);
-        self.rescan.place(Rect::new(c.x, c.bottom() - tools_h, c.w / 2, tools_h), &t);
-        self.folders.place(Rect::new(c.x + c.w / 2, c.bottom() - tools_h, c.w / 2, tools_h), &t);
+        let forms = matches!(self.view, View::WordForms);
+        let kind = if forms { ButtonKind::Secondary } else { ButtonKind::Text };
+        self.rescan = Button::control(if forms { "Rescan" } else { "Rescan dictionaries" }, kind);
+        self.folders = Button::control("Folders", kind);
+        for (button, hit) in [&mut self.rescan, &mut self.folders]
+            .into_iter()
+            .zip(Rect::new(c.x, c.bottom() - tools_h, c.w, tools_h).columns(2, if forms { t.px(8.) } else { 0 }))
+        {
+            if forms {
+                button.place_with_hit(hit.center_box(hit.w, t.px(38.)), hit);
+            } else {
+                button.place(hit, &t);
+            }
+        }
         let notice = if self.pending {
             t.px(24.)
         } else if !self.warnings.is_empty() {
@@ -244,7 +254,7 @@ impl Dictionaries {
         }
         let heading =
             |i| matches!(self.view, View::Sets) && matches!(self.sets_rows().get(i), Some(SetsRow::Heading(_)));
-        let heights: Vec<_> = self
+        let mut heights: Vec<_> = self
             .list
             .rows
             .iter()
@@ -277,9 +287,28 @@ impl Dictionaries {
         // Reserve the footer only when complete measured records require it.
         let footer = self.pager.rect();
         let area = Rect { h: footer.bottom() - self.list_rect.y, ..self.list_rect };
-        let total: i32 = heights.iter().sum();
-        self.list_rect = if total <= area.h { area } else { Rect { h: area.h - footer.h, ..area } };
-        self.fit_error = !self.list.place_lookup_rows(self.list_rect, heights);
+        use crate::screens::settings::pagination::{Band, pack};
+        let mut bands = Vec::new();
+        let mut starts = vec![0];
+        let mut title = 0;
+        for (i, &height) in heights.iter().enumerate() {
+            if heading(i) {
+                title = height;
+                continue;
+            }
+            bands.push(Band { fixed: (height > t.control_target()).then_some(height), title, gap: 0 });
+            starts.push(i + 1);
+            title = 0;
+        }
+        let plan = pack(t, area.h, &bands);
+        for (i, band) in bands.iter().enumerate() {
+            if band.fixed.is_none() {
+                heights[starts[i + 1] - 1] = plan.row;
+            }
+        }
+        self.list_rect = if plan.ranges.len() == 1 { area } else { Rect { h: area.h - footer.h, ..area } };
+        let ranges = plan.ranges.into_iter().map(|r| starts[r.start]..starts[r.end]).collect();
+        self.fit_error = !self.list.place_ranges(self.list_rect, heights, ranges);
         if !self.pending
             && let Some(index) = self.restore_first.take().or_else(|| {
                 self.follow_dictionary.take().and_then(|id| self.dictionaries.iter().position(|d| d.id() == id))

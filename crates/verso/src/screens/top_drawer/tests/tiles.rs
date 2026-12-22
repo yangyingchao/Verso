@@ -297,7 +297,7 @@ fn all_twelve_relative_reading_directions_use_confirmed_orientation() {
             assert_eq!(tap(&mut d, hit.center()), Some(DrawerEvent::Orientation(current.with_top(edge))));
         }
         d = d.with_auto_rotate(&t, None);
-        assert_eq!(d.tile_view(Tile::Orientation).3, if current.is_landscape() { "Landscape" } else { "Portrait" });
+        assert_eq!(d.tile_view(Tile::Orientation).3, "");
         d = d.with_auto_rotate(&t, Some(AutoRotate::All));
         assert_eq!(d.tile_view(Tile::Orientation).3, "Auto");
     }

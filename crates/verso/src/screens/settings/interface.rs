@@ -181,7 +181,7 @@ pub(super) struct InterfaceFontScreen {
     fonts: Vec<FontFace>,
     fonts_pending: bool,
     more: bool,
-    per: usize,
+    ranges: Vec<std::ops::Range<usize>>,
     restored: Option<usize>,
 }
 
@@ -202,7 +202,7 @@ impl InterfaceFontScreen {
             fonts: vec![],
             fonts_pending: false,
             more: false,
-            per: 1,
+            ranges: vec![],
             restored: Some(page),
         };
         this.reload(t);
@@ -246,14 +246,25 @@ impl InterfaceFontScreen {
         let top = s.y + t.px(76.) + recovery;
         let area = Rect::new(s.x + t.px(16.), top, s.w - t.px(32.), s.bottom() - top);
         let count = self.fonts.len() + 1 + 2 * usize::from(self.more);
-        let rows = (area.h / t.px(44.)).max(1) as usize;
-        self.per = if count > rows { ((area.h - t.px(44.)) / t.px(44.)).max(1) as usize } else { rows };
-        self.pages.count_keep_page(area, count.div_ceil(self.per).max(1), self.env.store.settings_saves(), &t);
+        let mut bands = vec![pagination::Band::default(); count];
+        bands[1].fixed = Some(t.px(44.));
+        // Charge the heading to Get fonts, then split them for drawing.
+        if self.more {
+            bands.remove(self.fonts.len() + 1);
+            bands.last_mut().unwrap().title = t.px(32.);
+        }
+        let plan = pagination::pack(&t, area.h, &bands);
+        self.ranges = plan.ranges;
+        if self.more {
+            self.ranges.last_mut().unwrap().end += 1;
+        }
+        self.pages.count_keep_page(area, self.ranges.len(), self.env.store.settings_saves(), &t);
         if let Some(page) = self.restored.take() {
             self.pages.show_first(page.saturating_sub(1));
         }
-        let first = self.first();
-        let rows = (first..(first + self.per).min(count))
+        let range = self.ranges[self.pages.collection.displayed - 1].clone();
+        let rows = range
+            .clone()
             .map(|i| {
                 if i == 1 || i == self.fonts.len() + 1 {
                     list::Row::new("").inert()
@@ -267,13 +278,28 @@ impl InterfaceFontScreen {
             })
             .collect();
         self.list = List::new(rows);
-        // Keep pagination at the bottom; spread spare height through this option list.
-        let shown = (count - first).min(self.per).max(1);
-        self.list.place(self.pages.list, (self.pages.list.h / shown as i32).max(t.px(44.)), t.px(12.));
+        let heights = range
+            .map(|i| {
+                if i == 1 {
+                    t.px(44.)
+                } else if i == self.fonts.len() + 1 {
+                    t.px(32.)
+                } else {
+                    plan.row
+                }
+            })
+            .collect();
+        self.list.place_lookup_rows(self.pages.list, heights);
     }
 
+    pub(super) fn reveal(&mut self, t: &Theme, index: usize) {
+        self.pages.anchor = index;
+        let page = self.ranges.iter().position(|r| r.contains(&index)).unwrap_or(self.ranges.len() - 1);
+        self.pages.show_first(page);
+        self.place(t);
+    }
     fn first(&self) -> usize {
-        (self.pages.collection.displayed - 1) * self.per
+        self.ranges[self.pages.collection.displayed - 1].start
     }
 
     /// The app applies the acknowledged preference and rebuilds the owning
@@ -307,6 +333,14 @@ impl Screen for InterfaceFontScreen {
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
+        let first = super::pagination::visible_anchor(
+            self.pages.anchor,
+            self.ranges[self.pages.collection.displayed - 1].clone(),
+        );
+        if first > 0 {
+            state.settings.push(SettingsScreen::Rows { id: PageId::InterfaceFont, first });
+            return;
+        }
         state.settings.push(SettingsScreen::PageState {
             id: PageId::InterfaceFont,
             page: self.pages.collection.displayed,
@@ -520,8 +554,8 @@ mod tests {
             let mut page = InterfaceFontScreen::new(&t, screen, env(&store));
             let canvas = draw(&mut page, &t, screen);
             let rows: Vec<_> = page.list.visible().collect();
-            assert!(rows.iter().all(|(_, r)| r.h >= adapted.px(44.)));
-            assert!(page.pages.list.bottom() - rows.last().unwrap().1.bottom() < rows.len() as i32);
+            assert!(rows.iter().all(|(i, r)| r.h >= adapted.px(if *i == page.fonts.len() + 1 { 32. } else { 44. })));
+            assert!(rows.iter().all(|(_, r)| r.h <= adapted.px(56.)));
             let r = rows[0].1;
             let inset = adapted.px(12.);
             assert!(
@@ -627,7 +661,7 @@ mod tests {
         screen.relayout_state(&mut state);
         assert!(matches!(
             state.settings.last(),
-            Some(SettingsScreen::PageState { id: PageId::InterfaceFont, page: 2, .. })
+            Some(SettingsScreen::Rows { id: PageId::InterfaceFont, first }) if *first==screen.first()
         ));
         std::fs::create_dir_all(store.root()).unwrap();
         std::fs::create_dir(store.root().join("settings.json.tmp")).unwrap();

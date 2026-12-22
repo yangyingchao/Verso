@@ -22,7 +22,7 @@ impl SettingsList {
         let header = shell::Header::new("Settings", true, screen, &t);
         let mut search = IconButton::new(Icon::Search);
         search.place(Rect::new(screen.right() - t.px(94.), screen.y, t.px(44.), t.px(44.)));
-        let h = t.px(if screen.w > screen.h { 44. } else { 56. });
+        let h = super::pagination::pack(&t, screen.h - t.px(44.), &[Default::default(); PageId::CATEGORIES.len()]).row;
         let rows = PageId::CATEGORIES
             .iter()
             .enumerate()

@@ -42,7 +42,17 @@ pub fn koreader_dictionary_folder() -> Option<PathBuf> {
 }
 
 pub fn default_dictionary_folders() -> Vec<PathBuf> {
-    vec![crate::platform::storage::paths().dictionary_downloads.clone()]
+    defaults_for(crate::platform::storage::paths().dictionary_downloads.clone(), koreader_dictionary_folder())
+}
+
+fn defaults_for(downloads: PathBuf, preset: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut folders = vec![downloads];
+    if let Some(path) = preset.filter(|p| p.is_dir())
+        && find_dictionary_folder(&folders, &path).is_none()
+    {
+        folders.push(path);
+    }
+    folders
 }
 
 impl Store {
@@ -150,6 +160,24 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+    #[test]
+    fn available_preset_is_only_a_default_until_an_explicit_save() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let downloads = root.join("downloads");
+        let preset = root.join("koreader/data/dict");
+        let defaults = || defaults_for(downloads.clone(), Some(preset.clone()));
+        assert_eq!(defaults(), std::slice::from_ref(&downloads));
+        std::fs::create_dir_all(&preset)?;
+        assert_eq!(load(&root.join(FILE), defaults).folders, [downloads.clone(), preset.clone()]);
+        let store = Store::at(root.to_owned());
+        let user = root.join("my-dicts");
+        store.save_dictionary_folders(std::slice::from_ref(&user))?;
+        assert_eq!(load(&root.join(FILE), defaults).folders, std::slice::from_ref(&user));
+        store.save_dictionary_folders(&[user.clone(), preset.clone()])?;
+        assert_eq!(store.dictionary_folders().folders, [user, preset]);
+        Ok(())
     }
     fn kindle() -> Vec<PathBuf> {
         vec![PathBuf::from("/mnt/us/koreader/data/dict")]

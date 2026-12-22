@@ -146,7 +146,7 @@ impl DictionaryFolders {
             folders: Vec::new(),
             config_error: None,
             saves_seen: 0,
-            preset: koreader_dictionary_folder(),
+            preset: koreader_dictionary_folder().filter(|p| p.is_dir()),
             sources: Vec::new(),
             dictionaries: Vec::new(),
             removes: Vec::new(),

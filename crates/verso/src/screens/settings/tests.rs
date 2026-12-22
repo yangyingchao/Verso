@@ -171,7 +171,7 @@ fn the_list_fits_one_column_upright() {
             let row = list.row_rect(i);
             let reference = super::shell::theme(&t, screen);
             assert!(row.y >= reference.top_bar && row.bottom() <= h, "{w}x{h}: row {i} {row:?}");
-            assert_eq!(row.h, reference.px(if w > h { 44. } else { 56. }));
+            assert_eq!(row.h, reference.px(48.));
         }
     }
 }
@@ -361,4 +361,30 @@ fn summaries_follow_the_settings() {
     assert_eq!(PageId::Home.summary(&store), "Reading stats");
     store.update_settings(|s| s.home_reading_stats = false).unwrap();
     assert_eq!(PageId::Home.summary(&store), "Continue reading only");
+}
+
+#[test]
+fn ppw5_list_rotation_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    let t = Theme::for_dpi(300);
+    store.update_settings(|s| s.library_folders = Some(vec!["/mnt/us/documents/epub-redesign".into()])).unwrap();
+    let e = super::screen::tests::env(&store);
+    for (w, h) in [(1236, 1648), (1648, 1236)] {
+        let bounds = Rect::new(0, 0, w, h);
+        for (id, name) in [(PageId::Library, "library"), (PageId::Reading, "reading"), (PageId::InterfaceFont, "fonts")]
+        {
+            let mut page = id.open(&t, bounds, &e);
+            let c = super::screen::tests::draw(page.as_mut(), &t, bounds);
+            if let Ok(dir) = std::env::var("PPW5_LIST_QA") {
+                crate::gfx::save_gray_png(
+                    &std::path::Path::new(&dir).join(format!("{name}-{w}.png")),
+                    w as u32,
+                    h as u32,
+                    c.gray_data(),
+                )
+                .unwrap();
+            }
+        }
+    }
 }

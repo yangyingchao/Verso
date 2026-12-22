@@ -31,6 +31,7 @@ pub(super) struct SettingsPage<P: Page> {
     screen: Rect,
     pages: pagination::Pages,
     restored_page: Option<usize>,
+    pub(super) anchor: Option<usize>,
     picker: Option<shell::Picker>,
     return_focus: Option<RowId>,
     reveal_focus: bool,
@@ -110,6 +111,7 @@ impl<P: Page> SettingsPage<P> {
             screen,
             pages: pagination::Pages::new(0x6800 + page.id() as u64),
             restored_page: None,
+            anchor: None,
             picker: None,
             return_focus: None,
             reveal_focus: true,
@@ -135,6 +137,7 @@ impl<P: Page> SettingsPage<P> {
     }
 
     pub(super) fn restore_page(&mut self, page: usize) {
+        self.stale = true;
         self.restored_page = Some(page);
     }
 
@@ -359,10 +362,22 @@ impl<P: Page> Screen for SettingsPage<P> {
 
     fn relayout_state(&self, state: &mut RelayoutState) {
         if self.header.is_some() {
-            state.settings.push(SettingsScreen::PageState {
-                id: self.page.id(),
-                page: self.pages.collection.displayed,
-                focus: self.return_focus.or(self.mark),
+            let id = self.page.id();
+            let focus = self
+                .return_focus
+                .or(self.mark)
+                .filter(|id| self.placed.is_empty() || self.placed.iter().any(|(row, _)| row == id));
+            let first = self
+                .anchor
+                .or_else(|| {
+                    let v = &self.laid.as_ref()?.visible;
+                    Some(super::pagination::visible_anchor(self.pages.anchor, *v.first()?..*v.last()? + 1))
+                })
+                .unwrap_or(0);
+            state.settings.push(if focus.is_none() && first > 0 {
+                SettingsScreen::Rows { id, first }
+            } else {
+                SettingsScreen::PageState { id, page: self.pages.collection.displayed, focus }
             });
         } else {
             state.settings.push(SettingsScreen::Page(self.page.id()));
@@ -425,6 +440,11 @@ impl<P: Page> Screen for SettingsPage<P> {
                     &mut |id, w, text| page.custom_height(id, w, t, text),
                 );
                 self.pages.count_keep_page(self.content, all.len(), self.store.settings_saves(), t);
+                if let Some(i) = self.anchor.take() {
+                    self.pages.anchor = i;
+                    self.restored_page =
+                        Some(all.iter().position(|(rows, _)| rows.contains(&i)).map_or(all.len(), |i| i + 1));
+                }
                 if self.reveal_focus
                     && let Some(mark) = self.mark
                     && let Some(i) = sections.iter().flat_map(|s| &s.rows).position(|r| r.id == mark)
@@ -799,7 +819,7 @@ pub(super) mod tests {
                 for &i in &laid.visible {
                     let placed = laid.layout.rows[i];
                     if matches!(rows[i].kind, Kind::Switch { .. } | Kind::Picker { .. } | Kind::Link { .. }) {
-                        assert_eq!(placed.control.h, reference.px(44.), "{} stays intrinsic", rows[i].id);
+                        assert!((reference.px(44.)..=reference.px(56.)).contains(&placed.control.h));
                     }
                     assert!(
                         placed.rect.bottom() <= page.content.bottom() - if count > 1 { reference.px(44.) } else { 0 }

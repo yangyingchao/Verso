@@ -155,7 +155,7 @@ impl Picker {
     }
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let row_h = t.px(if self.fit_preview { 80. } else { 44. });
+
         let heading = t.px(if self.id == "lookup_position" { 44. } else { 51. });
         let width = if self.screen.w > self.screen.h { t.px(288.) } else { self.screen.w };
         // Measure every explanation once per layout so changing the selected value
@@ -168,12 +168,18 @@ impl Picker {
             .max()
             .unwrap_or(0);
         let fixed = heading + t.px(12.) + help;
-        let paged = fixed + self.rows.len() as i32 * row_h > self.screen.h;
+        let bands = vec![
+            super::pagination::Band { fixed: self.fit_preview.then(|| t.px(80.)), ..Default::default() };
+            self.rows.len()
+        ];
+        let plan = super::pagination::pack(t, self.screen.h - fixed, &bands);
+        let row_h = if self.fit_preview { t.px(80.) } else { plan.row };
+        let paged = plan.ranges.len() > 1;
         let footer = if paged { t.px(44.) } else { 0 };
-        self.capacity = ((self.screen.h - fixed - footer) / row_h).max(1) as usize;
+        self.capacity = plan.ranges[0].len().max(1);
         self.pager.set(self.pager.page, self.rows.len().div_ceil(self.capacity));
         let visible = self.visible();
-        let height = fixed + visible.len() as i32 * row_h + footer;
+        let height = if paged { self.screen.h } else { fixed + visible.len() as i32 * row_h };
         if let Some(sheet) =
             crate::ui::widgets::Sheet::docked(height, self.screen, ReferenceViewport::new(self.screen), true)
             && sheet.rect() != self.sheet.rect()
@@ -181,7 +187,7 @@ impl Picker {
             self.sheet = sheet;
         }
         let r = self.sheet.rect();
-        let row_h = if paged { (r.h - heading - help - footer) / visible.len().max(1) as i32 } else { row_h };
+
         for (i, b) in self.rows.iter_mut().enumerate() {
             b.place(
                 if visible.contains(&i) {

@@ -47,7 +47,7 @@ struct Mutation {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawerResume {
-    page: usize,
+    first: usize,
     available: bool,
     retry: Option<Mutation>,
     error: Option<String>,
@@ -127,10 +127,13 @@ impl DrawerScreen {
         this
     }
     pub(super) fn restore_resume(t: &Theme, screen: Rect, env: Env, resume: DrawerResume) -> Self {
-        let mut this = Self::restore(t, screen, env, resume.page, resume.available);
+        let mut this = Self::restore(t, screen, env, 1, resume.available);
         this.retry = resume.retry;
         this.error = resume.error;
         this.indeterminate = resume.indeterminate;
+        this.place(t);
+        this.pages.anchor = resume.first;
+        this.pages.show_first(resume.first.min(this.count().saturating_sub(1)) / this.per);
         this.place(t);
         this
     }
@@ -201,8 +204,9 @@ impl DrawerScreen {
         let top = tab_y + t.px(44.) + notice_h;
         let area = Rect::new(self.visibility_rect.x, top, self.visibility_rect.w, (s.bottom() - top).max(0));
         let count = self.count();
-        let full = (area.h / t.px(44.)).max(1) as usize;
-        self.per = if count <= full { full } else { ((area.h - t.px(44.)) / t.px(44.)).max(1) as usize };
+        let plan = pagination::pack(&t, area.h, &vec![pagination::Band::default(); count]);
+        let body = if plan.ranges.len() > 1 { area.h - t.px(44.) } else { area.h };
+        self.per = (body / plan.row).max(1) as usize;
         self.pages.count_keep_page(area, count.div_ceil(self.per).max(1), self.settings_seen, &t);
         if let Some(page) = self.restored_page.take() {
             self.pages.show_first(page.saturating_sub(1));
@@ -211,7 +215,7 @@ impl DrawerScreen {
         self.entries = (self.first()..(self.first() + self.per).min(count))
             .enumerate()
             .map(|(slot, index)| {
-                let rect = Rect::new(area.x, area.y + slot as i32 * t.px(44.), area.w, t.px(44.));
+                let rect = Rect::new(area.x, area.y + slot as i32 * plan.row, area.w, plan.row);
                 let mut remove_add = Button::control(if self.available { "+" } else { "−" }, ButtonKind::Text);
                 remove_add.enabled = can
                     && if self.available {
@@ -319,7 +323,10 @@ impl Screen for DrawerScreen {
     }
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.settings.push(SettingsScreen::Drawer(DrawerResume {
-            page: self.pages.collection.displayed,
+            first: super::pagination::visible_anchor(
+                self.pages.anchor,
+                self.first()..(self.first() + self.per).min(self.count()),
+            ),
             available: self.available,
             retry: self.retry.clone(),
             error: self.error.clone(),
@@ -705,8 +712,7 @@ mod tests {
             assert!(screen.visible_count() < tiles.len());
             let adapted = shell::theme(&t, rect);
             for entry in &screen.entries {
-                assert_eq!(entry.rect.h, adapted.px(44.));
-                assert_eq!(entry.rect.h, 44, "reference targets remain 44 logical pixels");
+                assert!((adapted.px(44.)..=adapted.px(56.)).contains(&entry.rect.h));
                 assert_eq!(entry.remove_add.rect().w, adapted.px(44.));
                 assert!(entry.rect.bottom() <= screen.pages.list.bottom());
             }

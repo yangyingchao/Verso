@@ -84,14 +84,7 @@ impl TopDrawer {
                 if self.auto_rotate.is_some_and(AutoRotate::is_on) { TileState::On } else { off },
                 tile.icon(),
                 "Orientation",
-                if self.auto_rotate.is_some_and(AutoRotate::is_on) {
-                    "Auto"
-                } else if self.orientation.is_landscape() {
-                    "Landscape"
-                } else {
-                    "Portrait"
-                }
-                .into(),
+                if self.auto_rotate.is_some_and(AutoRotate::is_on) { "Auto" } else { "" }.into(),
             ),
             Tile::Refresh => (off, tile.icon(), "Refresh", "".into()),
             Tile::Transfer => (TileState::Unavailable, tile.icon(), "Transfer", "Unavailable".into()),
@@ -174,11 +167,7 @@ impl TopDrawer {
         if let Some(value) = &self.clock {
             cx.line(
                 value,
-                t.text(TypeRole::Metadata)
-                    .size(t.px_f32(11.))
-                    .weight(Weight::Medium)
-                    .tabular_numbers()
-                    .gray(crate::ui::theme::LABEL),
+                t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(Weight::Medium).tabular_numbers().gray(INK),
                 clock,
                 HAlign::Center,
             );
@@ -193,19 +182,11 @@ impl TopDrawer {
                 cx.fill(Rect::new(r.x + t.px(2.), r.y + t.px(4.), fill, t.px(6.)), INK);
             }
             if battery.charging {
-                let points = [(11., 2.), (7., 7.), (10., 7.), (8., 12.), (14., 5.), (11., 5.)]
-                    .map(|(x, y)| (r.x as f32 + t.px_f32(x), r.y as f32 + t.px_f32(y)));
-                // Clear a local badge so the reported charging mark stays
-                // legible at every fill level, including an empty battery.
-                cx.fill(Rect::new(r.x + t.px(6.), r.y + t.px(1.), t.px(9.), t.px(12.)), PAPER);
+                let x = (r.right() + t.px(3.)) as f32;
+                let points = [(5., 0.), (0., 8.), (3.5, 8.), (1.5, 14.), (9., 5.5), (5., 5.5)]
+                    .map(|(dx, dy)| (x + t.px_f32(dx), r.y as f32 + t.px_f32(dy)));
                 cx.canvas.fill_polygon(&points, INK);
             }
-            cx.line(
-                &format!("{}%", battery.percent.min(100)),
-                t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(Weight::Medium).tabular_numbers().gray(INK),
-                Rect::new(r.right() + t.px(5.), s.y, t.px(32.), s.h),
-                HAlign::Left,
-            );
         }
     }
 

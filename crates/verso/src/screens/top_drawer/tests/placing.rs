@@ -240,8 +240,20 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
                 d.draw(&mut cx);
                 let outside = if w > h { Point::new(10, h / 2) } else { Point::new(w / 2, h - 10) };
                 assert_eq!(canvas.gray_data()[(outside.y * w + outside.x) as usize], 0x77);
+                if !dark
+                    && battery.is_some_and(|b| b.percent == 82)
+                    && let Ok(dir) = std::env::var("PPW5_LIST_QA")
+                {
+                    crate::gfx::save_gray_png(
+                        &std::path::Path::new(&dir).join(format!("drawer-{w}.png")),
+                        w as u32,
+                        h as u32,
+                        canvas.gray_data(),
+                    )
+                    .unwrap();
+                }
                 let value = d.capture_state();
-                for field in ["battery_rect", "battery_value_rect"] {
+                for field in ["battery_rect", "charging_rect"] {
                     let r = value[field].as_array().unwrap();
                     let (x, y, w, h) = (
                         r[0].as_i64().unwrap() as i32,
@@ -249,14 +261,22 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
                         r[2].as_i64().unwrap() as i32,
                         r[3].as_i64().unwrap() as i32,
                     );
+                    if field == "charging_rect" {
+                        let body = value["battery_rect"].as_array().unwrap();
+                        assert!(x > (body[0].as_i64().unwrap() + body[2].as_i64().unwrap()) as i32);
+                        for line in y..y + h {
+                            let start = (line * canvas.width() as i32 + x + w + 1) as usize;
+                            assert!(canvas.gray_data()[start..start + t.px(20.) as usize].iter().all(|v| *v == PAPER));
+                        }
+                    }
                     let minimum = (y..y + h)
                         .flat_map(|y| (x..x + w).map(move |x| (x, y)))
                         .map(|(x, y)| canvas.gray_data()[(y * canvas.width() as i32 + x) as usize])
                         .min();
                     assert_eq!(
                         minimum,
-                        Some(if battery.is_some() { INK } else { PAPER }),
-                        "known battery glyph/value use black; unavailable is not fabricated"
+                        Some(if battery.is_some_and(|b| field == "battery_rect" || b.charging) { INK } else { PAPER }),
+                        "only the available glyph is drawn"
                     );
                 }
                 let clock = value["clock"]["rect"].as_array().unwrap();
@@ -271,7 +291,7 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
                         .flat_map(|y| (x..x + w).map(move |x| (x, y)))
                         .map(|(x, y)| canvas.gray_data()[(y * canvas.width() as i32 + x) as usize])
                         .min(),
-                    Some(crate::ui::theme::LABEL),
+                    Some(INK),
                     "clock uses strongest approved black"
                 );
                 assert_eq!(

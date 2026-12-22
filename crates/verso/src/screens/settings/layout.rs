@@ -266,8 +266,7 @@ pub(in crate::screens) fn switch_row(
     top + note_h + t.mm(SECTION_GAP_MM)
 }
 
-/// Single-column editorial pages. Whole groups stay together when they fit;
-/// oversized groups repeat their passive heading on each complete-row page.
+/// Measured Settings rows with a single rhythm across page breaks.
 pub(super) fn editorial(
     t: &Theme,
     text: &mut TextRenderer,
@@ -355,50 +354,50 @@ pub(super) fn editorial(
     }
     let heading_h = t.px(if compact { 24. } else { 32. });
     let group_gap = t.px(if compact { 16. } else { 12. });
-    let total: i32 = measured.iter().map(|(_, p)| p.rect.h).sum::<i32>()
-        + sections.iter().map(|s| if s.label.is_some() { heading_h } else { 0 }).sum::<i32>()
-        + sections.len().saturating_sub(1) as i32 * group_gap;
-    let budget = area.h - if total > area.h { t.px(44.) } else { 0 };
-    let blank = || PageLayout { labels: vec![], rows: vec![Placed::default(); measured.len()] };
+    use super::pagination::{Band, pack};
+    let bands: Vec<_> = sections
+        .iter()
+        .flat_map(|s| &s.rows)
+        .enumerate()
+        .map(|(i, row)| {
+            let (si, p) = &measured[i];
+            let first = i == 0 || measured[i - 1].0 != *si;
+            let standard = matches!(row.kind, Kind::Switch { .. } | Kind::Link { .. } | Kind::Picker { .. })
+                && row.service_icon.is_none()
+                && p.rect.h == t.px(44.)
+                && p.control.h == p.rect.h;
+            Band {
+                fixed: (!standard).then_some(p.rect.h),
+                title: if first && sections[*si].label.is_some() { heading_h } else { 0 },
+                gap: if first { group_gap } else { 0 },
+            }
+        })
+        .collect();
+    let plan = pack(t, area.h, &bands);
+    let budget = area.h - if plan.ranges.len() > 1 { t.px(44.) } else { 0 };
     let mut pages = Vec::new();
-    let mut layout = blank();
-    let mut visible = Vec::new();
-    let mut y = area.y;
-    let mut previous = None;
-    for (i, (si, p)) in measured.iter().enumerate() {
-        let section = &sections[*si];
-        let first = previous != Some(*si);
-        let heading = if section.label.is_some() { heading_h } else { 0 };
-        let group: i32 =
-            measured.iter().skip(i).take_while(|(s, _)| s == si).map(|(_, p)| p.rect.h).sum::<i32>() + heading;
-        let gap = if first && !visible.is_empty() { group_gap } else { 0 };
-        if !visible.is_empty()
-            && ((first && group <= budget && y - area.y + gap + group > budget)
-                || y - area.y + gap + if first { heading } else { 0 } + p.rect.h > budget)
-        {
-            pages.push((visible, layout));
-            visible = Vec::new();
-            layout = blank();
-            y = area.y;
-            previous = None;
-        }
-        if previous != Some(*si) {
-            if !visible.is_empty() {
-                y += group_gap;
+    for range in plan.ranges {
+        let mut layout = PageLayout { labels: vec![], rows: vec![Placed::default(); measured.len()] };
+        let mut y = area.y;
+        for i in range.clone() {
+            let (si, mut p) = measured[i];
+            if i > range.start {
+                y += bands[i].gap;
             }
-            if let Some(label) = section.label {
-                layout.labels.push((label, Rect::new(area.x, y, area.w, heading)));
-                y += heading;
+            if bands[i].title > 0 {
+                layout.labels.push((sections[si].label.unwrap(), Rect::new(area.x, y, area.w, heading_h)));
+                y += heading_h;
             }
+            if bands[i].fixed.is_none() {
+                p.rect.h = plan.row;
+                p.control.h = plan.row;
+                p.label.h = plan.row;
+            }
+            layout.rows[i] = p.moved(area.x, y);
+            y += p.rect.h;
         }
-        // Keep final actions in the same compact reading flow as their guidance.
-        let moved = p.moved(area.x, y);
-        layout.rows[i] = moved;
-        visible.push(i);
-        y += p.rect.h;
-        previous = Some(*si);
+        pages.push((range.collect::<Vec<_>>(), layout));
     }
-    pages.push((visible, layout));
     // The owner explicitly requests the Orientation grid to fill its usable
     // page. Other Settings groups retain their intrinsic B3 row spacing.
     if let Some(index) =
@@ -424,63 +423,7 @@ pub(super) fn editorial(
             }
         }
     }
-    if !compact && pages.len() > 1 {
-        for (visible, layout) in &mut pages {
-            distribute_editorial(t, sections, area.y + budget, visible, layout);
-        }
-    }
     pages
-}
-
-/// Reuse the accepted whole-row spacing; footer allocation remains with Pages.
-fn distribute_editorial(t: &Theme, sections: &[Section], bottom: i32, visible: &[usize], layout: &mut PageLayout) {
-    let rows: Vec<_> =
-        sections.iter().enumerate().flat_map(|(section, s)| s.rows.iter().map(move |row| (section, row))).collect();
-    let last = *visible.last().expect("a content page has a row");
-    let bottom_action = sections[rows[last].0].bottom;
-    let bottom = bottom - if bottom_action { t.px(12.) } else { 0 };
-    let spare = (bottom - layout.rows[last].rect.bottom()).max(0);
-    let stretch = visible.iter().filter(|i| !sections[rows[**i].0].bottom).count().max(1) as i32;
-    let (mut used, mut slots) = (0, 0);
-    let mut bands = Vec::new();
-    for &i in visible.iter() {
-        let extra = if sections[rows[i].0].bottom {
-            0
-        } else {
-            slots += 1;
-            spare * slots / stretch - used
-        };
-        bands.push((i, used, extra));
-        used += extra;
-    }
-    for (_, heading) in &mut layout.labels {
-        heading.y += bands
-            .iter()
-            .filter(|(i, _, _)| layout.rows[*i].rect.bottom() <= heading.y)
-            .map(|(_, _, extra)| extra)
-            .sum::<i32>();
-    }
-    for (i, offset, extra) in bands {
-        let p = &mut layout.rows[i];
-        *p = p.moved(0, offset);
-        let full_row = matches!(rows[i].1.kind, Kind::Switch { .. } | Kind::Link { .. } | Kind::Picker { .. })
-            && rows[i].1.service_icon.is_none()
-            && p.control.h == p.rect.h;
-        p.rect.h += extra;
-        if full_row {
-            p.control.h += extra;
-            if p.label.h > 0 {
-                p.label.h += extra;
-            }
-        } else {
-            // Intrinsic diagrams, notes and explicit action buttons retain their size.
-            for part in [&mut p.control, &mut p.label, &mut p.note] {
-                if part.h > 0 {
-                    part.y += extra / 2;
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

@@ -12,8 +12,8 @@ pub(super) struct Calendar {
     pub grouped: bool,
     pub pages: Pages,
     pub anchor: Option<usize>,
-    prev: IconButton,
-    next: IconButton,
+    pub(super) prev: IconButton,
+    pub(super) next: IconButton,
     down: Option<Day>,
     view: Press,
     back: Press,
@@ -89,9 +89,9 @@ impl Calendar {
         let footer = Rect::new(area.x, self.grid.bottom(), area.w, t.px(44.));
         let right = area.right() + t.px(9.);
         let label_w = t.px(62.);
-        self.next.place(Rect::new(right - t.px(36.), footer.y, t.px(36.), t.px(44.)));
-        self.label = Rect::new(right - t.px(36.) - label_w, footer.y, label_w, t.px(44.));
-        self.prev.place(Rect::new(self.label.x - t.px(36.), footer.y, t.px(36.), t.px(44.)));
+        self.next.place(Rect::new(right - t.px(44.), footer.y, t.px(44.), t.px(44.)));
+        self.label = Rect::new(right - t.px(44.) - label_w, footer.y, label_w, t.px(44.));
+        self.prev.place(Rect::new(self.label.x - t.px(44.), footer.y, t.px(44.), t.px(44.)));
         self.prev.size = Some(t.px(15.));
         self.next.size = Some(t.px(15.));
         self.prev.enabled = h.step(self.month, false).is_some();

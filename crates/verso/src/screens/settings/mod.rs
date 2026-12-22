@@ -404,7 +404,7 @@ impl PageId {
     /// The page with a bar beside row `mark` until the next touch, for a
     /// search result.
     pub(super) fn open_marked(self, t: &Theme, screen: Rect, env: &Env, mark: Option<RowId>) -> Box<dyn Screen> {
-        self.open_at(t, screen, env, 1, mark)
+        self.open_at(t, screen, env, 1, mark, None)
     }
 
     /// B3 content groups retain intrinsic rows, independently of the bottom pager.
@@ -470,6 +470,7 @@ impl PageId {
         env: &Env,
         number: usize,
         mark: Option<RowId>,
+        first: Option<usize>,
     ) -> Box<dyn Screen> {
         // A macro, not a closure: each page is its own type.
         macro_rules! page {
@@ -477,6 +478,7 @@ impl PageId {
                 let mut page = SettingsPage::new(t, screen, env.store.clone(), $page);
                 page.mark = mark;
                 page.restore_page(number);
+                page.anchor = first;
                 Box::new(page)
             }};
         }
@@ -488,7 +490,11 @@ impl PageId {
             Self::ScreenControls => page!(display::DisplayPage::new(env.clone())),
             Self::Orientation => page!(display::OrientationPage::new(env.clone())),
             Self::Library => {
-                Box::new(library_management::LibraryManagement::restore(t, screen, env.clone(), number, mark))
+                let mut page = library_management::LibraryManagement::restore(t, screen, env.clone(), number, mark);
+                if let Some(index) = first {
+                    page.reveal(t, index);
+                }
+                Box::new(page)
             }
             Self::Lookup => page!(lookup::LookupPage::new(env.clone())),
             Self::Wifi => page!(wifi::WifiPage::new(env.clone()).opened()),
@@ -514,7 +520,13 @@ impl PageId {
             Self::TextFiles => page!(text_files::TextFilesPage::new(t, screen, env.clone())),
             Self::ProgressImport => page!(progress_import::ProgressImportPage::new(env.clone())),
             Self::Interface => page!(interface::InterfacePage::new(env.clone())),
-            Self::InterfaceFont => Box::new(interface::InterfaceFontScreen::restore(t, screen, env.clone(), number)),
+            Self::InterfaceFont => {
+                let mut page = interface::InterfaceFontScreen::restore(t, screen, env.clone(), number);
+                if let Some(index) = first {
+                    page.reveal(t, index);
+                }
+                Box::new(page)
+            }
             Self::ProgressSync => page!(progress_sync::ProgressSyncPage::new(env.clone())),
             Self::SyncServer => page!(progress_sync::SyncServerPage::new(screen, env.clone())),
             Self::ProgressSyncOptions => page!(progress_sync::SyncOptionsPage::new(store)),
@@ -590,9 +602,13 @@ pub enum SettingsScreen {
         page: usize,
         focus: Option<RowId>,
     },
+    Rows {
+        id: PageId,
+        first: usize,
+    },
     SearchState {
         query: String,
-        page: usize,
+        first: usize,
     },
 }
 
@@ -635,9 +651,10 @@ pub fn rebuild(stack: &[SettingsScreen], t: &Theme, screen: Rect, env: &Env) -> 
                 resume.clone(),
             )),
             SettingsScreen::Search(query) => Box::new(search::SettingsSearch::new(t, screen, env.clone(), query)),
-            SettingsScreen::PageState { id, page, focus } => id.open_at(t, screen, env, *page, *focus),
-            SettingsScreen::SearchState { query, page } => {
-                Box::new(search::SettingsSearch::restore(t, screen, env.clone(), query, *page))
+            SettingsScreen::PageState { id, page, focus } => id.open_at(t, screen, env, *page, *focus, None),
+            SettingsScreen::Rows { id, first } => id.open_at(t, screen, env, 1, None, Some(*first)),
+            SettingsScreen::SearchState { query, first } => {
+                Box::new(search::SettingsSearch::at_result(t, screen, env.clone(), query, *first))
             }
         })
         .collect()

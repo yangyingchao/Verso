@@ -111,7 +111,7 @@ fn choosing_interface_font_returns_to_category_without_losing_search_or_reader_s
     let mut app = App::new(&info, theme.clone(), Box::new(ReaderSnapshot(saves.clone())));
     let settings = vec![
         SettingsScreen::List,
-        SettingsScreen::SearchState { query: "interface font".into(), page: 1 },
+        SettingsScreen::SearchState { query: "interface font".into(), first: 0 },
         SettingsScreen::PageState { id: PageId::Display, page: 1, focus: Some("ui_font") },
         SettingsScreen::PageState { id: PageId::InterfaceFont, page: 1, focus: None },
     ];

@@ -201,6 +201,14 @@ impl SettingsSearch {
         this.place(&t);
         this
     }
+    pub(super) fn at_result(t: &Theme, screen: Rect, env: Env, query: &str, first: usize) -> Self {
+        let mut search = Self::new(t, screen, env, query);
+        search.pages.anchor = first;
+        search.restored =
+            Some(1 + first.min(search.results.len().saturating_sub(1)) / (search.per * search.columns.len()));
+        search.place(t);
+        search
+    }
     fn reindex(&mut self, t: &Theme) {
         let mut updated = keyboard(t, self.screen, &self.env);
         updated.visible = self.keyboard.visible;
@@ -213,6 +221,7 @@ impl SettingsSearch {
     fn apply(&mut self, t: &Theme) {
         self.debounce_at = None;
         if self.field.value() != self.query {
+            self.pages.anchor = 0;
             self.query = self.field.value().into();
             self.results = find(&self.index, &self.query);
             self.restored = Some(1);
@@ -238,11 +247,9 @@ impl SettingsSearch {
         let bottom = if self.keyboard.visible { self.keyboard.rect().y } else { s.bottom() };
         let columns = if s.w > s.h { 2 } else { 1 };
         let height = (bottom - top).max(t.px(44.));
-        let mut per = (height / t.px(44.)).max(1) as usize;
-        let paged = self.results.len() > per * columns;
-        if paged {
-            per = ((height - t.px(44.)) / t.px(44.)).max(1) as usize;
-        }
+        let bands = vec![super::pagination::Band::default(); self.results.len().div_ceil(columns)];
+        let plan = super::pagination::pack(&t, height, &bands);
+        let per = plan.ranges[0].len().max(1);
         self.per = per;
         self.pages.count(
             Rect::new(s.x + t.px(16.), top, s.w - t.px(32.), height),
@@ -269,8 +276,8 @@ impl SettingsSearch {
                     .collect();
                 let mut list = List::new(rows);
                 list.place(
-                    Rect::new(s.x + t.px(16.) + c as i32 * (width + gap), top, width, per as i32 * t.px(44.)),
-                    t.px(44.),
+                    Rect::new(s.x + t.px(16.) + c as i32 * (width + gap), top, width, per as i32 * plan.row),
+                    plan.row,
                     0,
                 );
                 list
@@ -305,7 +312,10 @@ impl Screen for SettingsSearch {
     fn relayout_state(&self, state: &mut RelayoutState) {
         state.settings.push(SettingsScreen::SearchState {
             query: self.field.value().into(),
-            page: self.pages.collection.displayed,
+            first: super::pagination::visible_anchor(
+                self.pages.anchor,
+                self.first()..(self.first() + self.per * self.columns.len()).min(self.results.len()),
+            ),
         });
     }
     fn can_auto_turn(&self) -> bool {
@@ -579,7 +589,7 @@ mod tests {
         assert_eq!(search.shown(), before);
         let mut state = RelayoutState::default();
         search.relayout_state(&mut state);
-        assert_eq!(state.settings, [SettingsScreen::SearchState { query: query.into(), page }]);
+        assert_eq!(state.settings, [SettingsScreen::SearchState { query: query.into(), first: search.first() }]);
     }
 
     #[test]
@@ -630,7 +640,7 @@ mod tests {
         assert!(!search.keyboard.visible);
         let mut state = RelayoutState::default();
         search.relayout_state(&mut state);
-        assert_eq!(state.settings, [SettingsScreen::SearchState { query: "hanging".into(), page: 1 }]);
+        assert_eq!(state.settings, [SettingsScreen::SearchState { query: "hanging".into(), first: 0 }]);
         with_cx(&t, SCREEN, &mut redraw, |cx| search.on_return(cx));
         assert_eq!(search.query, "hanging");
         let clear = search.clear.rect();

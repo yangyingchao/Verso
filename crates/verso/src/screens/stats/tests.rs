@@ -333,3 +333,75 @@ fn refinement_compact_periods_and_bounded_session_metrics() {
     assert_eq!(counted(19, "session", "sessions"), "19 sessions");
     assert_eq!(duration(15120), "4 h 12 min");
 }
+
+#[test]
+fn goal_and_date_taps_survive_intermediate_frames() {
+    for bounds in [SCREEN, Rect::new(0, 0, 1648, 1236)] {
+        let (_dir, store) = fixture();
+        store.update_settings(|s| s.daily_reading_goal_mins = 0).unwrap();
+        let mut s = screen(store.clone());
+        s.screen = bounds;
+        s.place(&Theme::for_dpi(300));
+        s.overview.period = s.history.period(Span::Month);
+        draw(&mut s, bounds);
+        let capture = |s: &mut StatsScreen, name: &str| {
+            if let Ok(dir) = std::env::var("PPW5_LIST_QA") {
+                let mut c = Canvas::new(bounds.w as u32, bounds.h as u32);
+                c.fill(PAPER);
+                s.draw(&mut DrawCx::new(
+                    &mut c,
+                    &mut TextRenderer::new(),
+                    &mut IconRenderer::default(),
+                    &Theme::for_dpi(300),
+                    &mut vec![],
+                ));
+                crate::gfx::save_gray_png(
+                    &std::path::Path::new(&dir).join(format!("{name}-{}.png", bounds.w)),
+                    bounds.w as u32,
+                    bounds.h as u32,
+                    c.gray_data(),
+                )
+                .unwrap();
+            }
+        };
+        let tap = |s: &mut StatsScreen, point| {
+            with_cx(|cx| {
+                cx.screen = bounds;
+                s.on_gesture(Gesture::Down(point), cx);
+                draw(s, bounds);
+                s.on_gesture(Gesture::Tap(point), cx);
+                draw(s, bounds);
+            });
+        };
+        let p = s.overview.change_rect.center();
+        tap(&mut s, p);
+        assert!(s.overview.picker);
+        let (minus, _, plus) = s.overview.stepper.parts();
+        for (target, expected) in [(minus, 0), (plus, 15), (minus, 0), (plus, 15)] {
+            tap(&mut s, target.center());
+            assert_eq!(Store::at(store.root()).settings().daily_reading_goal_mins, expected);
+        }
+        capture(&mut s, "goal");
+        let done = s.overview.done_rect.center();
+        tap(&mut s, done);
+        assert!(!s.overview.picker);
+        for tab in [Tab::Overview, Tab::Calendar] {
+            s.tab = tab;
+            draw(&mut s, bounds);
+            capture(&mut s, if tab == Tab::Overview { "overview" } else { "calendar" });
+            for (forward, month) in [(true, 12), (false, 11), (false, 11), (true, 12)] {
+                let (prev, next, period) = if tab == Tab::Overview {
+                    (&s.overview.prev, &s.overview.next, s.overview.period)
+                } else {
+                    (&s.calendar.prev, &s.calendar.next, s.calendar.month)
+                };
+                assert_eq!(prev.enabled, period.first == day("2026-12-01"));
+                assert_ne!(prev.enabled, next.enabled);
+                let p = if forward { next } else { prev }.rect().center();
+                tap(&mut s, p);
+                let after = if tab == Tab::Overview { s.overview.period } else { s.calendar.month };
+                assert_eq!(after.first, day(&format!("2026-{month}-01")));
+            }
+        }
+    }
+}

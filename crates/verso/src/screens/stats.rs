@@ -103,7 +103,7 @@ impl StatsScreen {
         let history = History::new(Vec::new(), Default::default(), today);
         let settings = store.settings();
         let mut s = Self {
-            overview: Overview::new(history.period(Span::Week), settings.daily_reading_goal_mins),
+            overview: Overview::new(t, history.period(Span::Week), settings.daily_reading_goal_mins),
             calendar: Calendar::new(history.period(Span::Month), settings.stats_group_by_book),
             books: BooksTab::new(),
             store,

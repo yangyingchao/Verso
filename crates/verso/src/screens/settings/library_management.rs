@@ -122,6 +122,7 @@ pub(super) struct LibraryManagement {
     body: Rect,
     slot: Rect,
     remove: Vec<(std::path::PathBuf, IconButton)>,
+    anchor: usize,
     focus: Option<RowId>,
 }
 impl LibraryManagement {
@@ -152,6 +153,7 @@ impl LibraryManagement {
             gesture: PaginationGesture::default(),
             body: Rect::default(),
             slot: Rect::default(),
+            anchor: 0,
             remove: Vec::new(),
             focus,
         };
@@ -167,6 +169,14 @@ impl LibraryManagement {
             this.reload(t);
         }
         this
+    }
+    pub(super) fn reveal(&mut self, t: &Theme, index: usize) {
+        self.anchor = index;
+        let page = self.page_for(index.min(self.controls.len().saturating_sub(1)));
+        if let Some(ticket) = self.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(page)) {
+            self.collection.accept(ticket);
+            self.reload(t);
+        }
     }
     fn visible_range(&self) -> std::ops::Range<usize> {
         self.ranges[self.collection.displayed - 1].clone()
@@ -186,37 +196,22 @@ impl LibraryManagement {
         let t = self.theme(base);
         self.roots = self.env.store.library_folders();
         let controls = controls(&self.env.store);
-        let mut top = self.screen.y + t.px(52.);
-        let mut available = self.screen.bottom() - top;
-        let row_h = t.px(44.);
-        // A bounded group gap preserves hierarchy without consuming another row.
+        let top = self.screen.y + t.px(44.);
+        let available = self.screen.bottom() - top;
         let gap = t.px(8.);
-        let height = |rows: &[Control]| {
-            rows.len() as i32 * row_h + rows.windows(2).filter(|p| p[0].group() != p[1].group()).count() as i32 * gap
-        };
-        let pages = height(&controls) > available;
-        if pages {
-            top = self.screen.y + t.px(44.);
-            available = self.screen.bottom() - top;
-        }
+        let bands: Vec<_> = controls
+            .iter()
+            .enumerate()
+            .map(|(i, c)| super::pagination::Band {
+                gap: if i > 0 && controls[i - 1].group() != c.group() { gap } else { 0 },
+                ..Default::default()
+            })
+            .collect();
+        let plan = super::pagination::pack(&t, available, &bands);
+        let row_h = plan.row;
+        self.ranges = plan.ranges;
+        let pages = self.ranges.len() > 1;
         let budget = available - if pages { t.px(44.) } else { 0 };
-        let packing_gap = if pages { t.px(4.) } else { gap };
-        // Pack complete rows in source order. A group may continue on the
-        // next page, without carrying a leading gap to that page.
-        self.ranges.clear();
-        let mut start = 0;
-        let mut used = 0;
-        for i in 0..controls.len() {
-            let spacing = if i > start && controls[i - 1].group() != controls[i].group() { packing_gap } else { 0 };
-            if i > start && used + spacing + row_h > budget {
-                self.ranges.push(start..i);
-                start = i;
-                used = row_h;
-            } else {
-                used += spacing + row_h;
-            }
-        }
-        self.ranges.push(start..controls.len());
         let page = self.collection.displayed;
         self.collection.reconfigure(0x623A, self.env.store.settings_saves(), 1, Bounds::Known(self.ranges.len()));
         if let Some(ticket) = self.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(
@@ -241,11 +236,6 @@ impl LibraryManagement {
         self.remove.clear();
         let range = self.visible_range();
         self.body.h = available - self.slot.h;
-        let count = range.len() as i32;
-        let transitions =
-            self.controls[range.clone()].windows(2).filter(|p| p[0].0.group() != p[1].0.group()).count() as i32;
-        let gap = if pages && transitions > 0 { gap.min((budget - count * row_h) / transitions) } else { gap };
-        let row_h = if pages { ((budget - transitions * gap) / count.max(1)).clamp(row_h, t.px(64.)) } else { row_h };
         let mut y = self.body.y;
         let mut previous = None;
         for (control, button) in self.controls[range].iter_mut() {
@@ -285,6 +275,11 @@ impl Screen for LibraryManagement {
         true
     }
     fn relayout_state(&self, state: &mut RelayoutState) {
+        let first = super::pagination::visible_anchor(self.anchor, self.visible_range());
+        if self.focus.is_none() && first > 0 {
+            state.settings.push(SettingsScreen::Rows { id: PageId::Library, first });
+            return;
+        }
         state.settings.push(SettingsScreen::PageState {
             id: PageId::Library,
             page: self.collection.displayed,
@@ -512,6 +507,7 @@ mod tests {
                 let mut page = LibraryManagement::new(&base, screen, env(&store));
                 let t = page.theme(&base);
                 let mut seen = Vec::new();
+                let standard = page.controls[0].1.rect().h;
                 for number in 1..=page.ranges.len() {
                     if let Some(ticket) =
                         page.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(number))
@@ -523,13 +519,14 @@ mod tests {
                     let visible = &page.controls[range.clone()];
                     assert!(!visible.is_empty());
                     for (i, (_, b)) in visible.iter().enumerate() {
-                        assert!(b.rect().h >= t.px(44.) && b.rect().h <= t.px(64.));
+                        assert_eq!(b.rect().h, standard);
+                        assert!(b.rect().h >= t.px(44.) && b.rect().h <= t.px(56.));
                         assert!(page.body.contains_rect(&b.rect()));
                         seen.push(range.start + i);
                     }
                     if let Some((next, _)) = page.controls.get(range.end) {
                         let (last, b) = visible.last().unwrap();
-                        let extra = t.px(44.) + if last.group() != next.group() { t.px(4.) } else { 0 };
+                        let extra = standard + if last.group() != next.group() { t.px(8.) } else { 0 };
                         assert!(
                             b.rect().bottom() + extra > page.body.bottom(),
                             "complete next row must fit before advancing"
@@ -568,6 +565,25 @@ mod tests {
             assert!(buttons.iter().all(|r| screen.contains_rect(r)));
             assert!(buttons.iter().all(|r| r.h >= page.theme(&t).px(44.)));
             assert!(buttons.last().unwrap().bottom() <= page.body.bottom());
+        }
+    }
+
+    #[test]
+    fn repeated_turns_keep_the_same_folder_visible() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::at(temp.path().join("state"));
+        store
+            .update_settings(|s| s.library_folders = Some((0..18).map(|i| format!("/library/{i}").into()).collect()))
+            .unwrap();
+        let base = Theme::for_dpi(300);
+        let first = 11;
+        for (w, h) in [(1236, 1648), (1648, 1236)].into_iter().cycle().take(6) {
+            let mut page = LibraryManagement::new(&base, Rect::new(0, 0, w, h), env(&store));
+            page.reveal(&base, first);
+            assert!(page.visible_range().contains(&first));
+            let mut state = RelayoutState::default();
+            page.relayout_state(&mut state);
+            assert_eq!(state.settings, [SettingsScreen::Rows { id: PageId::Library, first }]);
         }
     }
 

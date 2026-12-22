@@ -140,8 +140,8 @@ fn management_edits_sets_languages_order_flags_and_resources_through_acknowledge
     assert_eq!(s.list.rows[1].sub.as_deref(), Some("3 enabled · Fallback set"));
     assert_eq!(
         s.list.visible().find(|(i, _)| *i == 1).unwrap().1.h,
-        shell::theme(&t, screen).px(44.),
-        "ordinary two-line summaries keep canonical density"
+        shell::theme(&t, screen).px(48.),
+        "ordinary two-line summaries use the preferred row height"
     );
     // Sets are primary; Word forms and placement are direct category destinations.
     row(&mut s, 2, &t);
@@ -661,5 +661,43 @@ fn complete_multi_transfer_review_uses_shaped_pages_and_cancel_has_no_write() {
         let cancel = review.cancel.rect().center();
         assert!(review.on_gesture(&Gesture::Down(cancel)).is_none());
         assert_eq!(review.on_gesture(&Gesture::Tap(cancel)), Some(false));
+    }
+}
+
+#[test]
+fn word_forms_actions_are_separate_full_targets() {
+    for (w, h) in [(1236, 1648), (1648, 1236)] {
+        let (root, store) = temp_store("wordforms-buttons");
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, w, h);
+        let mut s = Dictionaries::word_forms(&t, screen, store, Waker::new(|| {}));
+        wait(&mut s, &t);
+        let mut c = crate::gfx::Canvas::new(w as u32, h as u32);
+        c.fill(crate::ui::theme::PAPER);
+        s.draw(&mut DrawCx::new(
+            &mut c,
+            &mut TextRenderer::new(),
+            &mut crate::gfx::IconRenderer::default(),
+            &t,
+            &mut vec![],
+        ));
+        if let Ok(dir) = std::env::var("PPW5_LIST_QA") {
+            crate::gfx::save_gray_png(
+                &std::path::Path::new(&dir).join(format!("forms-{w}.png")),
+                w as u32,
+                h as u32,
+                c.gray_data(),
+            )
+            .unwrap();
+        }
+        assert!(s.rescan.hit_rect().right() < s.folders.hit_rect().x);
+        for button in [&s.rescan, &s.folders] {
+            assert_eq!(button.hit_rect().h, shell::theme(&t, screen).px(44.));
+            assert!(screen.contains_rect(&button.hit_rect()));
+        }
+        let at = s.folders.hit_rect().center();
+        assert!(matches!(tap(&mut s, at, &t), Action::Push(_)));
+        drop(s);
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -257,6 +257,13 @@ impl List {
     /// Lookup-only whole-row pagination. Existing fixed-height callers keep their geometry.
     pub fn place_lookup_rows(&mut self, rect: Rect, heights: Vec<i32>) -> bool {
         let Some(pages) = crate::ui::layout::group_pages(&heights, rect.h, 0) else { return false };
+        self.place_ranges(rect, heights, pages)
+    }
+
+    pub(crate) fn place_ranges(&mut self, rect: Rect, heights: Vec<i32>, pages: Vec<std::ops::Range<usize>>) -> bool {
+        if pages.iter().any(|r| heights[r.clone()].iter().sum::<i32>() > rect.h) {
+            return false;
+        }
         self.rect = rect;
         self.measured = Some((heights, pages));
         self.page = self.page.min(self.page_count().saturating_sub(1));
@@ -297,6 +304,9 @@ impl List {
     /// Where the visible row `i` is.
     #[cfg(any(test, feature = "desktop"))]
     pub fn row_rect(&self, i: usize) -> Rect {
+        if self.measured.is_some() {
+            return self.visible().nth(i).map_or(Rect::default(), |(_, r)| r);
+        }
         Rect::new(self.rect.x, self.rect.y + i as i32 * self.row_h, self.rect.w, self.row_h)
     }
 
