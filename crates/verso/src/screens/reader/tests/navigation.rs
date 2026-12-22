@@ -161,7 +161,7 @@ fn return_projection_and_rotation_keep_only_the_document_anchor_and_invalidate_n
 }
 
 #[test]
-fn empty_return_row_is_removed_and_keyboard_dismissal_cannot_click_through() {
+fn inline_return_keeps_the_panel_fixed_and_keyboard_dismissal_cannot_click_through() {
     let t = Theme::for_dpi(150);
     let (mut r, _) = opened("i33-menu-geometry");
     r.open_menu(&t);
@@ -175,8 +175,8 @@ fn empty_return_row_is_removed_and_keyboard_dismissal_cannot_click_through() {
     test_cx(&t, |cx| r.jump_away_to_page(20, cx));
     let active = menu_rects(&mut r, &t);
     let panel = if let Overlay::Menu(m) = &r.overlay { m.panel() } else { unreachable!() };
-    let reference = crate::ui::layout::ReferenceViewport::new(r.screen);
-    assert_eq!(panel.h - absent.h, t.with_reference(reference).px(44.0));
+    assert_eq!(panel, absent);
+    assert_eq!(number, active[0].center());
     tap_at(&mut r, &t, active[2].center());
     assert!(r.back.is_none());
     assert_eq!(r.target, 20, "X only discards the origin");
@@ -295,6 +295,38 @@ fn return_waits_for_a_matching_page_that_can_actually_draw_in_the_current_polari
         r.after_present();
         assert!(r.back.is_none());
     });
+}
+
+#[test]
+fn repeated_chapter_taps_keep_the_first_return_origin() {
+    let t = Theme::for_dpi(150);
+    let (mut r, commands) = opened("chapter-repeat");
+    r.toc = [0, 10, 20, 30]
+        .into_iter()
+        .map(|page| TocEntry {
+            page,
+            position: Position(format!("chapter-{page}")),
+            title: format!("Chapter {page}"),
+            level: 1,
+            y: None,
+        })
+        .collect();
+    r.open_menu(&t);
+    draw_reader(&mut r, &t);
+    let Overlay::Menu(menu) = &r.overlay else { unreachable!() };
+    let y = menu.progress.rect().center().y;
+    for (x, destination) in [(560, 10), (560, 20), (560, 30), (40, 20), (40, 10), (40, 0)] {
+        tap_at(&mut r, &t, crate::geom::Point::new(x, y));
+        let jump = jump_id(&commands);
+        assert_eq!(r.target, destination);
+        test_cx(&t, |cx| r.receive(Reply::Jumped { jump, page: test_page(1, destination) }, cx));
+        draw_reader(&mut r, &t);
+        r.after_present();
+        assert_eq!(r.back.as_ref().unwrap().page, 3);
+    }
+    let back = menu_rects(&mut r, &t)[1].center();
+    tap_at(&mut r, &t, back);
+    assert!(r.returning);
 }
 
 #[test]

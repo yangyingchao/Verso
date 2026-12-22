@@ -175,7 +175,7 @@ impl ReaderMenu {
     }
     pub(super) fn navigation_hits(&self) -> Vec<Rect> {
         let mut hits = vec![self.nav.number_hit];
-        if self.has_return {
+        if !self.nav.return_hit.is_empty() {
             hits.extend([self.nav.return_hit, self.nav.clear_hit]);
         }
         hits
@@ -185,7 +185,7 @@ impl ReaderMenu {
         {
             self.open_editor();
         }
-        if self.has_return {
+        if !self.nav.return_hit.is_empty() {
             if self.nav.return_press.on_gesture(g, self.nav.return_hit) == Some(PressEvent::Tap) {
                 self.nav.slide = None;
                 return Some(MenuEvent::Return);
@@ -199,20 +199,11 @@ impl ReaderMenu {
     }
     pub(super) fn prepare(&mut self, book: &MenuBook<'_>) {
         let book_mode = book.numbering.mode == PageNumbers::Book;
-        let has_return = book.return_reference.is_some();
-        if (self.has_return != has_return || self.book_mode != book_mode) && !self.progress.is_dragging() {
+        if self.book_mode != book_mode && !self.progress.is_dragging() {
             let nav = std::mem::take(&mut self.nav);
             let progress = self.progress.value;
-            let mut replacement = Self::compose(
-                &self.theme,
-                self.screen,
-                book.page,
-                book.pages,
-                self.kind,
-                self.rtl,
-                has_return,
-                book_mode,
-            );
+            let mut replacement =
+                Self::compose(&self.theme, self.screen, book.page, book.pages, self.kind, self.rtl, book_mode);
             replacement.set_capabilities(self.capabilities[0], self.capabilities[1]);
             replacement.progress.value = progress;
             replacement.nav = nav;
@@ -228,9 +219,10 @@ impl ReaderMenu {
         );
     }
     pub(super) fn draw_navigation(&mut self, cx: &mut DrawCx, book: &MenuBook<'_>) {
+        let right = self.draw_return(cx, book.return_reference);
         let t = &self.theme;
         let style = t.text(TypeRole::Secondary).size(t.px_f32(12.0)).tabular_numbers();
-        let row_y = self.meta.y + if self.book_mode { t.px(23.0) } else { 0 };
+
         if self.book_mode {
             let reference = if book.pages_stale || book.identity.page_map != book.identity.layout {
                 "Updating…".into()
@@ -239,27 +231,46 @@ impl ReaderMenu {
             } else {
                 format!("{} {}", if self.kind == BookKind::Text { "Screen p." } else { "Page" }, book.page + 1)
             };
-            cx.line(&reference, style, Rect { h: t.px(20.0), ..self.meta }, HAlign::Left);
+            cx.line(&reference, style, Rect { y: self.meta.y - t.px(23.0), h: t.px(20.0), ..self.meta }, HAlign::Left);
         }
-        let explicit = self.book_mode || self.kind != BookKind::Text;
-        let prefix = if explicit { if self.kind == BookKind::Text { "Screen" } else { "Page" } } else { "" };
-        let prefix_w = if explicit { cx.text.width(prefix, style).ceil() as i32 + t.px(5.0) } else { 0 };
-        let number = (book.page + 1).to_string();
-        let number_style = t.text(TypeRole::Value).size(t.px_f32(12.0)).tabular_numbers();
-        let number_w = (cx.text.width(&number, number_style).ceil() as i32 + t.px(10.0)).max(t.px(20.0));
-        self.nav.number = Rect::new(self.meta.x + prefix_w, row_y, number_w, t.px(20.0));
-        // Expand up into non-interactive header space, ending before the scrubber.
-        self.nav.number_hit = Rect::new(
-            (self.nav.number.x - (t.px(56.0) - number_w).max(0) / 2).max(self.shell.rect().x),
-            row_y - t.px(20.0),
-            number_w.max(t.px(56.0)),
-            t.px(44.0),
-        );
-        if book.pages_stale || !book.pages_ready {
-            cx.line("Updating…", style, self.meta, HAlign::Left);
+        let narrow = right - self.meta.x < t.px(86.0);
+        let style = style.size(t.px_f32(if narrow {
+            10.0
+        } else if self.wide {
+            11.0
         } else {
-            if explicit {
-                cx.line(prefix, style, Rect { w: prefix_w, y: row_y, h: t.px(20.0), ..self.meta }, HAlign::Left);
+            12.0
+        }));
+        let prefix = match (self.kind, self.book_mode) {
+            (BookKind::Text, false) => "",
+            (BookKind::Text, true) => "Screen",
+            _ => "Page",
+        };
+        let prefix_w = if prefix.is_empty() { 0 } else { cx.text.width(prefix, style).ceil() as i32 + t.px(4.0) };
+        let number = (book.page + 1).to_string();
+        let number_style = t.text(TypeRole::Value).size(t.px_f32(if narrow { 10.0 } else { 12.0 })).tabular_numbers();
+        let number_w = (cx.text.width(&number, number_style).ceil() as i32 + t.px(if self.wide { 8.0 } else { 10.0 }))
+            .max(t.px(20.0));
+        let suffix = match book.percent {
+            Some(p) if self.wide => format!("/{} {p}%", book.pages),
+            Some(p) => format!("/ {} · {p}%", book.pages),
+            None => format!("/ {}", book.pages),
+        };
+        let gap = t.px(if self.wide { 3.0 } else { 5.0 });
+        let number_x = self.meta.x + prefix_w.min((right - self.meta.x - number_w).max(0));
+        let suffix_x = number_x + number_w + gap;
+        // Keep both pieces of progress visible even in the narrow side sheet.
+        let stack = suffix_x + cx.text.width(&suffix, style).ceil() as i32 > right;
+        let row_y = self.meta.center().y - t.px(if stack { 20.0 } else { 10.0 });
+        self.nav.number = Rect::new(number_x, row_y, number_w, t.px(20.0));
+        let hit_w = number_w.max(t.px(56.0));
+        let hit_x = (self.nav.number.center().x - hit_w / 2).min(right - hit_w).max(self.shell.rect().x);
+        self.nav.number_hit = Rect::new(hit_x, self.meta.y, hit_w, self.meta.h);
+        if book.pages_stale || !book.pages_ready {
+            cx.line("Updating…", style, Rect { w: right - self.meta.x, ..self.meta }, HAlign::Left);
+        } else {
+            if !prefix.is_empty() {
+                cx.line(prefix, style, Rect::new(self.meta.x, row_y, number_x - self.meta.x, t.px(20.0)), HAlign::Left);
             }
             let fg = if self.nav.number_press.is_down() {
                 cx.canvas.fill_rounded_rect(self.nav.number, t.px_f32(3.0), INK_FILL);
@@ -270,52 +281,8 @@ impl ReaderMenu {
             };
             cx.canvas.stroke_rounded_rect(self.nav.number, t.px_f32(3.0), t.px_f32(1.0), INK);
             cx.line(&number, number_style.gray(fg), self.nav.number, HAlign::Center);
-            let total = if book.pages_ready { book.pages.to_string() } else { "…".into() };
-            let suffix = match book.percent {
-                Some(p) => format!(" / {total} · {p}%"),
-                None => format!(" / {total}"),
-            };
-            let x = self.nav.number.right() + t.px(5.0);
-            cx.line(&suffix, style, Rect::new(x, row_y, (self.meta.right() - x).max(0), t.px(20.0)), HAlign::Left);
-        }
-        if self.has_return
-            && let Some(reference) = book.return_reference
-        {
-            let label = if reference == "Return" || self.wide {
-                reference.to_owned()
-            } else {
-                format!("Return to {reference}")
-            };
-            let style = t.text(TypeRole::Value).size(t.px_f32(12.5)).tabular_numbers();
-            let width = (cx.text.width(&label, style).ceil() as i32 + t.px(70.0)).min(self.return_row.w - t.px(32.0));
-            let pill = Rect::new(
-                self.return_row.right() - t.px(16.0) - width,
-                self.return_row.center().y - t.px(14.0),
-                width,
-                t.px(28.0),
-            );
-            let divider = pill.right() - t.px(30.0);
-            self.nav.return_hit =
-                Rect::new(pill.x - t.px(6.0), self.return_row.y, divider - pill.x + t.px(6.0), self.return_row.h);
-            self.nav.clear_hit = Rect::new(divider, self.return_row.y, t.px(44.0), self.return_row.h);
-            let pressed = self.nav.return_press.is_down() || self.nav.clear_press.is_down();
-            let fg = if pressed {
-                cx.canvas.fill_rounded_rect(pill, t.px_f32(14.0), INK_FILL);
-                cx.hint(pill, RefreshMode::Fast);
-                PAPER
-            } else {
-                INK
-            };
-            cx.canvas.stroke_rounded_rect(pill, t.px_f32(14.0), t.px_f32(1.25), INK);
-            cx.icon(Icon::PaginationReturn, Rect::new(pill.x + t.px(10.0), pill.y, t.px(15.0), pill.h), t.px(15.0), fg);
-            cx.line(
-                &label,
-                style.gray(fg),
-                Rect::new(pill.x + t.px(31.0), pill.y, (width - t.px(70.0)).max(0), pill.h),
-                HAlign::Left,
-            );
-            cx.fill(Rect::new(divider, pill.center().y - t.px(7.0), t.px(1.0), t.px(14.0)), DIVIDER);
-            cx.icon(Icon::Close, Rect::new(divider, pill.y, t.px(30.0), pill.h), t.px(12.0), fg);
+            let (x, y) = if stack { (self.meta.x, self.meta.center().y) } else { (suffix_x, row_y) };
+            cx.line(&suffix, style, Rect::new(x, y, (right - x).max(0), t.px(20.0)), HAlign::Left);
         }
         if book.pending {
             let area = Rect::new(
@@ -327,6 +294,52 @@ impl ReaderMenu {
             cx.fill(area, PAPER);
             cx.line("Opening…", style, area, HAlign::Left);
         }
+    }
+    // Return the right edge available to the page number and percentage.
+    fn draw_return(&mut self, cx: &mut DrawCx, reference: Option<&str>) -> i32 {
+        let Some(reference) = reference else {
+            self.nav.return_hit = Rect::default();
+            self.nav.clear_hit = Rect::default();
+            self.nav.return_press = Press::default();
+            self.nav.clear_press = Press::default();
+            return self.meta.right();
+        };
+        let t = &self.theme;
+        let label = match reference {
+            "Return" => std::borrow::Cow::Borrowed(""),
+            s if s.starts_with("Page ") => format!("p. {}", &s[5..]).into(),
+            s => s.strip_prefix("Book ").or_else(|| s.strip_prefix("Screen ")).unwrap_or(s).into(),
+        };
+        let mut style = t.text(TypeRole::Value).size(t.px_f32(if self.wide { 11.5 } else { 12.5 })).tabular_numbers();
+        let inset = t.px(if self.wide { 25.0 } else { 31.0 });
+        let tail = t.px(if self.wide { 32.0 } else { 39.0 });
+        // Leave room for the Screen prefix and long page numbers in the side sheet.
+        let max_width = self.meta.w - t.px(85.0);
+        let mut width = cx.text.width(&label, style).ceil() as i32 + inset + tail;
+        if width > max_width {
+            style = style.size(t.px_f32(10.0));
+            width = cx.text.width(&label, style).ceil() as i32 + inset + tail;
+        }
+        let width = width.clamp(t.px(74.0), max_width);
+        let pill = Rect::new(self.meta.right() - width, self.meta.center().y - t.px(14.0), width, t.px(28.0));
+        let divider = self.shell.rect().right() - t.px(44.0);
+        self.nav.return_hit = Rect::new(pill.x, self.meta.y, divider - pill.x, self.meta.h);
+        self.nav.clear_hit = Rect::new(divider, self.meta.y, t.px(44.0), self.meta.h);
+        let pressed = self.nav.return_press.is_down() || self.nav.clear_press.is_down();
+        let fg = if pressed {
+            cx.canvas.fill_rounded_rect(pill, t.px_f32(14.0), INK_FILL);
+            cx.hint(pill, RefreshMode::Fast);
+            PAPER
+        } else {
+            INK
+        };
+        cx.canvas.stroke_rounded_rect(pill, t.px_f32(14.0), t.px_f32(1.25), INK);
+        let icon_w = if label.is_empty() { divider - pill.x } else { inset };
+        cx.icon(Icon::PaginationReturn, Rect::new(pill.x, pill.y, icon_w, pill.h), t.px(15.0), fg);
+        cx.line(&label, style.gray(fg), Rect::new(pill.x + inset, pill.y, width - inset - tail, pill.h), HAlign::Left);
+        cx.fill(Rect::new(divider, pill.center().y - t.px(7.0), t.px(1.0), t.px(14.0)), DIVIDER);
+        cx.icon(Icon::Close, Rect::new(divider, pill.y, pill.right() - divider, pill.h), t.px(12.0), fg);
+        pill.x - t.px(5.0)
     }
     pub(super) fn draw_editor(&mut self, cx: &mut DrawCx, book: &MenuBook<'_>) {
         let Some(keyboard) = &self.nav.keyboard else { return };
