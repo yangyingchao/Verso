@@ -444,7 +444,8 @@ impl PageId {
         Self::CATEGORIES.contains(&self)
             || matches!(
                 self,
-                Self::TapZones
+                Self::About
+                    | Self::TapZones
                     | Self::Highlights
                     | Self::Pages
                     | Self::DarkMode

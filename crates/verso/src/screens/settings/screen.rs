@@ -94,7 +94,7 @@ impl<P: Page> SettingsPage<P> {
         let t = if reference { &adapted } else { t };
         Self {
             reference,
-            header: if reference {
+            header: if reference && page.id() != PageId::About {
                 shell::Header::new(
                     if page.id() == PageId::ProgressImport && screen.w <= screen.h {
                         page.id().short_title()
@@ -141,6 +141,27 @@ impl<P: Page> SettingsPage<P> {
     }
 
     /// The page's rows as they are now, and where they go.
+    fn reference_pages(
+        &self,
+        t: &Theme,
+        text: &mut TextRenderer,
+        sections: &[Section],
+    ) -> Vec<(Vec<usize>, PageLayout)> {
+        if self.page.id() == PageId::About {
+            let layout = super::about::layout(t, self.content, self.two_columns);
+            return vec![((0..layout.rows.len()).collect(), layout)];
+        }
+        layout::editorial(
+            t,
+            text,
+            sections,
+            self.content,
+            self.page.id().inline_guidance(),
+            self.page.id().compact_groups(),
+            &mut |id, w, text| self.page.custom_height(id, w, t, text),
+        )
+    }
+
     fn legacy_layout(&self, t: &Theme, text: &mut TextRenderer, sections: &[Section]) -> PageLayout {
         let page = &self.page;
         let mut custom = |id, w, text: &mut TextRenderer| page.custom_height(id, w, t, text);
@@ -270,6 +291,7 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme, referen
         (&Kind::Button { kind }, widget) => {
             let mut button = match widget {
                 Some(Widget::Button(button)) => button,
+                _ if reference && row.id == "refresh" => Button::control(row.label.clone(), kind),
                 _ => Button::new(row.label.clone(), kind),
             };
             (button.kind, button.enabled) = (kind, row.enabled);
@@ -363,7 +385,8 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
-        if self.reference {
+        // About is a single snapshot opened directly by the drawer.
+        if self.reference && self.page.id() != PageId::About {
             let id = self.page.id();
             let focus = self
                 .return_focus
@@ -419,16 +442,7 @@ impl<P: Page> Screen for SettingsPage<P> {
         if self.stale || self.laid.as_ref().is_none_or(|laid| laid.key != key) {
             let sections = self.page.sections();
             let (visible, layout) = if self.reference {
-                let page = &self.page;
-                let all = layout::editorial(
-                    t,
-                    cx.text,
-                    &sections,
-                    self.content,
-                    self.page.id().inline_guidance(),
-                    self.page.id().compact_groups(),
-                    &mut |id, w, text| page.custom_height(id, w, t, text),
-                );
+                let all = self.reference_pages(t, cx.text, &sections);
                 self.pages.count_keep_page(self.content, all.len(), self.store.settings_saves(), t);
                 if let Some(i) = self.anchor.take() {
                     self.pages.anchor = i;
@@ -491,6 +505,7 @@ impl<P: Page> Screen for SettingsPage<P> {
             }
             match row.kind {
                 Kind::Switch { .. } if row.service_icon.is_some() => {}
+                Kind::Choice { .. } if self.reference => cx.line(&row.label, t.body, placed.label, HAlign::Left),
                 Kind::Choice { .. } => cx.section_label(&row.label, placed.label),
                 // On two lines when it needs them.
                 Kind::Switch { .. } if cx.text.width(&row.label, t.body) > placed.label.w as f32 => {
@@ -508,6 +523,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                 Kind::Custom => self.page.draw_custom(row.id, placed.control, cx),
             }
             match self.widgets.get(row.id) {
+                Some(Widget::Choice(s)) if self.reference => s.draw_joined(cx),
                 Some(Widget::Choice(s)) => s.draw(cx),
                 Some(Widget::Switch(toggle)) => {
                     if self.page.id() == PageId::KeyboardLayouts {
@@ -1258,15 +1274,7 @@ pub(super) mod tests {
             if self.reference {
                 let t = shell::theme(t, screen);
                 let sections = self.page.sections();
-                let pages = layout::editorial(
-                    &t,
-                    &mut text,
-                    &sections,
-                    self.content,
-                    self.page.id().inline_guidance(),
-                    self.page.id().compact_groups(),
-                    &mut |id, w, text| self.page.custom_height(id, w, &t, text),
-                );
+                let pages = self.reference_pages(&t, &mut text, &sections);
                 let paged = pages.len() > 1;
                 let mut errors = vec![];
                 for (visible, layout) in pages {

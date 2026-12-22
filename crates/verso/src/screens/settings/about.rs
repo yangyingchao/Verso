@@ -1,6 +1,6 @@
 //! **About this Kindle** (or Kobo, Tolino: the title follows
 //! `platform::device_name()`): what the device is, and what it is using right
-//! now. Reached from Settings → Help.
+//! now. Retained for existing About shortcuts in the Top Drawer.
 //!
 //! The readings are page state, taken in [`AboutPage::opened`], on Refresh
 //! and on each auto-refresh tick — never in [`sections`](Page::sections),
@@ -12,31 +12,26 @@
 //! Both blocks are `Kind::Custom` rather than rows: the settings model has
 //! no read-only label/value row, and keeping the live values contiguous lets
 //! `FrameDiff` merge them into one or two refresh rects when they tick.
+use super::layout::{PageLayout, Placed};
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId};
 use crate::geom::Rect;
-use crate::gfx::{HAlign, TextRenderer};
+use crate::gfx::HAlign;
 use crate::platform::sysinfo::{self, CpuSample, Snapshot, Storage};
 use crate::screens::{Action, EventCx};
-use crate::ui::theme::{INK2, Theme};
+use crate::ui::theme::{INK, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::ButtonKind;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// One key-value line. Tuned with the section label so the whole page fits
-/// a 6" portrait screen (see `every_page_fits_every_screen`).
-const LINE_MM: f32 = 4.2;
-/// The gap under a section's label, before its first line.
-const LABEL_MM: f32 = 5.0;
-/// The least space between a label and its value. Touching text reads as
-/// one word; the narrow-column test checks against this same gap.
-const GAP_MM: f32 = 2.0;
-/// The gap inside Resources between the three figures that say what is held
-/// (memory, Verso's memory, storage) and the three that say what is running
-/// (both processor figures and the load average).
-const GROUP_GAP_MM: f32 = 1.3;
+const HEADING: f32 = 30.;
+const LINE: f32 = 22.;
+const GROUP_GAP: f32 = 6.;
+const COLUMN_GAP: f32 = 8.;
+const DEVICE_LINES: usize = 4;
+const RESOURCE_LINES: usize = 6;
 /// The line the gap sits above: the first of the running figures.
 const RESOURCE_GROUP_SPLIT: usize = 3;
 /// Shown where a reading is missing.
@@ -47,9 +42,9 @@ const WAITING: &str = "…";
 /// be a real measurement, short enough that the page is not blank for long.
 const SAMPLE_GAP: Duration = Duration::from_millis(500);
 /// The note under Auto-refresh while it is Off.
-const NOTE_OFF: &str = "Readings are taken when the page opens.";
+const NOTE_OFF: &str = "Updates when opened.";
 /// And while it is 3s: the readings then include the cost of taking them.
-const NOTE_3S: &str = "Re-reads every 3 seconds. The readings include the cost of doing so.";
+const NOTE_3S: &str = "Includes refresh CPU time.";
 /// The auto-refresh choices. Off is the default on every open and is never
 /// persisted: a ticking page costs battery, and on i.MX each changed value
 /// is a `WFM_GC16` partial.
@@ -266,15 +261,40 @@ impl AboutPage {
     fn lines(&self, id: RowId) -> Vec<(&'static str, String)> {
         if id == "device" { self.device_lines() } else { self.resource_lines() }
     }
+}
 
-    fn block_height(&self, id: RowId, t: &Theme) -> i32 {
-        t.mm(LABEL_MM) + self.lines(id).len() as i32 * t.mm(LINE_MM) + self.group_gap(id, t)
-    }
-
-    /// The gap Resources has and Device does not.
-    fn group_gap(&self, id: RowId, t: &Theme) -> i32 {
-        if id == "resources" { t.mm(GROUP_GAP_MM) } else { 0 }
-    }
+/// Keep the live readings together. Changing the refresh interval or receiving a
+/// measurement must never move the controls or push a figure to a second page.
+pub(super) fn layout(t: &Theme, area: Rect, wide: bool) -> PageLayout {
+    let px = |n| t.px(n);
+    let heading = px(HEADING);
+    let line = px(LINE);
+    let device_h = heading + DEVICE_LINES as i32 * line;
+    let resources_h = heading + RESOURCE_LINES as i32 * line + px(GROUP_GAP);
+    let gap = px(12.);
+    let target = px(44.);
+    let top = area.y + if wide { px(16.) } else { 0 };
+    let (device, resources) = if wide {
+        let columns = area.columns(2, px(16.));
+        let (left, right) = (columns[0], columns[1]);
+        (Rect { y: top, h: device_h, ..left }, Rect { y: top, h: resources_h, ..right })
+    } else {
+        (Rect::new(area.x, top, area.w, device_h), Rect::new(area.x, top + device_h + gap, area.w, resources_h))
+    };
+    let y = resources.bottom() + if wide { px(28.) } else { px(20.) };
+    let refresh_w = px(104.);
+    let right = if wide { area.right() - refresh_w - gap } else { area.right() };
+    let control = Rect::new(right - px(144.), y, px(144.), target);
+    let label = Rect::new(area.x, y, control.x - gap - area.x, px(22.));
+    let note = Rect::new(area.x, label.bottom(), label.w, px(20.));
+    let refresh = if wide {
+        Rect::new(area.right() - refresh_w, y, refresh_w, target)
+    } else {
+        Rect::new(area.x, control.bottom() + gap, area.w, target)
+    };
+    let block = |rect| Placed { rect, control: rect, ..Placed::default() };
+    let interval = Placed { rect: Rect::new(area.x, y, right - area.x, target), label, control, note };
+    PageLayout { labels: Vec::new(), rows: vec![block(device), block(resources), interval, block(refresh)] }
 }
 
 /// The build's commit, short, beside the version — so a problem report names
@@ -312,9 +332,6 @@ impl Page for AboutPage {
                 Row::custom("resources", "Resources").keywords(&["memory", "ram", "storage", "cpu", "load"]),
             ]),
             Section::new(vec![
-                // The Off note is deliberately not None: `place_row` only
-                // reserves room for a note when there is one, so without it
-                // switching to 3s would shift the Refresh button down.
                 Row::choice("interval", "Auto-refresh", INTERVALS.to_vec(), Some(usize::from(self.repeating)))
                     .keywords(&["live", "interval", "tick"])
                     .note(if self.repeating { NOTE_3S } else { NOTE_OFF })
@@ -326,35 +343,23 @@ impl Page for AboutPage {
         ]
     }
 
-    fn custom_height(&self, id: RowId, _w: i32, t: &Theme, _text: &mut TextRenderer) -> i32 {
-        self.block_height(id, t)
-    }
-
     fn draw_custom(&mut self, id: RowId, rect: Rect, cx: &mut DrawCx) {
         let t = cx.theme;
-        let (label_h, line_h) = (t.mm(LABEL_MM), t.mm(LINE_MM));
+        let (label_h, line_h) = (t.px(HEADING), t.px(LINE));
         let heading = if id == "device" { "Device" } else { "Resources" };
-        cx.section_label(heading, Rect::new(rect.x, rect.y, rect.w, label_h));
-        let value_style = t.body.gray(INK2);
-        let gap = self.group_gap(id, t);
+        super::shell::heading(heading, Rect::new(rect.x, rect.y, rect.w, label_h), cx);
+        let value_style = t.small.gray(INK).tabular_numbers();
+        let gap = t.px(GROUP_GAP);
         for (i, (label, value)) in self.lines(id).into_iter().enumerate() {
-            let shift = if i >= RESOURCE_GROUP_SPLIT { gap } else { 0 };
+            let shift = if id == "resources" && i >= RESOURCE_GROUP_SPLIT { gap } else { 0 };
             let line = Rect::new(rect.x, rect.y + label_h + i as i32 * line_h + shift, rect.w, line_h);
-            // The label takes what it measures and the value gets the rest.
-            // Sharing one full-width rect would elide a long reading at the
-            // full width and draw it over the label's glyphs instead of
-            // stopping short of them. These labels are short fixed strings,
-            // so the value is given the remainder rather than a flat half:
-            // on a 50.8 mm column that is the difference between
-            // "67 / 248 MB (est.)" and losing the suffix that matters most.
-            // The label is still capped at half, so it can never crowd the
-            // reading out entirely.
-            let label_room = (cx.text.width(label, t.body).ceil() as i32).min(line.w / 2);
-            let room = (line.w - label_room - t.mm(GAP_MM)).max(0);
+            // Reserve the measured label before fitting right-aligned readings.
+            let label_room = (cx.text.width(label, t.small).ceil() as i32).min(line.w / 2);
+            let room = (line.w - label_room - t.px(COLUMN_GAP)).max(0);
             let value_w = (cx.text.width(&value, value_style).ceil() as i32).min(room);
             cx.line(&value, value_style, Rect::new(line.x + line.w - value_w, line.y, value_w, line.h), HAlign::Right);
-            let label_w = (line.w - value_w - t.mm(GAP_MM)).max(0);
-            cx.line(label, t.body, Rect::new(line.x, line.y, label_w, line.h), HAlign::Left);
+            let label_w = (line.w - value_w - t.px(COLUMN_GAP)).max(0);
+            cx.line(label, t.small, Rect::new(line.x, line.y, label_w, line.h), HAlign::Left);
         }
     }
 
@@ -554,28 +559,37 @@ mod tests {
         });
     }
 
-    /// `Kind::Custom` draws its own two columns, so `fit_errors` cannot see
-    /// inside the block: it only checks the row's own rectangle. This is the
-    /// check it can't do — that the label and the value never touch on the
-    /// narrowest column any device offers (50.8 mm, the 6" 167 dpi landscape
-    /// where Settings splits in two).
     #[test]
-    fn a_label_and_its_value_never_touch_on_the_narrowest_column() {
+    fn readings_and_controls_fit_both_orientations() {
         let dir = tempfile::tempdir().unwrap();
         let page = AboutPage::new(env(&dir)).with_longest_readings();
-        let t = Theme::for_dpi(167);
         let mut text = crate::gfx::TextRenderer::new();
-        let column = t.mm(50.8);
-        // The gap draw_custom leaves, so a pass here means nothing is elided.
-        let gap = t.mm(GAP_MM);
-        for id in ["device", "resources"] {
-            for (label, value) in page.lines(id) {
-                let label_w = text.width(label, t.body).ceil() as i32;
-                let value_w = text.width(&value, t.body.gray(INK2)).ceil() as i32;
-                assert!(
-                    label_w + gap + value_w <= column,
-                    "{id}: {label:?} ({label_w}px) + {value:?} ({value_w}px) needs more than {column}px"
-                );
+        for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300), (1860, 2480, 300)] {
+            for wide in [false, true] {
+                let screen = if wide { Rect::new(0, 0, h, w) } else { Rect::new(0, 0, w, h) };
+                let t = super::super::shell::theme(&Theme::for_dpi(dpi), screen);
+                let area = screen.split_top(t.top_bar).1.inset_xy(t.margin, 0);
+                let rows = layout(&t, area, wide).rows;
+                for (i, row) in rows.iter().enumerate() {
+                    assert!(area.contains_rect(&row.rect), "{area:?} {row:?}");
+                    assert!(rows[..i].iter().all(|p| p.rect.intersect(&row.rect).is_none()));
+                }
+                for (i, id) in ["device", "resources"].into_iter().enumerate() {
+                    let lines = page.lines(id);
+                    assert_eq!(lines.len(), [DEVICE_LINES, RESOURCE_LINES][i]);
+                    for (label, value) in lines {
+                        let width = text.width(label, t.small).ceil() as i32
+                            + t.px(COLUMN_GAP)
+                            + text.width(&value, t.small.gray(INK).tabular_numbers()).ceil() as i32;
+                        assert!(width <= rows[i].rect.w, "{w} {h} {label} {value} {width} > {}", rows[i].rect.w);
+                    }
+                }
+                for row in &rows[2..] {
+                    assert!(row.control.h >= t.mm(7.));
+                }
+                for note in [NOTE_3S, NOTE_OFF] {
+                    assert!(text.width(note, t.small).ceil() as i32 <= rows[2].note.w);
+                }
             }
         }
     }

@@ -9,6 +9,35 @@ fn tap(s: &mut ReaderLayout, r: Rect) {
 fn host() -> ReaderLayout {
     ReaderLayout::new(&Theme::for_dpi(300), Rect::new(0, 0, 1236, 1648), &PageLayout::default(), &Default::default())
 }
+#[test]
+fn landscape_bar_controls_center_between_header_and_adjusting() {
+    for (w, h, dpi) in [(800, 600, 167), (1648, 1236, 300), (2480, 1860, 300)] {
+        let screen = Rect::new(0, 0, w, h);
+        let t = Theme::for_dpi(dpi);
+        let v = ReferenceViewport::new(screen);
+        let mut state = ReaderLayout::new(&t, screen, &PageLayout::default(), &Default::default()).resume();
+        state.child = true;
+        let mut editor = ReaderLayout::restore(&t, screen, state);
+        let top = editor.bars[0].cell;
+        let bottom = editor.bars[1].cell;
+        let footer = v.rect(184., 298., 296., 62.);
+        let above = top.y - editor.child_header.as_ref().unwrap().rect().bottom();
+        let below = footer.y - editor.slots[5].hit_rect().bottom();
+        assert!(above > 0 && (above - below).abs() <= 1);
+        assert!(top.h >= t.mm(7.) && bottom.h >= t.mm(7.));
+        assert!(editor.slots[0].hit_rect().bottom() < bottom.y);
+        for (i, cell) in [top, bottom].into_iter().enumerate() {
+            if !editor.bar(i).on {
+                tap(&mut editor, cell);
+            }
+            assert!(editor.bar(i).on);
+            let slot = editor.slots[i * 3 + 1].hit_rect();
+            assert_eq!(cell.bottom(), slot.y);
+            tap(&mut editor, slot);
+            assert_eq!(editor.state.selected, Some((i, 1)));
+        }
+    }
+}
 fn margin_canvas(editor: &mut ReaderLayout) -> crate::gfx::Canvas {
     let mut canvas = crate::gfx::Canvas::new(editor.screen.w as u32, editor.screen.h as u32);
     let (mut text, mut icons, mut hints) =

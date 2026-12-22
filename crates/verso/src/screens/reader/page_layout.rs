@@ -37,6 +37,8 @@ pub struct Resume {
     rtl: bool,
 }
 
+const LANDSCAPE_ADJUSTING_Y: f32 = 298.;
+
 pub(crate) struct ReaderLayout {
     pub layout: PageLayout,
     state: Resume,
@@ -186,12 +188,24 @@ impl ReaderLayout {
             ),
             &t,
         );
-        let (bx, bw, by) = if wide { (200., 264., 108.5) } else { (16., 328., 217.) };
+        // Center both controls together in the right pane above Adjusting.
+        // Keep the slot grid fixed when a bar is disabled or selected.
+        let slot_h = 48.;
+        let (bx, bw, by, heading_h, stride) = if wide {
+            let header = 44.;
+            let heading = 44.;
+            let group = heading + slot_h;
+            let gap = 12.;
+            let y = header + (LANDSCAPE_ADJUSTING_Y - header - 2. * group - gap) / 2.;
+            (200., 264., y, heading, group + gap)
+        } else {
+            (16., 328., 217., 28., 100.)
+        };
         let bars = std::array::from_fn(|i| {
             ToggleCell::control(
                 if i == 0 { "Top bar" } else { "Bottom bar" },
                 false,
-                at(bx, by + i as f32 * if wide { 85. } else { 100. }, bw, 28.),
+                at(bx, by + i as f32 * stride, bw, heading_h),
                 &t,
             )
         });
@@ -200,9 +214,9 @@ impl ReaderLayout {
                 "",
                 at(
                     bx + (i % 3) as f32 * (bw + 6.) / 3.,
-                    by + (i / 3) as f32 * if wide { 85. } else { 100. } + 28.,
+                    by + (i / 3) as f32 * stride + heading_h,
                     (bw - 12.) / 3.,
-                    48.,
+                    slot_h,
                 ),
             )
         });
@@ -668,7 +682,7 @@ impl ReaderLayout {
                         c.paragraph(text, style, area, HAlign::Left);
                     }
                 }
-                let r = if wide { at(184., 298., 296., 62.) } else { at(0., 418., 360., 62.) };
+                let r = if wide { at(184., LANDSCAPE_ADJUSTING_Y, 296., 62.) } else { at(0., 418., 360., 62.) };
                 c.canvas.fill_rect(Rect { h: t.hairline, ..r }, DIVIDER);
                 let name = self
                     .state
