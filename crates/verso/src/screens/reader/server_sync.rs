@@ -224,6 +224,10 @@ impl Reader {
         if !self.queue_sync(Trigger::Close) && self.sync.book.is_some() {
             self.send_reading_job(Job::Flush { trigger: Trigger::Close, battery: self.bars.battery });
         }
+        self.end_sync_session();
+    }
+
+    pub(super) fn end_sync_session(&self) {
         if self.sync.book.is_some() {
             self.store.sync().closed(self.bars.opened);
         }

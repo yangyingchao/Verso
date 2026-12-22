@@ -75,8 +75,10 @@ impl Recovery {
             return false;
         };
         f.draw(cx);
-        cx.canvas.fill_rounded_rect(context, t.px_f32(3.0), ROW);
-        cx.canvas.stroke_rounded_rect(context, t.px_f32(3.0), t.hairline as f32, RULE);
+        if !facts.is_empty() {
+            cx.canvas.fill_rounded_rect(context, t.px_f32(3.0), ROW);
+            cx.canvas.stroke_rounded_rect(context, t.px_f32(3.0), t.hairline as f32, RULE);
+        }
         for (i, (label, value)) in facts.iter().enumerate() {
             let row = Rect::new(
                 context.x + t.px(12.0),

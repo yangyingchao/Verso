@@ -1,7 +1,7 @@
 //! Saving as the reader goes and when it stops: positions reach the
 //! position writer only after they are on screen (`after_present`), and
 //! sleep, close and quit share one teardown (`stop_pending`, `save_all`).
-use super::{LayoutState, Overlay, Reader};
+use super::{Action, LayoutState, Leave, Overlay, Reader};
 use crate::document::thread::Command;
 use crate::stats::tracker::{Moment, PageMark};
 use crate::store::position::Presented;
@@ -176,6 +176,26 @@ impl Reader {
         // Retain only already-presented context after the required durable gate.
         // Home must not keep the page buffers or infer context from a saved index.
         self.closed_home = self.home_reading();
+        self.release_document();
+        Ok(())
+    }
+
+    /// Only called after the reader confirms losing unsaved changes. Do not
+    /// export a failed position to Sync or use it as Home's reading context.
+    pub(super) fn leave_unsaved(&mut self, leave: Leave) -> Action {
+        self.stop_pending();
+        self.annotations.stop_loading();
+        self.cancel_finished();
+        self.persistence.discard_unsaved();
+        self.end_sync_session();
+        self.closed_home = None;
+        self.release_document();
+        self.recovery = None;
+        self.leave = leave;
+        Action::Pop
+    }
+
+    fn release_document(&mut self) {
         // The page buffers go before the book thread trims the heap on Close.
         self.shown = None;
         self.last_presented = None;
@@ -183,7 +203,6 @@ impl Reader {
         self.page_status = None;
         self.cache.reset(self.cache.generation);
         self.worker.send(Command::Close);
-        Ok(())
     }
 }
 

@@ -190,7 +190,7 @@ impl Books {
         // Read before changing the prior Reader, Home selection or Library pause.
         // Read failures cannot seed a default layout or discard an owned session.
         let receipt = if book.fingerprint.len() == 64 {
-            let source = crate::library::files::Identity::read(&book.path)?;
+            let source = crate::library::files::ReaderSource::open(&book.path)?;
             Some((book.clone(), source))
         } else {
             None
@@ -537,13 +537,13 @@ impl Books {
                 self.enter_contextual_library(destination, cx);
                 return;
             }
-            Leave::Home if !self.is_home() => {
+            Leave::Home | Leave::Settings if !self.is_home() => {
                 self.open_home(cx);
                 if self.is_home() {
                     return; // open_home refreshed the screen
                 }
             }
-            Leave::Home | Leave::Back => {}
+            Leave::Home | Leave::Settings | Leave::Back => {}
         }
         cx.refresh(self.screen, RefreshMode::Clean);
     }

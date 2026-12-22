@@ -248,6 +248,8 @@ pub enum Leave {
     Back,
     /// Home, from the end-of-book sheet.
     Home,
+    /// Open Settings over Home after explicitly leaving an unsaved book.
+    Settings,
     /// The next book in the folder, from the end-of-book sheet.
     Next(Box<crate::library::Book>),
     Library(crate::library::collections::LibraryDestination),
@@ -466,7 +468,7 @@ impl Reader {
         fonts: Vec<FontFace>,
         anchor: Position,
         revision: crate::store::BookRevision,
-        receipt: Option<(crate::library::Book, crate::library::files::Identity)>,
+        receipt: Option<(crate::library::Book, crate::library::files::ReaderSource)>,
     ) -> Self {
         let mut cache = PageCache::default();
         cache.reset(generation);
@@ -793,6 +795,9 @@ impl Reader {
             self.close_text();
         }
         self.overlay = Overlay::None;
+    }
+    pub(in crate::screens) fn leaving_for_settings(&self) -> bool {
+        matches!(self.leave, Leave::Settings)
     }
     /// What to show after this reader closed: Home, the Library or the next
     /// book. Asked once, by the screen that opened the book.

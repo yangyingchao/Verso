@@ -235,6 +235,54 @@ fn returning_over_a_book_closes_it_only_when_its_file_was_removed() -> anyhow::R
 }
 
 #[test]
+fn confirmed_unsaved_leave_routes_through_books_without_a_second_save_gate() -> anyhow::Result<()> {
+    for settings in [false, true] {
+        let (store, root) = collection_fixture(if settings { "unsaved-settings" } else { "unsaved-home" })?;
+        let t = Theme::for_dpi(300);
+        let screen = Rect::new(0, 0, 1272, 1696);
+        let v = crate::ui::layout::ReferenceViewport::new(screen);
+        let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+        books.open_book(store.library().books[0].clone(), &t)?;
+        let reader = books.reader.as_mut().unwrap();
+        reader.restore_text(Some(&crate::screens::text_sheet::ReaderResume::default()), &t);
+        with_cx(&t, screen, |cx| {
+            let point = v.rect(80., 280., 1., 1.).center();
+            reader.on_gesture(Gesture::Down(point), cx);
+            reader.on_gesture(Gesture::Tap(point), cx);
+        });
+        let block = store.root().join("settings.json.tmp");
+        std::fs::create_dir(&block)?;
+        assert!(books.before_settings().is_err());
+        assert!(books.owns_save_recovery());
+        let mut app = crate::app::App::new(&paperwhite(), t, Box::new(books));
+        let net = std::sync::Arc::new(crate::screens::top_drawer::tests::FakeNet::new(false, false));
+        app.set_services(crate::app::Services {
+            store: store.clone(),
+            waker: crate::platform::Waker::new(|| {}),
+            net: net.clone(),
+            wifi: net.keeper(),
+        });
+        app.frame();
+        for (i, (x, y)) in [(if settings { 270. } else { 90. }, 386.), (270., 450.)].into_iter().enumerate() {
+            let point = v.rect(x, y, 1., 1.).center();
+            app.on_gesture(Gesture::Down(point));
+            app.on_gesture(Gesture::Tap(point));
+            app.frame();
+            if i == 0 {
+                assert!(app.relayout_state().open_book.is_some());
+            }
+        }
+        let state = app.relayout_state();
+        assert!(state.open_book.is_none() && !state.library_open);
+        assert_eq!(state.settings.len(), usize::from(settings));
+        assert!(block.is_dir(), "storage is still blocked");
+        drop(app);
+        std::fs::remove_dir_all(root)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn removed_reader_retains_failed_save_owner_and_retries_the_original_return() -> anyhow::Result<()> {
     for in_library in [false, true] {
         let (store, root) =

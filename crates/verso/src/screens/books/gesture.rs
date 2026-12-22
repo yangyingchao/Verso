@@ -323,7 +323,13 @@ impl Books {
         }
         if let Some(reader) = &mut self.reader {
             match reader.on_gesture(g, cx) {
-                Action::Pop => self.returned(cx),
+                Action::Pop => {
+                    let settings = reader.leaving_for_settings();
+                    self.returned(cx);
+                    if settings {
+                        return Action::OpenSettings(None);
+                    }
+                }
                 action => return action,
             }
             return Action::None;

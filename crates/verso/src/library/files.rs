@@ -21,6 +21,9 @@ pub struct Identity {
 impl Identity {
     pub fn read(path: &Path) -> Result<Self> {
         let meta = std::fs::symlink_metadata(path).context("The source no longer exists")?;
+        Self::from_metadata(path, &meta)
+    }
+    fn from_metadata(path: &Path, meta: &std::fs::Metadata) -> Result<Self> {
         ensure!(!meta.file_type().is_symlink(), "Symbolic links are not eligible");
         let canonical = std::fs::canonicalize(path)?;
         ensure!(canonical == path, "The physical path has changed");
@@ -40,8 +43,48 @@ impl Identity {
         self.path == path && self.validate().is_ok()
     }
     pub fn validate(&self) -> Result<()> {
-        ensure!(Self::read(&self.path)? == *self, "The selected entry has changed");
+        let current = Self::read(&self.path)?;
+        if current != *self {
+            #[cfg(unix)]
+            log::warn!(
+                "Entry changed: device={} inode={} type={} size={} modified={}",
+                current.key.0 != self.key.0,
+                current.key.1 != self.key.1,
+                current.directory != self.directory,
+                current.size != self.size,
+                current.modified != self.modified,
+            );
+            bail!("The selected entry has changed");
+        }
         Ok(())
+    }
+}
+
+/// Keep the file alive from Open through the writer's last check. On FAT
+/// the inode number can be assigned in memory and lost on eviction. Never
+/// refresh the receipt on Retry: even a byte-identical replacement is stale.
+pub(crate) struct ReaderSource {
+    identity: Identity,
+    _file: std::fs::File,
+}
+
+impl ReaderSource {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .context("Cannot open the selected book")?;
+        let meta = file.metadata()?;
+        ensure!(meta.is_file(), "Expected a regular book file");
+        let identity = Identity::from_metadata(path, &meta)?;
+        identity.validate()?;
+        Ok(Self { identity, _file: file })
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.identity.validate()
     }
 }
 

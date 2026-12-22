@@ -146,7 +146,7 @@ mod physical_tests {
         use crate::store::position::{Presented, Writer};
         let f = Fixture::new()?;
         let (state, revision) = f.store.open_book_state(ID)?;
-        let source = files::Identity::read(&f.book.path)?;
+        let source = files::ReaderSource::open(&f.book.path)?;
         let writer = Writer::with_source(
             f.store.clone(),
             ID.into(),
@@ -170,6 +170,52 @@ mod physical_tests {
         writer.flush()?;
         drop(writer);
         assert!(!f.state.exists() && !f.stats.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn reader_rejects_identical_replacement_before_and_after_first_save() -> Result<()> {
+        use crate::store::position::{Presented, Writer};
+        for already_saved in [false, true] {
+            let f = Fixture::new()?;
+            let (saved, revision) = f.store.open_book_state(ID)?;
+            let writer = Writer::at_open(
+                f.store.clone(),
+                ID.into(),
+                crate::platform::Waker::new(|| {}),
+                saved.position,
+                revision,
+            );
+            let page = |n| Presented {
+                position: crate::document::Position(format!("/page-{n}")),
+                page: n,
+                progress: 5000,
+                raw_progress: None,
+                hidden_sections: None,
+                speed: None,
+                at: AT,
+            };
+            if already_saved {
+                writer.save(page(1))?;
+                writer.flush()?;
+                assert_eq!(f.store.book_checked(ID)?.position, page(1).position);
+            }
+            let before = fs::read(&f.state)?;
+            let stamp = fs::metadata(&f.book.path)?.modified()?;
+            let replacement = f.book.path.with_extension("new");
+            fs::copy(&f.book.path, &replacement)?;
+            File::options().write(true).open(&replacement)?.set_modified(stamp)?;
+            fs::rename(replacement, &f.book.path)?;
+            writer.save(page(2))?;
+            for _ in 0..2 {
+                assert!(writer.flush().is_err());
+            }
+            drop(writer);
+            assert_eq!(fs::read(&f.state)?, before);
+            fs::remove_file(&f.book.path)?;
+            std::os::unix::fs::symlink(&f.state, &f.book.path)?;
+            assert!(files::ReaderSource::open(&f.book.path).is_err());
+        }
         Ok(())
     }
 

@@ -83,6 +83,9 @@ enum Command {
     HiddenSections(Vec<HiddenSection>),
     Flush(mpsc::Sender<Result<()>>),
     Stop,
+    /// Explicitly confirmed exit only. Finish submitted commands without
+    /// retrying the failed position/status on teardown.
+    Discard,
 }
 trait Backend: Send + 'static {
     fn import_progress(&mut self, _request: &crate::koreader::progress_import::WriteRequest) -> Result<bool> {
@@ -141,7 +144,7 @@ struct StoreBackend {
     pending_status: Option<(Status, u64)>,
     history: Option<crate::stats::store::HistoryOutcome>,
     opened_book: Option<Box<crate::library::Book>>,
-    source: Option<crate::library::files::Identity>,
+    source: Option<crate::library::files::ReaderSource>,
     source_verified: bool,
     /// `Store::book_saves` when the book opened: a removal after it (the
     /// book was deleted, from the web app say) is one to respect.
@@ -582,7 +585,7 @@ impl Writer {
         let receipt = store
             .selected_home_book()
             .filter(|b| b.id == id)
-            .and_then(|b| crate::library::files::Identity::read(&b.path).ok().map(|src| (b, src)));
+            .and_then(|b| crate::library::files::ReaderSource::open(&b.path).ok().map(|src| (b, src)));
         Self::with_source(store, id, waker, position, revision, receipt)
     }
     pub(crate) fn with_source(
@@ -591,7 +594,7 @@ impl Writer {
         waker: Waker,
         position: Position,
         revision: super::BookRevision,
-        receipt: Option<(crate::library::Book, crate::library::files::Identity)>,
+        receipt: Option<(crate::library::Book, crate::library::files::ReaderSource)>,
     ) -> Self {
         let mut backend = StoreBackend::new(store.clone(), id.clone());
         if let Some((book, source)) = receipt {
@@ -762,6 +765,7 @@ impl Writer {
                                 log::warn!("saving the sections left out of progress: {e:#}");
                             }
                         }
+                        Command::Discard => break,
                         Command::Stop => {
                             write_stats(&mut backend, &mut failed_stats, Vec::new());
                             if let Err(e) = retry(&mut backend, &mut failed, &mut failed_status) {
@@ -856,14 +860,21 @@ impl Writer {
         self.tx.send(Command::Flush(done)).context("position worker stopped")?;
         result.recv().context("position worker stopped before completing saves")?
     }
+
+    pub(crate) fn discard_unsaved(&mut self) {
+        self.stop(Command::Discard);
+    }
+    fn stop(&mut self, command: Command) {
+        if let Some(join) = self.join.take() {
+            let _ = self.tx.send(command);
+            let _ = join.join();
+        }
+    }
 }
 impl Drop for Writer {
     fn drop(&mut self) {
         // Also drain submitted saves during error unwinding / an unexpected close.
-        let _ = self.tx.send(Command::Stop);
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
-        }
+        self.stop(Command::Stop);
         if let Some((store, id)) = self.reader_owner.take() {
             store.lock_books().reader(&store.book_path(&id), false);
         }

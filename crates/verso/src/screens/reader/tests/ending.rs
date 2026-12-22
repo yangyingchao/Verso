@@ -722,6 +722,71 @@ fn an_untitled_book_is_named_by_its_file() {
 }
 
 #[test]
+fn failed_save_requires_confirmation_before_home_or_settings() -> anyhow::Result<()> {
+    use crate::gfx::{Canvas, IconRenderer, TextRenderer};
+    for (route, name, w, h) in [(0, "failed-home", 1236, 1648), (1, "failed-settings", 1648, 1236)] {
+        let (mut r, commands) = end_reader(name, 10, 2, BookState::default());
+        r.screen = Rect::new(0, 0, w, h);
+        let theme = Theme::for_dpi(300);
+        let t = theme.with_reference(crate::ui::layout::ReferenceViewport::new(r.screen));
+        let render = |r: &mut Reader| {
+            let (mut canvas, mut text, mut icons) =
+                (Canvas::new(w as u32, h as u32), TextRenderer::new(), IconRenderer::default());
+            r.recovery_draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &theme, &mut vec![]));
+        };
+        let tap = |r: &mut Reader, cx: &mut EventCx, p| {
+            r.on_gesture(Gesture::Down(p), cx);
+            r.on_gesture(Gesture::Tap(p), cx)
+        };
+        let file = r.store.root().join("books/book.json");
+        let before = std::fs::read(&file)?;
+        let block = file.with_extension("json.tmp");
+        std::fs::create_dir(&block)?;
+        r.save_pending = true;
+        r.after_present();
+        test_cx(&theme, |cx| {
+            if route == 0 {
+                assert!(matches!(r.leave_book(Leave::Home, cx), Action::None));
+            } else {
+                assert!(r.before_settings().is_err());
+            }
+            render(&mut r);
+            let retry = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[1].rect().center();
+            assert!(matches!(tap(&mut r, cx, retry), Action::None));
+            render(&mut r);
+            let state = r.recovery.as_ref().unwrap();
+            let buttons = state.routes.as_ref().unwrap();
+            for button in buttons {
+                assert!(r.screen.contains_rect(&button.hit_rect()));
+                assert!(button.hit_rect().h >= t.px(44.0));
+                assert!(button.hit_rect().bottom() <= state.view.as_ref().unwrap().buttons[0].hit_rect().y);
+            }
+            let destination = buttons[route].rect().center();
+            assert!(matches!(tap(&mut r, cx, destination), Action::None));
+            render(&mut r);
+            let cancel = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[0].rect().center();
+            assert!(matches!(tap(&mut r, cx, cancel), Action::None));
+            assert!(r.unsaved() && r.shown.is_some());
+            render(&mut r);
+            assert!(matches!(tap(&mut r, cx, destination), Action::None));
+            render(&mut r);
+            let confirm = r.recovery.as_ref().unwrap().view.as_ref().unwrap().buttons[1].rect().center();
+            // Even if storage becomes writable, teardown must not silently replay the failed write.
+            std::fs::remove_dir(&block).unwrap();
+            assert!(matches!(tap(&mut r, cx, confirm), Action::Pop));
+            assert_eq!(r.leaving_for_settings(), route == 1);
+            assert!(matches!((route, r.take_leave()), (0, Leave::Home) | (1, Leave::Settings)));
+            assert!(!r.owns_save_recovery() && r.home_reading().is_none());
+        });
+        drop(r);
+        assert_eq!(commands.try_iter().filter(|c| matches!(c, Command::Close)).count(), 1);
+        assert_eq!(std::fs::read(file)?, before);
+        remove_store(name);
+    }
+    Ok(())
+}
+
+#[test]
 fn required_save_recovery_keeps_context_and_retries_the_close_once() -> anyhow::Result<()> {
     let (mut r, commands) = end_reader("required-save-recovery", 10, 2, BookState::default());
     let root = settings_path(&r).parent().unwrap().to_owned();
