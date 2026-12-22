@@ -183,7 +183,17 @@ impl Reader {
         self.jump = 0;
         self.jump_destination = None;
         let forward = (page, part) > (self.target, self.target_part);
-        self.turn_direction = stepping.then_some(if forward { TurnDirection::Forward } else { TurnDirection::Back });
+        // Measure consecutive inputs, not the last animation. Rendering can lag
+        // behind taps, and a skipped step must extend the burst as well.
+        const ANIMATION_IDLE: Duration = Duration::from_millis(750);
+        let isolated =
+            stepping && self.last_step.is_none_or(|last| cx.now.saturating_duration_since(last) >= ANIMATION_IDLE);
+        self.last_step = stepping.then_some(cx.now);
+        self.turn_direction = isolated.then_some(if forward { TurnDirection::Forward } else { TurnDirection::Back });
+        if !isolated {
+            // A cached earlier step may already have requested a wipe this frame.
+            *cx.swipe = None;
+        }
         self.target = page;
         self.target_part = part;
         self.turn_pending = true;

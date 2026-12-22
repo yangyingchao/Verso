@@ -661,10 +661,10 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
     r.refresh.set_every(4);
     place(&mut r, 5);
     let start = Instant::now();
-    let mut seconds = 0;
-    // A second apart, so the periodic flash isn't deferred.
-    let mut turn = |r: &mut Reader, page: usize, stepping: bool| {
-        seconds += 1;
+    let mut now = start;
+    // The first turns are a second apart, so the periodic flash isn't deferred.
+    let mut step = |r: &mut Reader, page: usize, stepping: bool, elapsed| {
+        now += Duration::from_millis(elapsed);
         let cached = Page { images: page == 4, ..(*test_page(1, page)).clone() };
         r.cache.insert(Arc::new(cached), (page, 0));
         let (screen, mut forced, mut swipe) = (r.screen, vec![], None);
@@ -674,7 +674,7 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
             &mut EventCx {
                 theme: &theme,
                 screen,
-                now: start + Duration::from_secs(seconds),
+                now,
                 toast: &mut None,
                 forced: &mut forced,
                 needs_redraw: &mut false,
@@ -685,6 +685,7 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
         );
         (forced.last().map(|u| u.mode), swipe)
     };
+    let mut turn = |r: &mut Reader, page, stepping| step(r, page, stepping, 1000);
     let page = Some(RefreshMode::Page);
     r.settings.page_animation = true;
     assert_eq!(turn(&mut r, 6, true), (page, None), "no capability");
@@ -697,6 +698,13 @@ fn plain_page_turns_ask_for_a_swipe_in_their_direction() {
     assert_eq!(turn(&mut r, 6, true), (page, Some(Back)));
     assert_eq!(turn(&mut r, 4, true), (Some(RefreshMode::Clean), None), "a page with pictures");
     assert_eq!(turn(&mut r, 12, false), (page, None), "a jump");
+    r.refresh.set_every(100);
+    assert_eq!(step(&mut r, 13, true, 1000), (page, Some(Forward)));
+    for (target, ms) in [(14, 200), (15, 300), (16, 550), (15, 600), (16, 749)] {
+        assert_eq!(step(&mut r, target, true, ms), (page, None), "rapid step to {target}");
+        assert_eq!(r.shown.as_ref().unwrap().number, target);
+    }
+    assert_eq!(step(&mut r, 17, true, 750), (page, Some(Forward)));
     remove_store("swipe");
 }
 

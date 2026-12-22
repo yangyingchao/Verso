@@ -311,7 +311,9 @@ fn rtl_swipes_end_sheet_and_wipe_direction() {
     r.layout = LayoutState::Idle { trying: false };
     place(&mut r, 0);
 
-    let send = |r: &mut Reader, g: Gesture| -> Option<TurnDirection> {
+    let mut now = Instant::now();
+    let mut send = |r: &mut Reader, g: Gesture| -> Option<TurnDirection> {
+        now += Duration::from_secs(1);
         let mut swipe = None;
         let mut forced = Vec::new();
         let screen = r.screen;
@@ -320,7 +322,7 @@ fn rtl_swipes_end_sheet_and_wipe_direction() {
             &mut EventCx {
                 theme: &theme,
                 screen,
-                now: Instant::now() + Duration::from_secs(1),
+                now,
                 toast: &mut None,
                 forced: &mut forced,
                 needs_redraw: &mut false,

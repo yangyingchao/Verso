@@ -8,6 +8,8 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
     let theme = Theme::for_dpi(150);
     r.pages = 20;
     r.layout = LayoutState::Idle { trying: false };
+    r.settings.page_animation = true;
+    r.store = r.store.clone().with_page_animation(true);
     r.target = 5;
     r.shown = Some(test_page(1, 5));
     r.cache.insert(test_page(1, 5), (5, 0));
@@ -40,6 +42,7 @@ fn queued_turns_in_one_batch_skip_intermediate_pages() {
         r.receive(Reply::Page(test_page(1, 8)), cx);
         assert_eq!(r.shown.as_ref().unwrap().number, 8);
         assert_eq!(cx.forced.len(), 1);
+        assert!(cx.swipe.is_none(), "a delayed render must not animate the end of a rapid batch");
         // Drain neighbour prefetches queued by display(8).
         let _ = commands.try_iter().count();
     });
