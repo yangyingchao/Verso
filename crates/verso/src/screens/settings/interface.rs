@@ -358,8 +358,7 @@ impl Screen for InterfaceFontScreen {
 
     fn draw(&mut self, original: &mut DrawCx) {
         let t = shell::theme(original.theme, self.screen);
-        let mut hints = vec![];
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
+        let mut cx = original.with_theme(&t);
         cx.fill(self.screen, PAPER);
         self.header.draw(&mut cx);
         if let Some(note) = self.recovery() {

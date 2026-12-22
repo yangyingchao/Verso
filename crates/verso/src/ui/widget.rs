@@ -40,6 +40,12 @@ impl<'a> DrawCx<'a> {
         Self { canvas, text, icons, theme, hints, battery: None }
     }
 
+    /// Reborrow the current frame for controls using local typography.
+    /// Keep widget refresh requests attached to the frame, including nested lists.
+    pub fn with_theme<'b>(&'b mut self, theme: &'b Theme) -> DrawCx<'b> {
+        DrawCx::new(self.canvas, self.text, self.icons, theme, self.hints)
+    }
+
     /// Asks for `mode` wherever `rect` changed in this frame (see `ui::damage`).
     /// Hints are for widget-level `Fast` or `Ui` feedback; stronger modes
     /// (`Page`, `Full`) belong in `EventCx::refresh` so `App::frame` can decide

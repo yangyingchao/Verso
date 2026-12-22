@@ -37,6 +37,9 @@ impl SettingsList {
             .collect();
         Self { header, search, env, screen, rows }
     }
+    fn pressed(&self) -> (bool, bool, Option<usize>) {
+        (self.header.is_pressed(), self.search.is_pressed(), self.rows.iter().position(Button::is_pressed))
+    }
     #[cfg(test)]
     pub(super) fn row_rect(&self, i: usize) -> Rect {
         self.rows[i].rect()
@@ -65,8 +68,7 @@ impl Screen for SettingsList {
     }
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = shell::theme(cx.theme, self.screen);
-        let mut hints = Vec::new();
-        let mut cx = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
+        let mut cx = cx.with_theme(&t);
         self.header.draw(&mut cx);
         self.search.draw(&mut cx);
         for (id, b) in PageId::CATEGORIES.iter().zip(&self.rows) {
@@ -87,7 +89,7 @@ impl Screen for SettingsList {
         serde_json::json!({"screen":"settings-root","rows":PageId::CATEGORIES.iter().zip(&self.rows).map(|(id,b)|serde_json::json!({"id":id.slug(),"label":id.title(),"rect":shell::rect_json(b.rect())})).collect::<Vec<_>>(),"search":shell::rect_json(self.search.rect())})
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
-        cx.redraw();
+        let before = self.pressed();
         if self.header.on_gesture(&g) {
             return Action::Pop;
         }
@@ -98,6 +100,9 @@ impl Screen for SettingsList {
             if b.on_gesture(&g) {
                 return Action::Push(id.open(cx.theme, cx.screen, &self.env));
             }
+        }
+        if self.pressed() != before {
+            cx.redraw();
         }
         Action::None
     }

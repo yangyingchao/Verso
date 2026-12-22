@@ -142,12 +142,10 @@ impl<P: Page> SettingsPage<P> {
     }
 
     /// The page's rows as they are now, and where they go.
-    fn layout(&self, t: &Theme, text: &mut TextRenderer) -> (Vec<Section>, PageLayout) {
-        let sections = self.page.sections();
+    fn legacy_layout(&self, t: &Theme, text: &mut TextRenderer, sections: &[Section]) -> PageLayout {
         let page = &self.page;
         let mut custom = |id, w, text: &mut TextRenderer| page.custom_height(id, w, t, text);
-        let layout = layout::page(t, text, &sections, self.content, self.two_columns, &mut custom);
-        (sections, layout)
+        layout::page(t, text, sections, self.content, self.two_columns, &mut custom)
     }
 
     /// What shows pressed: the back arrow, a row's button or link, and the
@@ -409,26 +407,23 @@ impl<P: Page> Screen for SettingsPage<P> {
     fn draw(&mut self, original: &mut DrawCx) {
         let adapted = shell::theme(original.theme, self.screen);
         let t = if self.header.is_some() { &adapted } else { original.theme };
-        let mut hints = Vec::new();
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, t, &mut hints);
+        let mut cx = original.with_theme(t);
         let cx = &mut cx;
-        // A long title gives way to its short one where it doesn't fit
-        // beside the battery.
         let id = self.page.id();
-        let room = self.top.rect().w - 2 * t.margin - t.target + t.mm(1.0) - t.mm(32.0);
-        let fits = cx.text.width(id.title(), t.title) <= room as f32;
-        self.top.title = if fits { id.title() } else { id.short_title() }.into();
         if let Some(h) = &self.header {
             h.draw(cx);
         } else {
+            // Only the legacy top bar needs a shorter title beside its battery.
+            let room = self.top.rect().w - 2 * t.margin - t.target + t.mm(1.0) - t.mm(32.0);
+            let fits = cx.text.width(id.title(), t.title) <= room as f32;
+            self.top.title = if fits { id.title() } else { id.short_title() }.into();
             self.top.draw(cx);
         }
         self.settings_seen = self.store.settings_saves();
         let key = LaidKey { saves: self.settings_seen, font: cx.text.ui_font_changes(), dpi: t.dpi.to_bits() };
         if self.stale || self.laid.as_ref().is_none_or(|laid| laid.key != key) {
-            let (sections, mut layout) = self.layout(t, cx.text);
-            let mut visible: Vec<_> = (0..layout.rows.len()).collect();
-            if self.header.is_some() {
+            let sections = self.page.sections();
+            let (visible, layout) = if self.header.is_some() {
                 let page = &self.page;
                 let all = layout::editorial(
                     t,
@@ -457,8 +452,11 @@ impl<P: Page> Screen for SettingsPage<P> {
                     self.pages.show_first(n.saturating_sub(1));
                 }
                 let n = self.pages.collection.displayed.saturating_sub(1).min(all.len() - 1);
-                (visible, layout) = all.into_iter().nth(n).unwrap();
-            }
+                all.into_iter().nth(n).unwrap()
+            } else {
+                let layout = self.legacy_layout(t, cx.text, &sections);
+                ((0..layout.rows.len()).collect(), layout)
+            };
             self.placed.clear();
             for (i, (row, placed)) in sections.iter().flat_map(|s| &s.rows).zip(&layout.rows).enumerate() {
                 if !visible.contains(&i) {
@@ -1135,6 +1133,41 @@ pub(super) mod tests {
     /// A press and its release redraw, and so does the search mark going;
     /// touches that change nothing don't.
     #[test]
+    fn scoped_settings_preserve_fast_feedback_and_skip_idle_frames() {
+        use super::super::{list::SettingsList, reading::ReadingPage};
+        use crate::gfx::{Canvas, IconRenderer};
+        use crate::platform::RefreshMode;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let t = Theme::for_dpi(300);
+        for (w, h) in [(1236, 1648), (1648, 1236)] {
+            let screen = Rect::new(0, 0, w, h);
+            let mut root = SettingsList::new(&t, screen, env(&store));
+            let blank = crate::geom::Point::new(1, h - 1);
+            assert!(!redraws(&mut root, &t, screen, Gesture::Down(blank)));
+            assert!(!redraws(&mut root, &t, screen, Gesture::Tap(blank)));
+            let row = root.row_rect(0).center();
+            assert!(redraws(&mut root, &t, screen, Gesture::Down(row)));
+            assert!(redraws(&mut root, &t, screen, Gesture::Cancel(row)));
+            assert!(!redraws(&mut root, &t, screen, Gesture::Move(row)));
+
+            let mut page = SettingsPage::new(&t, screen, store.clone(), ReadingPage::new(env(&store)));
+            let mut canvas = Canvas::new(w as u32, h as u32);
+            let mut text = TextRenderer::new();
+            let mut icons = IconRenderer::default();
+            let mut hints = vec![];
+            page.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+            let target = page.control("tap_zones").center();
+            for (event, fast) in [(Gesture::Down(target), true), (Gesture::Cancel(target), false)] {
+                assert!(redraws(&mut page, &t, screen, event));
+                hints.clear();
+                page.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+                assert_eq!(hints.iter().any(|u| u.mode == RefreshMode::Fast && u.rect.contains(target)), fast);
+            }
+        }
+    }
+
+    #[test]
     fn only_touches_that_change_something_redraw() {
         use super::super::{help::HelpPage, library::LibraryPage};
         use crate::geom::Point;
@@ -1257,7 +1290,8 @@ pub(super) mod tests {
                 }
                 return errors;
             }
-            let (sections, layout) = self.layout(t, &mut text);
+            let sections = self.page.sections();
+            let layout = self.legacy_layout(t, &mut text, &sections);
             let name = self.page.id().title();
             let mut errors = Vec::new();
             let mut fail = |what: String| errors.push(format!("{name} at {}x{}: {what}", screen.w, screen.h));

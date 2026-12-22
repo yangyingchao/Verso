@@ -333,8 +333,7 @@ impl Screen for SettingsSearch {
     }
     fn draw(&mut self, original: &mut DrawCx) {
         let t = super::shell::theme(original.theme, self.screen);
-        let mut hints = vec![];
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
+        let mut cx = original.with_theme(&t);
         self.header.draw(&mut cx);
         let s = self.screen;
         super::shell::draw_search(&self.field, &self.clear, s, &mut cx);
@@ -352,8 +351,7 @@ impl Screen for SettingsSearch {
         let mut result_theme = t.clone();
         result_theme.body = t.body.size(t.px_f32(12.)).weight(crate::gfx::Weight::Medium);
         result_theme.small = t.small.size(t.px_f32(10.)).weight(crate::gfx::Weight::Regular);
-        let mut row_hints = Vec::new();
-        let mut rows_cx = DrawCx::new(cx.canvas, cx.text, cx.icons, &result_theme, &mut row_hints);
+        let mut rows_cx = cx.with_theme(&result_theme);
         for c in &self.columns {
             c.draw_with_rule(&mut rows_cx, crate::ui::theme::RULE);
         }

@@ -163,6 +163,11 @@ impl TopDrawer {
     pub fn open_connections(&mut self) {
         self.dismiss_child();
         self.connections_open = true;
+        // A second touch can arrive in the same batch, before draw measures
+        // with the actual interface font. Keep immediate targets available.
+        if self.connections_measured_font.is_none() {
+            self.place_connections(&Theme::for_dpi(300).with_reference(ReferenceViewport::new(self.screen)));
+        }
     }
 
     pub(super) fn transfer_available(&self) -> bool {
@@ -332,7 +337,11 @@ impl TopDrawer {
 
     fn place_connections(&mut self, t: &Theme) {
         self.connections_measured_font = None;
-        self.place_connections_measured(t, &mut crate::gfx::TextRenderer::new());
+        // Capability projection and background probes can relayout the parent
+        // many times. Don't load fonts or shape text for an invisible child.
+        if self.connections_open {
+            self.place_connections_measured(t, &mut crate::gfx::TextRenderer::new());
+        }
     }
 
     pub(super) fn place_connections_measured(&mut self, t: &Theme, text: &mut crate::gfx::TextRenderer) {

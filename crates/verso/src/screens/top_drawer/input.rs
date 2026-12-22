@@ -118,7 +118,7 @@ impl TopDrawer {
         let net = &self.press_net.take().unwrap_or_else(|| self.net.clone());
         match tile {
             Tile::Connections => {
-                self.connections_open = true;
+                self.open_connections();
                 None
             }
             Tile::Wifi => net.connection_action(Connection::Wifi),

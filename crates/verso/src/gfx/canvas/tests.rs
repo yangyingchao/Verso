@@ -187,6 +187,9 @@ fn stroke_rounded_rect_matches_full_tiny_skia_pixel_for_pixel() {
         (400, 500, Rect::new(10, 10, 120, 120), 18.0, 0.75, 0), // fractional hairline width
         (400, 500, Rect::new(10, 10, 120, 120), 18.0, 3.5, 0), // fractional width
         (400, 500, Rect::new(500, 500, 100, 100), 18.0, 4.0, 0), // completely off-screen
+        (1236, 1648, Rect::new(54, 417, 360, 192), 10.3, 1236. / 360., 0),
+        (1648, 1236, Rect::new(715, 43, 904, 1100), 10.3, 5.15, 17),
+        (400, 500, Rect::new(-12, 40, 310, 180), 12.1, 3.43, 75),
         // Full Kindle screen coordinates (tests large y/x translations)
         (1272, 1696, Rect::new(59, 609, 257, 365), 18.0, 4.0, 0),
         (1272, 1696, Rect::new(59, 1010, 257, 365), 18.0, 8.0, 0),

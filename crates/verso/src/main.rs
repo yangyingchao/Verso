@@ -600,6 +600,8 @@ fn run() -> Result<i32> {
     let mut perf = perf::SessionPerf::default();
     // When the last finger lifted: a page turn is timed from there.
     let mut last_release: Option<Instant> = None;
+    // Only attribute an immediate presentation to the last gesture in its input batch.
+    let mut tap_release: Option<Instant> = None;
     let mut watch = frame_watch::FrameWatch::new(platform::SHARED_SCREEN);
     let mut shown_screen = "";
 
@@ -619,6 +621,7 @@ fn run() -> Result<i32> {
                 app.seed_held(platform.held_orientation());
             }
         }
+        let tap = tap_release.take();
         let frame_started = Instant::now();
         let updates = app.frame();
         let frame_us = frame_started.elapsed().as_micros();
@@ -641,6 +644,9 @@ fn run() -> Result<i32> {
             }
             watch.presented(&updates, t);
             let screen = app.screen_name();
+            if let Some(release) = tap {
+                perf.tap_frame(screen, frame_started.saturating_duration_since(release), frame_us, present_us);
+            }
             if screen != shown_screen {
                 log::info!("screen: {screen}");
                 shown_screen = screen;
@@ -794,6 +800,7 @@ fn run() -> Result<i32> {
                     }
                     if let Some(g) = gestures.on_touch(&t) {
                         log::debug!("{g:?}");
+                        tap_release = matches!(g, ui::gesture::Gesture::Tap(_)).then_some(t.time);
                         app.on_gesture(g);
                         // A release after a missed timer classifies as a
                         // long press; deliver its release in this same batch.
@@ -809,6 +816,7 @@ fn run() -> Result<i32> {
                     let sleeping = std::time::Instant::now();
                     perf.sleep();
                     watch.sleep();
+                    tap_release = None;
                     app.finish_batch();
                     gestures.reset();
                     app.on_sleep();
@@ -909,6 +917,9 @@ fn run() -> Result<i32> {
         update::mark_started();
     }
     log::info!("{}", perf.summary(perf::peak_rss_kib(), platform.failed_refreshes()));
+    for line in perf.tap_summaries() {
+        log::info!("{line}");
+    }
     let code = app.exit_code();
     // Screens let go of Wi-Fi as they close; a switch that starts still finishes.
     drop(app);

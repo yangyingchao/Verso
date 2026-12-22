@@ -473,7 +473,7 @@ impl Canvas {
         let Some(path) = rounded_path(inner, rad) else { return };
         let stroke = Stroke { width, ..Stroke::default() };
         if !integer_width {
-            self.draw_path(&path, Some(&stroke), gray);
+            self.draw_path_with_rim(&path, Some(&stroke), gray, (rad + width).ceil() as usize + 3);
             return;
         }
         // Integer-width outlines (rounded, or square 1 px hairlines and small
@@ -489,7 +489,7 @@ impl Canvas {
         let bottom_start = ((inner.bottom() - rad - half - 2.0).floor() as i32).clamp(area.y, area.bottom());
         // Rows only: see `corner_cells`.
         let Some(cells) = self.corner_cells(false, bounds, area, (top_end, bottom_start), (0, 0)) else {
-            self.draw_path(&path, Some(&stroke), gray);
+            self.draw_path_with_rim(&path, Some(&stroke), gray, (rad + width).ceil() as usize + 3);
             return;
         };
         // tiny-skia routes width <= 1.0 through its hairline rasterizer, so
@@ -565,7 +565,7 @@ impl Canvas {
                 continue;
             }
             if corner {
-                self.rasterize_path(cell, path, stroke, &paint);
+                self.rasterize_path(cell, path, stroke, &paint, 0);
             } else {
                 for part in solid.iter().filter_map(|s| s.intersect(&cell)) {
                     self.fill_rect(part, gray);
@@ -591,7 +591,7 @@ impl Canvas {
         let Some(path) = rounded_path(inner, rad) else { return };
         let Some(dash) = tiny_skia::StrokeDash::new(vec![dash.max(1.0), dash.max(1.0)], 0.0) else { return };
         let stroke = Stroke { width, dash: Some(dash), ..Stroke::default() };
-        self.draw_path(&path, Some(&stroke), gray);
+        self.draw_path_with_rim(&path, Some(&stroke), gray, (rad + width).ceil() as usize + 3);
     }
 
     pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, gray: u8) {
@@ -622,6 +622,14 @@ impl Canvas {
     /// Seed shape-sized RGBA surfaces with the opaque destination before using
     /// the existing rasterizer, preserving antialiasing and blend rounding.
     fn draw_path(&mut self, path: &Path, stroke: Option<&Stroke>, gray: u8) {
+        self.draw_path_with_rim(path, stroke, gray, 0);
+    }
+
+    // For a rounded outline the center cannot be painted. Keep the original
+    // tiny-skia surface and transform (even fractional widths and dashes),
+    // but only convert the rim between Gray8 and RGBA. Allow the full corner
+    // radius, stroke, rasterizer margin and rounding on both sides.
+    fn draw_path_with_rim(&mut self, path: &Path, stroke: Option<&Stroke>, gray: u8, rim: usize) {
         let b = path.bounds();
         let outset = stroke.map_or(1.0, |s| s.width / 2.0 + 1.0);
         let x = (b.left() - outset).floor() as i32;
@@ -634,16 +642,11 @@ impl Canvas {
         // through rounding. (`fill_rounded_rect` fills its straight middle
         // itself and only comes here when there is none.)
         let paint = paint(gray);
-        if let Pixels::Rgba(_) = self.pixels {
-            // Nothing to copy: tiny-skia draws straight into the rows.
-            self.rasterize_path(area, path, stroke, &paint);
-            return;
-        }
-        self.rasterize_path(area, path, stroke, &paint);
+        self.rasterize_path(area, path, stroke, &paint, if area == bounds { rim } else { 0 });
         self.trim_shape_rgba();
     }
 
-    fn rasterize_path(&mut self, area: Rect, path: &Path, stroke: Option<&Stroke>, paint: &Paint<'_>) {
+    fn rasterize_path(&mut self, area: Rect, path: &Path, stroke: Option<&Stroke>, paint: &Paint<'_>, rim: usize) {
         if area.w <= 0 || area.h <= 0 {
             return;
         }
@@ -665,13 +668,22 @@ impl Canvas {
         let band_width = area.w as usize;
         let height = area.h as usize;
         let size = band_width * height * 4;
-        // Sized up front, then seeded from the canvas rows.
-        self.shape_rgba.clear();
+        let spans = |row: usize| {
+            if rim > 0 && rim < band_width / 2 && row >= rim && row + rim < height {
+                [0..rim, band_width - rim..band_width]
+            } else {
+                [0..band_width, 0..0]
+            }
+        };
         self.shape_rgba.resize(size, 255);
         for (row, dst) in self.shape_rgba.chunks_exact_mut(band_width * 4).enumerate() {
             let offset = (area.y as usize + row) * self.width as usize + area.x as usize;
-            for (px, &g) in dst.as_chunks_mut::<4>().0.iter_mut().zip(&gray[offset..offset + band_width]) {
-                *px = [g, g, g, 255];
+            let line = &gray[offset..offset + band_width];
+            let pixels = dst.as_chunks_mut::<4>().0;
+            for span in spans(row) {
+                for (px, &g) in pixels[span.clone()].iter_mut().zip(&line[span]) {
+                    *px = [g, g, g, 255];
+                }
             }
         }
         let pixels = &mut self.shape_rgba[..];
@@ -684,8 +696,12 @@ impl Canvas {
         }
         for (row, src) in pixels.chunks_exact(band_width * 4).enumerate() {
             let offset = (area.y as usize + row) * self.width as usize + area.x as usize;
-            for (out, px) in gray[offset..offset + band_width].iter_mut().zip(src.as_chunks::<4>().0) {
-                *out = px[0];
+            let line = &mut gray[offset..offset + band_width];
+            let pixels = src.as_chunks::<4>().0;
+            for span in spans(row) {
+                for (out, px) in line[span.clone()].iter_mut().zip(&pixels[span]) {
+                    *out = px[0];
+                }
             }
         }
     }

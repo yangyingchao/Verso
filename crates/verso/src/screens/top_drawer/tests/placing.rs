@@ -337,7 +337,8 @@ fn dark_palette_keeps_contrast_and_pending_reversal_owned_by_native_controls() {
     state.bluetooth = Some(true);
     state.bluetooth_pending = Some(false);
     d.set_net(&base, state, Instant::now());
-    d.connections_open = true;
+    assert!(d.connections.rows.is_empty(), "network updates must not measure the unopened child");
+    d.open_connections();
     let toggle = &d.connections.rows.iter().find(|(c, _, _)| *c == Connection::Bluetooth).unwrap().2;
     let point = Point::new(toggle.rect().x + t.px(6.), toggle.rect().center().y);
     assert!(toggle.on && toggle.enabled);

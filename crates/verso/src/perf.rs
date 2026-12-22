@@ -17,6 +17,8 @@ pub struct SessionPerf {
     /// Microseconds.
     turns: Vec<u32>,
     sleeps: u32,
+    // First 512 immediate tap frames per destination group. No coordinates or content.
+    tap_frames: [Vec<[u32; 3]>; 2],
 }
 
 impl SessionPerf {
@@ -28,6 +30,39 @@ impl SessionPerf {
         if self.turns.len() < MAX_TURNS {
             self.turns.push(elapsed.as_micros().min(u32::MAX as u128) as u32);
         }
+    }
+
+    /// Time to the display request returning, not optical completion.
+    /// No I/O on the input path. Percentiles are computed only on clean exit.
+    pub fn tap_frame(&mut self, screen: &str, before_draw: Duration, draw_us: u128, present_us: u128) {
+        let group = match screen {
+            "TopDrawer" => 0,
+            "Settings" | "Settings search" => 1,
+            _ if crate::screens::settings::PageId::ALL.iter().any(|p| p.title() == screen) => 1,
+            _ => return,
+        };
+        let frames = &mut self.tap_frames[group];
+        if frames.len() < 512 {
+            let total = before_draw.as_micros().saturating_add(draw_us).saturating_add(present_us);
+            frames.push([total, draw_us, present_us].map(|us| us.min(u32::MAX as u128) as u32));
+        }
+    }
+
+    pub fn tap_summaries(&self) -> impl Iterator<Item = String> + '_ {
+        ["drawer", "settings"].into_iter().zip(&self.tap_frames).filter_map(|(group, frames)| {
+            if frames.is_empty() {
+                return None;
+            }
+            let [total, draw, present] = [0, 1, 2].map(|i| {
+                let mut times: Vec<_> = frames.iter().map(|sample| sample[i]).collect();
+                times.sort_unstable();
+                times
+            });
+            Some(format!(
+                "ui_tap: target={group} frames={} request_median_us={:.0} request_p95_us={} draw_median_us={:.0} present_median_us={:.0}",
+                frames.len(), median(&total)?, nearest_rank(&total, 0.95)?, median(&draw)?, median(&present)?
+            ))
+        })
     }
 
     pub fn sleep(&mut self) {
@@ -114,6 +149,23 @@ mod tests {
         let mut one = SessionPerf::default();
         one.page_turn(Duration::from_micros(22_070));
         assert!(one.summary(None, 0).contains("page_turns=1 turn_median_ms=22.1 turn_p95_ms=22.1"));
+    }
+
+    #[test]
+    fn tap_frames_are_bounded_and_separate_draw_from_display_submission() {
+        let mut p = SessionPerf::default();
+        p.tap_frame("Reader", Duration::ZERO, 3, 5);
+        assert_eq!(p.tap_summaries().count(), 0);
+        p.tap_frame("TopDrawer", Duration::from_micros(100), 20, 4);
+        for _ in 0..550 {
+            p.tap_frame("Reading", Duration::ZERO, 12, 10);
+        }
+        let lines: Vec<_> = p.tap_summaries().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains(
+            "target=drawer frames=1 request_median_us=124 request_p95_us=124 draw_median_us=20 present_median_us=4"
+        ));
+        assert!(lines[1].contains("target=settings frames=512 request_median_us=22"));
     }
 
     #[test]

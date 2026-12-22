@@ -292,8 +292,7 @@ impl Screen for LibraryManagement {
     }
     fn draw(&mut self, original: &mut DrawCx) {
         let t = self.theme(original.theme);
-        let mut hints = Vec::new();
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
+        let mut cx = original.with_theme(&t);
         self.top.draw(&mut cx);
         self.back.draw(&mut cx);
         cx.hline(self.screen.y + t.px(44.), self.screen.x, self.screen.right(), t.hairline, DIVIDER);
