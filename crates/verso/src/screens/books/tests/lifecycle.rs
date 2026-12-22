@@ -906,7 +906,7 @@ fn a_missing_library_folder_offers_choose_folders_until_it_returns() -> anyhow::
     let toasts = wait_while(&mut books, &t, screen, |b| {
         b.scanning || b.working || b.home_message() != Some(HomeMessage::FolderMissing)
     });
-    assert_eq!(toasts, ["Library scan needs attention. Open Library options → Scan diagnostics."]);
+    assert!(toasts.is_empty(), "the inline missing-folder action stays unobstructed");
     assert!(books.errors.contains(&format!("Can't find the library folder {}", library.display())));
     assert_eq!(books.missing_roots, std::slice::from_ref(&library));
     with_cx(&t, screen, |cx| books.open_library(cx));

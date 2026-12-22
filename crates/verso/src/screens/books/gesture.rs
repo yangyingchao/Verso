@@ -138,6 +138,9 @@ impl Books {
             return Action::Push(Box::new(stats));
         }
         let message = if self.is_home() && self.selection.is_none() { self.home_message() } else { None };
+        if message.is_some() {
+            self.place_home_prompt(cx.theme);
+        }
         let no_books = message == Some(HomeMessage::NoBooks);
         self.home_view.open_library.enabled = message == Some(HomeMessage::OpenLibrary);
         if self.home_view.open_library.on_gesture(g) {

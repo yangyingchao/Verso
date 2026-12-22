@@ -39,7 +39,7 @@ const PRESETS: [Preset; 3] = [Preset::BookOrbit, Preset::Koreader, Preset::Other
 const PRESET_NAMES: [&str; 3] = ["BookOrbit", "KOReader", "Other"];
 
 /// Under the Sync row while Off.
-const OFF_NOTE: &str = "Pick up where you left off on a phone, a web reader or another e-reader, through a BookOrbit or KOReader sync server.";
+const OFF_NOTE: &str = "Set up a server to sync reading positions.";
 
 /// Capability inspection never creates a service or network demand.
 fn transport_available(store: &Store) -> bool {
@@ -147,7 +147,16 @@ impl Asking {
     }
 }
 
+#[derive(PartialEq)]
+enum Inspection {
+    Idle,
+    Reading,
+    Reviewed,
+    Failed,
+}
+
 pub(super) struct ProgressSyncPage {
+    inspection: Inspection,
     env: Env,
     /// *Sync now*, until its answer comes.
     asking: Asking,
@@ -171,6 +180,7 @@ impl ProgressSyncPage {
         Self {
             env: env.clone(),
             asking,
+            inspection: Inspection::Idle,
             testing: Asking::new(&env, Ask::Check),
             feedback: None,
             history: None,
@@ -260,16 +270,18 @@ impl Page for ProgressSyncPage {
                     && self.testing.id.is_none()
                     && self.asking.id.is_none(),
             )
-            .note(if self.testing.id.is_some() {
+            .note(if !transport_available(&self.env.store) {
+                UNAVAILABLE_REASON.to_owned()
+            } else if !sync.has_login() {
+                "Save a complete server profile first.".to_owned()
+            } else if self.testing.id.is_some() {
                 "Testing…".to_owned()
             } else {
                 self.feedback
                     .as_ref()
                     .filter(|(authorization, _)| authorization.current())
                     .map(|(_, text)| text.clone())
-                    .unwrap_or_else(|| {
-                        "Uses the saved profile. Does not enable Sync or upload reading progress.".into()
-                    })
+                    .unwrap_or_else(|| "Tests the saved profile without enabling sync or sending progress.".into())
             });
         let actions = Row::link("actions", "Sync now")
             .service_icon(crate::gfx::Icon::Sync)
@@ -284,7 +296,14 @@ impl Page for ProgressSyncPage {
                 Section::new(vec![test, actions]),
             ]
         } else {
-            vec![Section::new(vec![sync_row.note(OFF_NOTE)]), Section::new(vec![server, options, test])]
+            vec![
+                Section::new(vec![sync_row.note(if sync.has_login() {
+                    "Sync is off. Your profile is saved."
+                } else {
+                    OFF_NOTE
+                })]),
+                Section::new(vec![server, options, test]),
+            ]
         };
         if self.asking.id.is_some() || self.testing.id.is_some() {
             sections.push(Section::new(vec![
@@ -292,18 +311,50 @@ impl Page for ProgressSyncPage {
                     .note("Completed uploads remain completed; unsent positions are retained."),
             ]));
         }
-        sections.push(Section::new(vec![
-            Row::link("inspect_retained", "Review retained data")
-                .note("Read local queue information without connecting to a server."),
-        ]));
-        if let Some(service) = self.env.store.sync_started() {
+        let queue = self.env.store.sync_started().map(|service| {
             let mut q = service.queue_summary();
-            if q.account != sync.account_fingerprint() {
+            // An unowned pending record is already counted in legacy_records.
+            if q.account.is_empty() {
+                q.pending = 0;
+            } else if q.account != sync.account_fingerprint() {
                 q.retained_accounts += q.pending;
                 q.pending = 0;
             }
+            q
+        });
+        let counts = |q: &crate::sync::service::QueueSummary| {
+            format!(
+                "Pending {} · Other accounts {} · Unknown owner {}",
+                q.pending, q.retained_accounts, q.legacy_records
+            )
+        };
+        let result = match self.inspection {
+            Inspection::Idle => "On this device only.".to_owned(),
+            Inspection::Reading => "Reading saved positions…".to_owned(),
+            Inspection::Failed => "Couldn’t start the review. Try again.".to_owned(),
+            Inspection::Reviewed => match &queue {
+                Some(q) if q.durable => {
+                    if q.pending + q.retained_accounts + q.legacy_records == 0 {
+                        "No queued positions on this device.".to_owned()
+                    } else {
+                        counts(q)
+                    }
+                }
+                _ => "Couldn’t verify saved positions. Try again.".to_owned(),
+            },
+        };
+        sections.push(Section::new(vec![
+            Row::link("inspect_retained", "Review saved positions")
+                .keywords(&["retained", "queue"])
+                .enabled(self.inspection != Inspection::Reading)
+                .note(result),
+        ]));
+        if let Some(q) = queue {
             if q.legacy_records > 0 && !sync.on && self.env.open_book.is_some() {
-                sections.push(Section::new(vec![Row::link("recover_local","Review retained positions for the open book").note("Ownership is unknown. Opens a local Reader decision with Sync Off; no queue is deleted, reassigned or uploaded. Return to the Reader after choosing this action.")]));
+                sections.push(Section::new(vec![
+                    Row::link("recover_local", "Review positions for the open book")
+                        .note("Unknown owner. Return to Reader to review locally with Sync off. Nothing is deleted, reassigned or uploaded."),
+                ]));
             }
             if q.pending > 0 && !q.durable {
                 sections.push(Section::new(vec![Row::text(
@@ -311,12 +362,24 @@ impl Page for ProgressSyncPage {
                     "Pending progress is not checkpointed. Sending waits for a successful Sync storage save.",
                 )]));
             }
-            if q.pending > 0 || q.retained_accounts > 0 || q.legacy_records > 0 {
-                sections.push(Section::labelled("Pending and recovery",vec![
-                    Row::text("queue",format!("Pending: {} · Retained for other accounts: {} · Legacy: {}",q.pending,q.retained_accounts,q.legacy_records)),
-                    Row::text("queue_recovery","Choose the exact previous server and account to resume its retained queue. Legacy ownership is unknown. Turn Sync Off, open the affected book, then choose Review retained data and review its positions locally. Original anchors remain unchanged; USB/offline review of sync-state.json is also available."),
-                    Row::text("fresh_history","An explicitly approved historical sync reads current saved local positions. It does not recover, reassign or delete the retained legacy records."),
-                ]));
+            let mut recovery = Vec::new();
+            if (self.inspection != Inspection::Reviewed || !q.durable)
+                && (q.pending > 0 || q.retained_accounts > 0 || q.legacy_records > 0)
+            {
+                recovery.push(Row::text("queue", counts(&q)));
+            }
+            if q.retained_accounts > 0 {
+                recovery
+                    .push(Row::text("queue_recovery", "Choose the same server and account to resume its saved queue."));
+            }
+            if q.legacy_records > 0 {
+                recovery.push(Row::text("legacy_recovery",
+                    "For positions with unknown owners, turn Sync off, open the book and return here to review it locally. Originals stay unchanged. You can also review sync-state.json offline over USB."));
+                recovery.push(Row::text("fresh_history",
+                    "Approved history sync reads current saved positions. It cannot recover, reassign or delete these records."));
+            }
+            if !recovery.is_empty() {
+                sections.push(Section::labelled("Pending and recovery", recovery));
             }
         }
         if self.env.store.sync_started().and_then(|s| s.redirect_challenge()).is_some() {
@@ -324,10 +387,6 @@ impl Page for ProgressSyncPage {
                 Row::link("redirect", "Review redirect destination")
                     .note("No Sync credentials have been sent to the untrusted destination."),
             ]));
-        }
-        if self.env.store.sync_started().is_some_and(|s| s.inspecting_retained()) {
-            sections
-                .insert(0, Section::new(vec![Row::text("inspecting_retained", "Reading retained queue information…")]));
         }
         if self.trusting.is_some() {
             sections.insert(0, Section::new(vec![Row::text("trust_saving", "Saving redirect trust…")]));
@@ -367,12 +426,13 @@ impl Page for ProgressSyncPage {
                 save(store, cx, "progress sync", |s| s.progress_sync.send = DIRECTIONS[i]);
             }
             ("actions", RowEvent::Tap) if self.can_sync() => self.asking.ask(&self.env, cx),
-            ("inspect_retained", RowEvent::Tap) => {
+            ("inspect_retained", RowEvent::Tap) if self.inspection != Inspection::Reading => {
                 store.sync().set_waker(self.env.waker.clone());
-                if !store.sync().send(crate::sync::service::Job::InspectRetained) {
-                    cx.toast("Couldn’t start reading retained queue information", None);
-                }
-
+                self.inspection = if store.sync().send(crate::sync::service::Job::InspectRetained) {
+                    Inspection::Reading
+                } else {
+                    Inspection::Failed
+                };
                 cx.redraw();
             }
             ("recover_local", RowEvent::Tap) if !store.settings().progress_sync.on => {
@@ -434,6 +494,12 @@ impl Page for ProgressSyncPage {
 
     /// Takes the answer to the sync sent, and no one else's.
     fn on_background(&mut self, cx: &mut EventCx) {
+        if self.inspection == Inspection::Reading
+            && !self.env.store.sync_started().is_some_and(|s| s.inspecting_retained())
+        {
+            self.inspection = Inspection::Reviewed;
+            cx.redraw();
+        }
         if let Some(rx) = &self.trusting {
             match rx.try_recv() {
                 Ok(result) => {
@@ -665,7 +731,7 @@ impl Page for ProgressSyncPage {
         self.owns_save_recovery()
     }
     fn busy(&self) -> bool {
-        self.env.store.sync_started().is_some_and(|s| s.inspecting_retained())
+        self.inspection == Inspection::Reading
             || self.trusting.is_some()
             || self.asking.id.is_some()
             || self.testing.id.is_some()

@@ -151,15 +151,38 @@ impl<P: Page> SettingsPage<P> {
             let layout = super::about::layout(t, self.content, self.two_columns);
             return vec![((0..layout.rows.len()).collect(), layout)];
         }
-        layout::editorial(
+        // Keep the profile action on every page, just above the bottom pager.
+        // Only the fields scroll, including on the HTTP warning and recovery paths.
+        let pin_profile = self.page.id() == PageId::SyncServer;
+        let mut area = self.content;
+        let fields = if pin_profile {
+            let (action, fields) = sections.split_last().expect("profile action");
+            debug_assert_eq!(action.rows[0].id, "save_profile");
+            area.h -= t.px(60.);
+            fields
+        } else {
+            sections
+        };
+        let mut pages = layout::editorial(
             t,
             text,
-            sections,
-            self.content,
+            fields,
+            area,
             self.page.id().inline_guidance(),
             self.page.id().compact_groups(),
             &mut |id, w, text| self.page.custom_height(id, w, t, text),
-        )
+        );
+        if pin_profile {
+            let bottom = self.content.bottom() - if pages.len() > 1 { t.px(44.) } else { 0 };
+            let rect = Rect::new(area.x, bottom - t.px(52.), area.w, t.px(44.));
+            let (control, rest) = rect.split_right(t.px(128.));
+            let note = Rect { w: rest.w - t.px(10.), ..rest };
+            for (visible, layout) in &mut pages {
+                visible.push(layout.rows.len());
+                layout.rows.push(Placed { rect, control, note, ..Default::default() });
+            }
+        }
+        pages
     }
 
     fn legacy_layout(&self, t: &Theme, text: &mut TextRenderer, sections: &[Section]) -> PageLayout {
@@ -291,7 +314,9 @@ fn update(widget: Option<Widget>, row: &Row, placed: &Placed, t: &Theme, referen
         (&Kind::Button { kind }, widget) => {
             let mut button = match widget {
                 Some(Widget::Button(button)) => button,
-                _ if reference && row.id == "refresh" => Button::control(row.label.clone(), kind),
+                _ if reference && matches!(row.id, "refresh" | "save_profile") => {
+                    Button::control(row.label.clone(), kind)
+                }
                 _ => Button::new(row.label.clone(), kind),
             };
             (button.kind, button.enabled) = (kind, row.enabled);
@@ -812,6 +837,37 @@ pub(super) mod tests {
             (Canvas::new(screen.w as u32, screen.h as u32), TextRenderer::new(), IconRenderer::default());
         s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
         canvas
+    }
+
+    #[test]
+    fn server_action_clears_recovery_rows_and_pager_on_every_landscape_page() {
+        use super::super::progress_sync::SyncServerPage;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        store
+            .update_settings(|s| {
+                s.progress_sync.address = "http://sync.example.lan".into();
+                s.progress_sync.username = "test-user".into();
+                s.progress_sync.key = crate::sync::password_key("synthetic-password");
+            })
+            .unwrap();
+        let screen = Rect::new(0, 0, 800, 600);
+        let t = Theme::for_dpi(167);
+        let adapted = shell::theme(&t, screen);
+        let mut page = SettingsPage::new(&t, screen, store.clone(), SyncServerPage::new(screen, env(&store)));
+        draw(&mut page, &t, screen);
+        let count = page.pages.collection.bounds.available();
+        assert!(count > 1);
+        let save = page.control("save_profile");
+        assert!(save.bottom() <= page.content.bottom() - adapted.px(44.));
+        for n in 1..=count {
+            page.restore_page(n);
+            draw(&mut page, &t, screen);
+            let (&(id, action), fields) = page.placed.split_last().unwrap();
+            assert_eq!(id, "save_profile");
+            assert_eq!(action.control, save);
+            assert!(!fields.is_empty() && fields.iter().all(|(_, p)| p.rect.bottom() <= save.y));
+        }
     }
 
     #[test]

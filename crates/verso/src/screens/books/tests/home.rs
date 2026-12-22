@@ -180,13 +180,17 @@ fn home_empty_and_partial_states_anchor_library_card() -> anyhow::Result<()> {
     });
     // No books: both ways to get some. Choose folders opens Settings'
     // Library page alone, so Back comes back here.
+    books.place_home_prompt(&t);
     let transfer = books.home_view.transfer.rect();
     assert!(transfer.y > t.top_bar && transfer.bottom() < books.home_view.notice_rect.y);
     with_cx(&t, screen, |cx| {
         books.on_gesture(Gesture::Down(transfer.center()), cx);
-        assert!(matches!(books.on_gesture(Gesture::Tap(transfer.center()), cx), Action::Push(_)));
+        assert!(matches!(books.on_gesture(Gesture::Tap(transfer.center()), cx), Action::OpenTransfer));
     });
     let folders = books.home_view.folders.rect();
+    assert!(books.home_view.prompt.bottom() < transfer.y && transfer.bottom() < folders.y);
+    let mid = (books.home_view.prompt.y + folders.bottom()) / 2;
+    assert!((mid - books.home_view.first_use_body.center().y).abs() <= 1);
     assert!(folders.y > t.top_bar && folders.bottom() < books.home_view.notice_rect.y);
     with_cx(&t, screen, |cx| {
         books.on_gesture(Gesture::Down(folders.center()), cx);

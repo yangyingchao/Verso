@@ -6,11 +6,11 @@ use super::*;
 
 /// What Library says in place of books when library folders are missing.
 pub(super) fn missing_message(missing: &[PathBuf]) -> String {
-    let paths = missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ");
-    let (folder, it, back) = if missing.len() == 1 { ("folder", "It", "it's") } else { ("folders", "They", "they're") };
-    format!(
-        "Verso can't find the library {folder} {paths}. {it} may have been renamed, moved or deleted.\nChoose your folders again, or tap Refresh if {back} back."
-    )
+    if missing.len() == 1 {
+        "Library folder not found.".into()
+    } else {
+        format!("{} library folders not found.", missing.len())
+    }
 }
 
 /// Smart folder/book count omitting zero parts:

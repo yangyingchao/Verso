@@ -164,7 +164,10 @@ impl BooksTab {
             }
         }
         let books = h.books(self.filter);
-        cx.line(&format!("{} books", books.len()), sans(t, 11., Weight::Regular).gray(INK2), toolbar, HAlign::Right);
+        if !books.is_empty() {
+            let count = if books.len() == 1 { "1 book".to_owned() } else { format!("{} books", books.len()) };
+            cx.line(&count, sans(t, 11., Weight::Regular).gray(INK2), toolbar, HAlign::Right);
+        }
         let list = Rect::new(area.x, toolbar.bottom(), area.w, area.bottom() - toolbar.bottom());
         let heights = books.iter().map(|b| self.row_height(cx, b, list.w, wide)).collect();
         self.pages.layout(list, heights, if self.filter == Filter::All { 0 } else { 1 }, t);
@@ -173,7 +176,12 @@ impl BooksTab {
         }
         if books.is_empty() {
             cx.line(
-                if self.filter == Filter::All { "No books read yet." } else { "No books finished yet." },
+                match (h.provenance.health == Health::Complete, self.filter == Filter::All) {
+                    (false, true) => "No books in the available history.",
+                    (false, false) => "No finished books in the available history.",
+                    (true, true) => "No books read yet.",
+                    (true, false) => "No books finished yet.",
+                },
                 sans(t, 12., Weight::Regular).gray(INK2),
                 Rect { h: t.px(60.), ..list },
                 HAlign::Center,

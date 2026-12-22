@@ -54,7 +54,7 @@ fn note<P: Page>(page: &SettingsPage<P>, id: RowId) -> Option<String> {
     sections.iter().flat_map(|s| &s.rows).find(|r| r.id == id).and_then(|r| r.note.clone())
 }
 
-/// Types `text` into the open panel and presses the keyboard's Save; the toast.
+/// Types `text` into the open panel and presses the keyboard's Done; the toast.
 fn type_and_save(page: &mut SettingsPage<SyncServerPage>, t: &Theme, screen: Rect, text: &str) -> Option<String> {
     let mut redraw = false;
     with_cx(t, screen, &mut redraw, |cx| {
@@ -90,7 +90,7 @@ fn profile_drafts_are_obscured_cancelable_and_saved_as_one_transaction() {
     assert!(page.page.has_overlay());
     type_and_save(&mut page, &t, screen, " http://sync.example.lan:3000 ");
     assert!(store.settings().progress_sync.address.is_empty());
-    assert_eq!(save_profile(&mut page, &t, screen).as_deref(), Some("Profile saved. Stored, not verified."));
+    assert_eq!(save_profile(&mut page, &t, screen).as_deref(), Some("Profile saved."));
     assert_eq!(store.settings().progress_sync.address, "http://sync.example.lan:3000");
     assert_eq!(store.settings().progress_sync.key, crate::sync::password_key("synthetic-password"));
     assert!(!std::fs::read_to_string(store.root().join("settings.json")).unwrap().contains("synthetic-password"));
@@ -254,6 +254,7 @@ fn sync_options_save_each_field_and_summarize() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::at(dir.path().join("data"));
     let (t, screen, mut page) = options_page(&store);
+    assert!(page.row_ids().contains(&"sync_off"));
     assert_eq!(PageId::ProgressSyncOptions.summary(&store), "Default");
     assert!(note(&page, "check_on_wake").is_none());
 
@@ -426,4 +427,88 @@ fn sleeping_invalidates_the_exact_history_decision_before_another_account_is_rev
     let captured = host.page.history_view.as_ref().unwrap().capture();
     assert!(captured["message"].as_str().unwrap().contains("reviewed-account-B"));
     assert!(!captured["message"].as_str().unwrap().contains("reviewed-account-A"));
+}
+
+#[test]
+fn inspect_positions_reports_verified_empty_or_unreadable_without_enabling_sync() {
+    for broken in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("data"));
+        let file = store.root().join("sync-state.json");
+        if broken {
+            std::fs::create_dir_all(store.root()).unwrap();
+            std::fs::write(&file, b"{").unwrap();
+        }
+        let (t, screen, mut page) = page(&store);
+        assert!(!enabled(&page, "test"));
+        assert_eq!(note(&page, "inspect_retained").as_deref(), Some("On this device only."));
+        let review = page.control("inspect_retained");
+        tap(&mut page, &t, screen, review);
+        assert!(!enabled(&page, "inspect_retained"));
+        settle(&mut page, &t, screen);
+        draw(&mut page, &t, screen);
+        assert!(enabled(&page, "inspect_retained"));
+        let expected = if broken {
+            "Couldn’t verify saved positions. Try again."
+        } else {
+            "No queued positions on this device."
+        };
+        assert_eq!(note(&page, "inspect_retained").as_deref(), Some(expected));
+        assert!(!store.settings().progress_sync.on);
+        if broken {
+            assert_eq!(std::fs::read(&file).unwrap(), b"{");
+        }
+    }
+}
+
+#[test]
+fn basic_landscape_profile_action_stays_available_after_field_submission() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    let (t, screen) = (Theme::for_dpi(167), Rect::new(0, 0, 800, 600));
+    let mut page = SettingsPage::new(&t, screen, store.clone(), SyncServerPage::new(screen, env(&store)));
+    draw(&mut page, &t, screen);
+    let address = page.control("address");
+    tap(&mut page, &t, screen, address);
+    type_and_save(&mut page, &t, screen, "https://sync.example.lan");
+    draw(&mut page, &t, screen);
+    assert!(store.settings().progress_sync.address.is_empty());
+    assert_eq!(note(&page, "save_profile").as_deref(), Some("Unsaved changes"));
+    let first_save = page.control("save_profile");
+    for (field, value) in [("username", "test-user"), ("password", "synthetic-password")] {
+        let rect = page.control(field);
+        tap(&mut page, &t, screen, rect);
+        type_and_save(&mut page, &t, screen, value);
+        draw(&mut page, &t, screen);
+        assert!(store.settings().progress_sync.address.is_empty());
+    }
+    let save = page.control("save_profile");
+    assert_eq!(save, first_save);
+    let adapted = crate::screens::settings::shell::theme(&t, screen);
+    assert!(save.h >= adapted.px(44.) && save.bottom() <= screen.bottom());
+    assert!(page.fit_errors(&t, screen).is_empty());
+    tap(&mut page, &t, screen, save);
+    assert_eq!(settle(&mut page, &t, screen).as_deref(), Some("Profile saved. Test connection to verify."));
+    assert_eq!(store.settings().progress_sync.address, "https://sync.example.lan");
+    assert!(!store.settings().progress_sync.on);
+    assert!(note(&page, "save_profile").is_none());
+}
+
+#[test]
+fn reviewing_unowned_positions_does_not_count_them_as_another_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("data"));
+    std::fs::create_dir_all(store.root()).unwrap();
+    let file = store.root().join("sync-state.json");
+    let saved = br#"{"pending":{"example":{"position":"p1","progress":500,"at":123}}}"#;
+    std::fs::write(&file, saved).unwrap();
+    let (t, screen, mut page) = page(&store);
+    let review = page.control("inspect_retained");
+    tap(&mut page, &t, screen, review);
+    settle(&mut page, &t, screen);
+    draw(&mut page, &t, screen);
+    assert_eq!(note(&page, "inspect_retained").as_deref(), Some("Pending 0 · Other accounts 0 · Unknown owner 1"));
+    assert!(page.row_ids().contains(&"legacy_recovery"));
+    assert!(!page.row_ids().contains(&"queue_recovery"));
+    assert_eq!(std::fs::read(file).unwrap(), saved);
 }

@@ -428,23 +428,18 @@ impl Screen for Books {
                         "Library scan is incomplete. Some folders may be unavailable.".into()
                     } else if self.in_groups() {
                         self.groups_empty_message()
-                    } else if !self.is_top_level() {
-                        "No supported books in this folder.".into()
-                    } else if self.missing_shown() {
-                        missing_message(&self.missing_roots)
                     } else {
-                        format!(
-                            "No supported books found in {}.\nAdd books, then choose Library options → Rescan library.",
-                            self.roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(" • ")
-                        )
+                        "No supported books in this folder.".into()
                     };
-                    cx.paragraph(
-                        &message,
-                        t.body.gray(INK2),
-                        Rect::new(t.margin, self.grid.rect().y + t.mm(4.0), self.screen.w - 2 * t.margin, t.mm(24.0)),
-                        HAlign::Left,
-                    );
-                    if self.missing_shown() {
+                    let missing = self.missing_shown();
+                    let area = self.grid.rect();
+                    let text = if missing {
+                        self.home_view.prompt
+                    } else {
+                        Rect::centered(area.center(), area.w, area.h.min(t.px(88.)))
+                    };
+                    cx.paragraph(&message, t.body.gray(INK2), text, HAlign::Center);
+                    if missing {
                         self.home_view.folders.enabled = !Store::library_folders_overridden();
                         self.home_view.folders.draw(cx);
                     }
@@ -857,10 +852,22 @@ impl Screen for Books {
             }
             // A wake's rescan repeats what is already known; Refresh announces it all.
             let shown = self.wake_rescan.as_ref().filter(|_| self.manual_rescan.is_none()).map(|(_, e)| e);
+            // A visible empty state already presents the failure and its action.
+            // Retain diagnostics and notify when books or overlays hide that state.
+            let inline = self.reader.is_none()
+                && self.overlay.is_none()
+                && self.search.is_none()
+                && self.selection.is_none()
+                && self.books.is_empty()
+                && self.home_view.continue_id.is_none()
+                && (self.is_home() || (self.is_top_level() && !self.in_groups() && self.folders.is_empty()))
+                && (!status.missing.is_empty() || !self.scanning);
             for error in &status.errors {
                 if !self.errors.contains(error) && !shown.is_some_and(|shown| shown.contains(error)) {
                     log::warn!("{error}");
-                    cx.toast("Library scan needs attention. Open Library options → Scan diagnostics.", None);
+                    if !inline {
+                        cx.toast("Library scan needs attention. Open Library options → Scan diagnostics.", None);
+                    }
                 }
             }
             if !status.scanning && self.wake_rescan.as_ref().is_some_and(|&(asked, _)| status.rescan >= asked) {
@@ -1063,6 +1070,7 @@ impl Screen for Books {
                 "visible": self.grid.cells().iter().map(|(i, r)| serde_json::json!({"id": self.books[*i].id, "cell": rect(*r), "cover": rect(self.cover_rect(*r, &t))})).collect::<Vec<_>>(),
                 "featured": self.featured_book().map(|b| serde_json::json!({"id": b.id, "title": b.metadata.title, "subtitle": b.metadata.subtitle, "author": b.metadata.authors, "full_metadata": self.full_book(&b.id).is_some(), "cover": rect(self.home_view.continue_cover)})),
                 "body": rect(self.home_view.shelf_body), "dots": rect(self.home_view.pagination.geometry.counter),
+                "prompt_rect":rect(self.home_view.prompt),"choose_folders":rect(self.home_view.folders.hit_rect()),"file_transfer":rect(self.home_view.transfer.hit_rect()),
                 "first_use_body":rect(self.home_view.first_use_body),"first_use_text":rect(self.home_view.first_use_text),
                 "open_library_enabled": self.home_view.open_library.enabled, "prompt": self.home_message().map(|m| m.text()), "complete": self.home.complete,
                 "reader_context": self.home_view.reading.as_ref().map(|r| serde_json::json!({"id":r.id,"chapter":r.chapter,"book":r.book,"chapter_values":r.chapter_values})),

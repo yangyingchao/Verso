@@ -277,7 +277,6 @@ impl Page for TapZonesPage {
                 Row::switch("swap", "Swap page buttons", s.swap_page_buttons)
                     .keywords(&["reverse", "hardware", "keys"]),
             );
-            rows.push(Row::text("swap_note", "Each page button turns the other way."));
         }
         if self.store.has_page_animation() {
             let note = if s.dark_mode {
@@ -327,9 +326,9 @@ impl Page for TapZonesPage {
         let note = Rect::new(picture.right() + t.px(16.), rect.y, rect.right() - picture.right() - t.px(16.), rect.h);
         cx.paragraph(
             if s.bookmark_corner {
-                "Tap top center for Top Drawer; bottom center for Reading Menu.\n\nSwipe to turn pages.\n\nTap the top-right corner to bookmark."
+                "Swipe to turn pages.\n\nTap the top-right corner to bookmark."
             } else {
-                "Tap top center for Top Drawer; bottom center for Reading Menu.\n\nSwipe to turn pages.\n\nBookmark off: that corner turns pages."
+                "Swipe to turn pages.\n\nThe top-right corner also turns pages."
             },
             t.text(TypeRole::Secondary).leading(1.5),
             note,

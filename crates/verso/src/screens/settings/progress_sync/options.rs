@@ -108,11 +108,15 @@ impl Page for SyncOptionsPage {
         .note(if wifi_auto { WIFI_AUTO_NOTE } else { WIFI_MANUAL_NOTE })
         .keywords(&["sync", "wireless", "battery"]);
 
-        vec![
+        let mut sections = vec![
             Section::labelled("Automatic checking", vec![open_row, wake_row]),
             Section::labelled("Automatic sending", vec![send_row]),
             Section::labelled("Automatic Wi-Fi", vec![wifi_row]),
-        ]
+        ];
+        if !sync.on {
+            sections.insert(0, Section::new(vec![Row::text("sync_off", "Sync is off. These preferences are saved.")]));
+        }
+        sections
     }
 
     fn on_row(&mut self, id: RowId, event: RowEvent, cx: &mut EventCx) -> Action {

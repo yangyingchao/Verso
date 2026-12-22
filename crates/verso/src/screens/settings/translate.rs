@@ -34,7 +34,7 @@ fn message(deepl: bool, key: Option<DeepLTier>) -> &'static str {
         (false, false) => "Google Translate needs no API key.",
         (false, true) => "Your DeepL key is kept for switching back. Saved means stored, not verified.",
         (true, true) => "Saved means stored, not verified. Unsupported DeepL languages use Google Translate.",
-        (true, false) => "Google Translate is used temporarily until you add a DeepL key.",
+        (true, false) => "Google Translate is used until you add a DeepL key.",
     }
 }
 struct Removal {
@@ -203,10 +203,11 @@ impl Page for TranslatePage {
         .search("Translation provider")
         .keywords(&["deepl", "google"])
         .enabled(can);
-        let mut rows = vec![provider, Row::text("shared", "Shared with Translate in Reader.")];
-        if !deepl && key.is_none() {
-            rows.push(Row::text("provider_note", message(deepl, key)));
-        }
+        let mut rows = vec![
+            provider,
+            Row::text("provider_note", message(deepl, key)),
+            Row::text("shared", "Shared with Translate in Reader."),
+        ];
         if self.pending.is_some() {
             rows.push(Row::text("saving", "Saving translation settings…"));
         }
@@ -235,7 +236,6 @@ impl Page for TranslatePage {
             if deepl {
                 rows.push(Row::text("transfer_note", "HTTP blocks computer key entry."));
             }
-            rows.push(Row::text("provider_note", message(deepl, key)));
             sections.push(Section::labelled("DeepL", rows));
         }
         sections

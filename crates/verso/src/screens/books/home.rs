@@ -86,8 +86,8 @@ impl HomeView {
             prompt: Rect::default(),
             first_use_text: Rect::default(),
             first_use_body: Rect::default(),
-            transfer: Button::new("Send books over Wi-Fi", ButtonKind::Primary).with_icon(Icon::Transfer),
-            folders: Button::new("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
+            transfer: Button::control("File transfer", ButtonKind::Primary).with_icon(Icon::Transfer),
+            folders: Button::control("Choose folders", ButtonKind::Secondary).with_icon(Icon::Folder),
             open_library: Button::control("Open Library", ButtonKind::Primary).with_icon(Icon::Folder),
             drawn: None,
             notice_rect: Rect::default(),
@@ -272,20 +272,30 @@ impl Books {
         self.home_view.pager_slot =
             super::browsing::dock_slot(self.screen, self.home_view.collection.bounds.total(), &t);
         self.place_books_shell(base);
-        self.home_view.prompt = if landscape { v.rect(24., 70., 384., 210.) } else { v.rect(24., 70., 312., 320.) };
-        let body = if landscape { v.rect(0., 45., 420., 315.) } else { v.rect(0., 45., 360., 390.) };
-        let group = Rect::centered(body.center(), t.px(280.), t.px(80.));
-        self.home_view.first_use_body = body;
-        self.home_view.first_use_text = Rect { h: t.px(24.), ..group };
-        let action = Rect::new(group.x, group.y + t.px(36.), group.w, t.px(44.));
-        self.home_view.open_library.place_with_hit(action, action);
-        self.home_view
-            .transfer
-            .place(if landscape { v.rect(64., 240., 280., 44.) } else { v.rect(40., 300., 280., 44.) }, &t);
-        self.home_view
-            .folders
-            .place(if landscape { v.rect(64., 288., 280., 44.) } else { v.rect(40., 348., 280., 44.) }, &t);
+        self.home_view.first_use_body =
+            if landscape { v.rect(0., 45., 420., 315.) } else { v.rect(0., 45., 360., 390.) };
+        self.place_home_prompt(base);
         self.prioritize();
+    }
+
+    // Scan completion can change the available actions without changing the grid.
+    pub(super) fn place_home_prompt(&mut self, base: &Theme) {
+        let t = base.with_reference(ReferenceViewport::new(self.screen));
+        let body = self.home_view.first_use_body;
+        let message = self.home_message();
+        let two = message == Some(HomeMessage::NoBooks);
+        let group = Rect::centered(body.center(), t.px(280.), t.px(if two { 132. } else { 80. }));
+        let first = Rect::new(group.x, group.y + t.px(36.), group.w, t.px(44.));
+        let last = Rect { y: group.bottom() - first.h, ..first };
+        let view = &mut self.home_view;
+        view.first_use_text = Rect { h: t.px(24.), ..group };
+        view.prompt = match message {
+            Some(HomeMessage::Finding | HomeMessage::ScanFailed) => Rect::centered(body.center(), group.w, t.px(70.)),
+            _ => view.first_use_text,
+        };
+        view.open_library.place_with_hit(first, first);
+        view.transfer.place_with_hit(first, first);
+        view.folders.place_with_hit(last, last);
     }
     pub(super) fn place_books_shell(&mut self, _base: &Theme) {
         let v = ReferenceViewport::new(self.screen);
@@ -606,12 +616,8 @@ impl Books {
         self.draw_primary_navigation(cx);
         let t = cx.theme;
         if let Some(message) = self.home_message() {
-            let area = self.home_view.prompt;
-            let text = if message == HomeMessage::OpenLibrary {
-                self.home_view.first_use_text
-            } else {
-                Rect { h: area.h / 2, ..area }
-            };
+            self.place_home_prompt(t);
+            let text = self.home_view.prompt;
             if message == HomeMessage::Finding {
                 self.scanning_dots.draw_notice(cx, "Finding your books", text);
             } else {
@@ -648,9 +654,9 @@ impl HomeMessage {
         match self {
             Self::Finding => "Finding your books…",
             Self::NoBooks => "Your library is empty.",
-            Self::FolderMissing => "Verso can't find your library folder. It may have been renamed, moved or deleted.",
-            Self::ScanFailed => "Library scan failed. Open Library to retry; saved data is kept.",
-            Self::OpenLibrary => "Open Library to find a book.",
+            Self::FolderMissing => "Library folder not found.",
+            Self::ScanFailed => "Library scan failed. Open Library options for scan diagnostics.",
+            Self::OpenLibrary => "Choose your first book.",
         }
     }
 }

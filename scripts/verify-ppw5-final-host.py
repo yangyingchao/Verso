@@ -16,7 +16,7 @@ def run(name,steps=(),data=None,settings=None,screen=None):
     if data is None:data=sim.state(out/(name+'-data'),[docs,added],settings or{})
     png=out/(name+'.png')
     sim.run(png,[*steps,'--settle'],data,size=((1236,1648),300),device='pw5',screen=screen,
-            env={'VERSO_STORAGE':str(root),'RUST_LOG':'info'},log=out/(name+'.log'))
+            env={'VERSO_STORAGE':str(root),'RUST_LOG':'info','VERSO_TRANSFER_PORT':'0'},log=out/(name+'.log'))
     state=json.loads(png.with_suffix('.state.json').read_text())
     records.append({'name':name,'state':state,'settings':json.loads((data/'settings.json').read_text())})
     print(name,state['screen'],flush=True);return state,data
@@ -40,11 +40,15 @@ reopened,_=run('restart-home',data=data)
 assert reopened['screen']=='Home' and records[-1]['settings']['orientation']=='landscape'
 assert json.loads(saved.read_text())==book_before
 assert reopened['home']['visible'], 'real reading history enables discovered recommendations'
-# Library transfer entry remains confirmation-only; cancel returns to the same Library.
-library2,_=run('library-confirmation',tap(reopened['navigation']['library'])+at(408,23),data=data)
-assert library2['screen']=='Library' and library2['transfer_prompt']
-back,_=run('transfer-cancel',tap(reopened['navigation']['library'])+at(408,23)+tap(library2['transfer_prompt']['cancel']),data=data)
-assert back['screen']=='Library' and not back.get('transfer_prompt')
+# Direct Library entry opens a loopback session. Done must finish cleanup before returning.
+wide_library,_=run('landscape-library',tap(reopened['navigation']['library']),data=data)
+assert wide_library['screen']=='Library'
+transfer_steps=tap(reopened['navigation']['library'])+['--settle']+tap(wide_library['navigation']['transfer'])
+back,_=run('transfer-done',transfer_steps+['--settle']+at(434,24),data=data)
+log=(out/'transfer-done.log').read_text()
+assert back['screen']=='Library' and 'Wi-Fi transfer: stopped (Done)' in log
+assert 'web app: serving on 127.0.0.1:' in log and 'web app: stopped' in log
+assert 'cleanup not acknowledged' not in log
 # Existing Library Settings pager stays at the bottom and retains saved values.
 settings,state=run('settings-library',screen='settings/library')
 assert settings['pages']>1

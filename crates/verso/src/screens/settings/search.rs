@@ -340,17 +340,15 @@ impl Screen for SettingsSearch {
         self.header.draw(&mut cx);
         let s = self.screen;
         super::shell::draw_search(&self.field, &self.clear, s, &mut cx);
-        let count = if self.query.trim().is_empty() {
-            "Search by setting name or keyword".into()
-        } else {
-            format!("{} {}", self.results.len(), if self.results.len() == 1 { "result" } else { "results" })
-        };
-        cx.line(
-            &count,
-            t.small.size(t.px_f32(11.)).gray(INK2),
-            Rect::new(s.x + t.px(16.), s.y + t.px(92.), s.w - t.px(32.), t.px(16.)),
-            HAlign::Left,
-        );
+        if !self.query.trim().is_empty() && !self.results.is_empty() {
+            let count = self.results.len();
+            cx.line(
+                &format!("{} {}", count, if count == 1 { "result" } else { "results" }),
+                t.small.size(t.px_f32(11.)).gray(INK2),
+                Rect::new(s.x + t.px(16.), s.y + t.px(92.), s.w - t.px(32.), t.px(16.)),
+                HAlign::Left,
+            );
+        }
         let mut result_theme = t.clone();
         result_theme.body = t.body.size(t.px_f32(12.)).weight(crate::gfx::Weight::Medium);
         result_theme.small = t.small.size(t.px_f32(10.)).weight(crate::gfx::Weight::Regular);
@@ -360,9 +358,9 @@ impl Screen for SettingsSearch {
         }
         if self.results.is_empty() && !self.query.trim().is_empty() {
             cx.line(
-                "No settings found. Try another word.",
+                "No matches. Try another word.",
                 t.body.gray(INK2),
-                Rect::new(s.x + t.px(16.), s.y + t.px(124.), s.w - t.px(32.), t.px(44.)),
+                Rect::new(s.x + t.px(16.), s.y + t.px(92.), s.w - t.px(32.), t.px(44.)),
                 HAlign::Left,
             );
         }

@@ -94,6 +94,8 @@ impl SyncServerPage {
             Field::Password => ("Password", "Password", String::new(), 256),
         };
         let mut panel = InputPanel::new(t, self.screen, &s.keyboard_layouts, heading, placeholder);
+        panel.save.label = "Done".into();
+        panel.keyboard.set_submit("Done");
         if field == Field::Password {
             panel = panel.sensitive();
         }
@@ -130,6 +132,15 @@ impl SyncServerPage {
             }
         }
         self.close();
+    }
+
+    fn has_changes(&self) -> bool {
+        let saved = self.env.store.sync_profile_state();
+        self.password.is_some()
+            || self.remove_password
+            || self.draft.preset != saved.preset
+            || self.draft.address != saved.address
+            || self.draft.username != saved.username
     }
 
     fn save_profile(&mut self, _cx: &mut EventCx) {
@@ -216,33 +227,28 @@ impl Page for SyncServerPage {
             }
         }
         if sync.address_needs_recovery {
-            rows.push(Row::text("recovery", "Saved address needs recovery. Enter the server and a new password; the original profile is kept until Save."));
+            rows.push(Row::text("recovery", "Saved address needs recovery. Enter the server and a new password; the original profile is kept until you save the profile."));
         }
-        let account = Section::labelled(
-            "Account",
-            vec![
-                Row::link("username", "Username").value(if sync.username.is_empty() {
-                    "Not set"
-                } else {
-                    &sync.username
-                }),
-                Row::link("password", "Password").value(if self.password.is_some() || sync.has_password {
-                    "••••••••"
-                } else {
-                    "Not set"
-                }),
-            ],
-        );
-        let actions = vec![
-            Row::button("save_profile", if self.pending.is_some() { "Saving…" } else { "Save" }, ButtonKind::Primary)
-                .enabled(self.pending.is_none())
-                .compact()
-                .trailing(),
-            Row::text(
-                "profile_note",
-                "Save your changes before testing from Progress sync. Saved means stored, not verified.",
-            ),
-        ];
+        let account = Section::new(vec![
+            Row::link("username", "Username").value(if sync.username.is_empty() { "Not set" } else { &sync.username }),
+            Row::link("password", "Password").value(if self.password.is_some() || sync.has_password {
+                "••••••••"
+            } else {
+                "Not set"
+            }),
+        ]);
+        let mut save = Row::button(
+            "save_profile",
+            if self.pending.is_some() { "Saving…" } else { "Save profile" },
+            ButtonKind::Primary,
+        )
+        .trailing()
+        .enabled(self.pending.is_none());
+        if self.password_cleared && self.password.is_none() && !self.remove_password {
+            save = save.note("Password cleared on sleep. Re-enter it.");
+        } else if self.has_changes() {
+            save = save.note("Unsaved changes");
+        }
         let mut recovery = Vec::new();
         if !sync.redirect_origins.is_empty() {
             recovery.push(Row::button("revoke_redirects", "Forget trusted redirects", ButtonKind::Secondary)
@@ -254,7 +260,7 @@ impl Page for SyncServerPage {
         }
         if sync.has_password {
             recovery.push(Row::button("remove_password", "Remove saved password", ButtonKind::Secondary).note(
-                "Requires Save. Removing the credential also revokes redirect trust; pending progress is retained.",
+                "Requires Save profile. Removing the credential also revokes redirect trust; pending progress is retained.",
             ));
         }
         if self.pending.is_none()
@@ -262,10 +268,11 @@ impl Page for SyncServerPage {
         {
             rows.insert(0, f.row());
         }
-        let mut sections = vec![Section::new(rows), account, Section::new(actions)];
+        let mut sections = vec![Section::new(rows), account];
         if !recovery.is_empty() {
             sections.push(Section::new(recovery));
         }
+        sections.push(Section::new(vec![save]));
         sections
     }
 
@@ -413,7 +420,15 @@ impl Page for SyncServerPage {
                     self.revision = self.draft.revision;
                     self.password = None;
                     self.remove_password = false;
-                    cx.toast("Profile saved. Stored, not verified.", None);
+                    self.password_cleared = false;
+                    let message = if self.env.store.settings().progress_sync.has_login()
+                        && super::transport_available(&self.env.store)
+                    {
+                        "Profile saved. Test connection to verify."
+                    } else {
+                        "Profile saved."
+                    };
+                    cx.toast(message, None);
                 }
                 Ok(_) => {
                     self.draft = self.env.store.sync_profile_state();

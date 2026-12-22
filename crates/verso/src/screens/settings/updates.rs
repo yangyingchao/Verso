@@ -221,7 +221,7 @@ impl Page for UpdatesPage {
                 self.status.note(since)
             } else {
                 format!(
-                    "Updates are unavailable in this development build.{}",
+                    "Updates are unavailable in this development build. Your preference is saved.{}",
                     self.status.problem.as_ref().map(|e| format!(" {}", e.plain())).unwrap_or_default()
                 )
             },
@@ -229,18 +229,19 @@ impl Page for UpdatesPage {
         sections.push(Section::new(rows));
         let every = format!("Every {} hours, at start or wake with Wi-Fi on.", CHECK_EVERY / 3600);
         let on = self.env.store.settings().check_updates;
-        let auto = if !self.updates.available() {
-            "Saved preference. Checks are unavailable in this development build.".to_owned()
-        } else if !on {
+        let auto = if !on {
             "Off. Verso checks only when you ask.".to_owned()
         } else if self.status.dev {
             "Automatic checks are disabled for development installs.".to_owned()
         } else {
             every
         };
-        sections.push(Section::new(vec![
-            Row::switch("auto_check", "Check automatically", on).search("Check for updates automatically").note(auto),
-        ]));
+        let mut preference =
+            Row::switch("auto_check", "Check automatically", on).search("Check for updates automatically");
+        if self.updates.available() {
+            preference = preference.note(auto);
+        }
+        sections.push(Section::new(vec![preference]));
         let mut links = vec![Row::link("whats_new", "What’s new").keywords(&["release notes", "changes"])];
         if let Some((_, previous)) = &self.go_back {
             links.push(Row::link("go_back", format!("Go back to previous version · {previous}")).keywords(&[
@@ -558,14 +559,15 @@ mod tests {
         assert!(
             rows.iter().find(|r| r.id == "check_note").unwrap().note.as_deref().unwrap().contains("development build")
         );
+        assert!(rows.iter().find(|r| r.id == "auto_check").unwrap().note.is_none());
         assert!(
             rows.iter()
-                .find(|r| r.id == "auto_check")
+                .find(|r| r.id == "check_note")
                 .unwrap()
                 .note
                 .as_deref()
                 .unwrap()
-                .starts_with("Saved preference.")
+                .contains("preference is saved")
         );
         assert!(summary(&store.settings(), &store).contains("unavailable"));
         assert_eq!(check.y, page.control("version").bottom(), "manual check follows the complete version block");

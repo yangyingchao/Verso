@@ -18,7 +18,7 @@ def run(name,steps=(),setup=False,empty=False):
  if name == 'onboarding-added':
   assert data['screen']=='SetupScreen' and data['step']=='Library', data
   assert str(extra) in results[-1]['settings']['library_folders'], results[-1]
- if name == 'home-first-use': assert not data['home']['visible'] and data['home']['prompt']=='Open Library to find a book.', data
+ if name == 'home-first-use': assert not data['home']['visible'] and data['home']['prompt']=='Choose your first book.', data
  print(name, data['screen'], data.get('step', ''), flush=True)
  return data,state
 scale=1236/360

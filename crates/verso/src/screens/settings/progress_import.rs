@@ -84,6 +84,18 @@ impl Page for ProgressImportPage {
         );
         let rows = match &self.stage {
             Stage::Preparing => vec![policy, Row::text("preparing", "Preparing progress preview…")],
+            Stage::Preview(preview)
+                if preview.incomplete.is_empty() && preview.ready() == 0 && preview.need_attention() == 0 =>
+            {
+                return vec![Section::new(vec![Row::text(
+                    "empty",
+                    if preview.checked == 0 {
+                        "No books to check in the selected folders."
+                    } else {
+                        "No newer positions to import."
+                    },
+                )])];
+            }
             Stage::Preview(preview) => {
                 let roots = preview.roots.iter().map(|root| root.display().to_string()).collect::<Vec<_>>().join("\n");
                 let mut rows = vec![
@@ -108,13 +120,19 @@ impl Page for ProgressImportPage {
                     ));
                     rows.push(Row::button("choose_folders", "Choose Library folders", ButtonKind::Secondary));
                 }
-                rows.push(
-                    Row::button("import", &format!("Import {}", counted(preview.ready(), "book")), ButtonKind::Primary)
+                if preview.ready() > 0 {
+                    rows.push(
+                        Row::button(
+                            "import",
+                            &format!("Import {}", counted(preview.ready(), "book")),
+                            ButtonKind::Primary,
+                        )
                         .compact()
                         .enabled(preview.importable())
                         .note("Skipped progress is kept. No highlights or reading time are imported."),
-                );
-                if !preview.incomplete.is_empty() {
+                    );
+                }
+                if !preview.incomplete.is_empty() || preview.ready() == 0 {
                     rows.push(Row::button("retry", "Retry preview", ButtonKind::Secondary));
                 }
                 rows
@@ -326,6 +344,7 @@ mod tests {
         assert!(preview.incomplete.is_empty(), "{:?}", preview.incomplete);
         assert_eq!(preview.checked, 0);
         assert!(!preview.importable());
+        assert_eq!(page.row_ids(), ["empty"]);
     }
 
     use crate::platform::Waker;

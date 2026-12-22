@@ -116,9 +116,12 @@ impl Books {
             self.restore_visible_target(anchor, t);
         }
         if self.missing_shown() {
-            // Under the message the empty state draws at the grid's top.
-            let w = (self.screen.w - 2 * t.margin).min(t.mm(70.0));
-            self.home_view.folders.place(Rect::new(t.margin, self.grid.rect().y + t.mm(30.0), w, t.button_h), t);
+            let t = self.library_theme(t);
+            let area = self.grid.rect();
+            let group = Rect::centered(area.center(), area.w.min(t.px(280.)), t.px(80.));
+            self.home_view.prompt = Rect { h: t.px(24.), ..group };
+            let choose = Rect { y: group.y + t.px(36.), h: t.px(44.), ..group };
+            self.home_view.folders.place_with_hit(choose, choose);
         }
         self.load_page_states();
         self.retain_selection();
