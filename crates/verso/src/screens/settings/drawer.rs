@@ -184,7 +184,8 @@ impl DrawerScreen {
         let s = self.screen;
         let notes = self.notes().len();
         let quick_h = t.px((23. + notes as f32 * 16.).max(44.));
-        self.visibility_rect = Rect::new(s.x + t.px(16.), s.y + t.px(44.), s.w - t.px(32.), quick_h);
+        self.visibility_rect =
+            shell::form_column(Rect::new(s.x + t.margin, s.y + t.top_bar, s.w - 2 * t.margin, quick_h), &t);
         self.visibility.on = self.confirmed.enabled;
         self.visibility.enabled = self.can_mutate();
         self.visibility.place_with_hit(
@@ -223,18 +224,21 @@ impl DrawerScreen {
                     } else {
                         self.confirmed.tiles.len() > 3
                     };
-                remove_add.place(
-                    Rect::new(rect.right() - t.px(if self.available { 44. } else { 132. }), rect.y, t.px(44.), rect.h),
-                    &t,
-                );
+                // Share rounded edges so adjacent controls never claim the same pixel.
+                let action = |i: i32| {
+                    let left = rect.right() - t.px(44. * i as f32);
+                    let right = rect.right() - t.px(44. * (i - 1) as f32);
+                    Rect::new(left, rect.y, right - left, rect.h)
+                };
+                remove_add.place(action(if self.available { 1 } else { 3 }), &t);
                 let mut up = IconButton::control(Icon::ChevronUp);
                 up.enabled = can && index > 0;
                 up.size = Some(t.px(14.));
-                up.place(Rect::new(rect.right() - t.px(88.), rect.y, t.px(44.), rect.h));
+                up.place(action(2));
                 let mut down = IconButton::control(Icon::ChevronDown);
                 down.enabled = can && index + 1 < self.confirmed.tiles.len();
                 down.size = Some(t.px(14.));
-                down.place(Rect::new(rect.right() - t.px(44.), rect.y, t.px(44.), rect.h));
+                down.place(action(1));
                 Entry { index, rect, remove_add, up, down }
             })
             .collect();
@@ -655,6 +659,32 @@ mod tests {
         draw(screen, t, rect);
     }
 
+    #[test]
+    fn editor_targets_are_separate_across_displays_and_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_owned());
+        for (w, h, dpi) in crate::ui::fit::touch_screens() {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(dpi);
+            let mut d = DrawerScreen::new(&t, screen, env(&store));
+            for available in [false, true] {
+                d.available = available;
+                d.place(&t);
+                let mut targets = vec![d.visibility.hit_rect(), d.tabs[0].hit_rect(), d.tabs[1].hit_rect()];
+                assert!(d.visibility_rect.w <= t.mm(140.));
+                assert!(!d.entries.is_empty());
+                for e in &d.entries {
+                    targets.push(e.remove_add.hit_rect());
+                    if !available {
+                        targets.extend([e.up.rect(), e.down.rect()]);
+                        assert_eq!(e.remove_add.hit_rect().right(), e.up.rect().x);
+                        assert_eq!(e.up.rect().right(), e.down.rect().x);
+                    }
+                }
+                crate::ui::fit::check_targets(&t, screen, &targets);
+            }
+        }
+    }
     #[test]
     fn selected_available_limits_order_and_visibility_use_confirmed_store() {
         let dir = tempfile::tempdir().unwrap();

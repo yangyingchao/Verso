@@ -193,8 +193,9 @@ fn required_goal_write_failure_retry_and_exact_legacy_value_survive_restart() {
 fn calendar_full_month_geometry_leap_boundaries_and_below_grid_controls() {
     let (_dir, store) = fixture();
     let mut s = screen(store);
-    let base = Theme::for_dpi(300);
-    for screen in [SCREEN, Rect::new(0, 0, 1648, 1236)] {
+    for (w, h, dpi) in crate::ui::fit::touch_screens() {
+        let screen = Rect::new(0, 0, w, h);
+        let base = Theme::for_dpi(dpi);
         s.screen = screen;
         s.place(&base);
         let t = s.theme(&base);
@@ -203,6 +204,7 @@ fn calendar_full_month_geometry_leap_boundaries_and_below_grid_controls() {
         {
             s.calendar.month = s.history.around(Span::Month, day(date));
             s.calendar.layout(&t, s.body, screen, &s.history);
+            s.calendar.check_targets(&t, &s.history);
             let value = s.calendar.capture(&s.history);
             assert_eq!(value["rows"], rows);
             let grid = value["grid"].as_array().unwrap();

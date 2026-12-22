@@ -1,10 +1,10 @@
-//! Every sheet fits every screen: one sweep over `ui::fit::SCREENS` and the
+//! Every sheet fits every screen: one sweep over `ui::fit::touch_screens` and the
 //! samples each screen module builds (see `ui/fit.rs`), in Inter and in a
 //! serif interface font (Literata), which is scaled to Inter's capitals.
 
 use crate::geom::Rect;
 use crate::gfx::TextRenderer;
-use crate::ui::fit::{SCREENS, check};
+use crate::ui::fit::{check, touch_screens};
 use crate::ui::theme::Theme;
 
 #[test]
@@ -14,7 +14,7 @@ fn every_sheet_fits_every_screen() {
     assert!(serif.set_ui_font(Some(("Literata", &literata))));
     let mut errors = Vec::new();
     for (font, text) in [("Inter", &mut TextRenderer::new()), ("Literata", &mut serif)] {
-        for (w, h, dpi) in SCREENS {
+        for (w, h, dpi) in touch_screens() {
             let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
             let mut samples = super::books::fit_samples(&t, screen, text);
             samples.extend(super::settings::fit_samples(&t, screen, text));

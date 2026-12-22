@@ -240,7 +240,7 @@ impl LibraryManagement {
             if let Control::Root(path) = control {
                 button.enabled = false;
                 let mut remove = IconButton::new(Icon::FolderMinus);
-                remove.place(Rect::new(rect.right() - t.px(44.), rect.center().y - t.px(22.), t.px(44.), t.px(44.)));
+                remove.place(rect.split_right(t.target).0.center_box(t.target, t.target));
                 remove.enabled = !Store::library_folders_overridden()
                     && self.roots.iter().any(|p| p != path && std::fs::read_dir(p).is_ok());
                 self.remove.push((path.clone(), remove));
@@ -523,6 +523,15 @@ mod tests {
                             "complete next row must fit before advancing"
                         );
                     }
+                    for (path, remove) in &page.remove {
+                        let row = page.controls[page.visible_range()]
+                            .iter()
+                            .find(|(c, _)| matches!(c,Control::Root(p) if p==path))
+                            .unwrap()
+                            .1
+                            .rect();
+                        crate::ui::fit::check_targets(&t, row, &[remove.rect()]);
+                    }
                     assert_eq!(page.slot.bottom(), screen.bottom());
                 }
                 assert_eq!(seen, (0..page.controls.len()).collect::<Vec<_>>());
@@ -542,8 +551,9 @@ mod tests {
         store
             .update_settings(|s| s.library_folders = Some((0..13).map(|i| format!("/source/{i}").into()).collect()))
             .unwrap();
-        let t = Theme::for_dpi(300);
-        for screen in [Rect::new(0, 0, 1236, 1648), Rect::new(0, 0, 1648, 1236)] {
+        for (w, h, dpi) in crate::ui::fit::touch_screens() {
+            let t = Theme::for_dpi(dpi);
+            let screen = Rect::new(0, 0, w, h);
             let mut page = LibraryManagement::new(&t, screen, env(&store));
             let ticket = page.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Last).unwrap();
             page.collection.accept(ticket);

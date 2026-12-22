@@ -463,8 +463,8 @@ mod tests {
     fn chapter_targets_stay_put_when_return_appears_and_clears() {
         use crate::gfx::{Canvas, IconRenderer, TextRenderer};
         use crate::page_layout::PageNumbers;
-        let t = Theme::for_dpi(300);
-        for (w, h) in [(1236, 1648), (1648, 1236), (600, 800), (800, 600), (1860, 2480), (2480, 1860)] {
+        for (w, h, dpi) in crate::ui::fit::touch_screens() {
+            let t = Theme::for_dpi(dpi);
             let screen = Rect::new(0, 0, w, h);
             let mut canvas = Canvas::new(w as u32, h as u32);
             let mut text = TextRenderer::new();
@@ -513,6 +513,16 @@ mod tests {
                     let initial = *targets.get_or_insert(current);
                     assert_eq!(current, initial, "{screen:?} {mode:?} step {step}");
                     let hits = menu.navigation_hits();
+                    let mut all = hits.clone();
+                    all.extend([
+                        menu.bookmark.rect(),
+                        menu.search.rect(),
+                        menu.prev.rect(),
+                        menu.progress.bounds(),
+                        menu.next.rect(),
+                    ]);
+                    all.extend(menu.tools.iter().map(|tool| tool.rect));
+                    crate::ui::fit::check_targets(&t, menu.panel(), &all);
                     for (i, r) in hits.iter().enumerate() {
                         assert!(menu.panel().contains_rect(r), "{screen:?} / {r:?}");
                         assert!(r.w >= menu.theme.px(44.) && r.h >= menu.theme.px(44.));
@@ -521,7 +531,9 @@ mod tests {
                         assert!(current.iter().all(|a| a.intersect(r).is_none()), "{r:?} / {current:?}");
                     }
                     for (index, delta) in [(0, -1), (2, 1)] {
-                        assert_eq!(tap(&mut menu, initial[index].center()), Some(MenuEvent::Chapter(delta)));
+                        for p in crate::ui::fit::sample_points(initial[index]) {
+                            assert_eq!(tap(&mut menu, p), Some(MenuEvent::Chapter(delta)));
+                        }
                     }
                     if reference.is_some() {
                         let [number, back, clear] = menu.navigation_rects();
@@ -529,8 +541,12 @@ mod tests {
                         assert_eq!(back.center().y, clear.center().y);
                         let dead_zone = Point::new(clear.center().x, clear.y - 1);
                         assert_eq!(tap(&mut menu, dead_zone), None);
-                        assert_eq!(tap(&mut menu, back.center()), Some(MenuEvent::Return));
-                        assert_eq!(tap(&mut menu, clear.center()), Some(MenuEvent::ClearReturn));
+                        for p in crate::ui::fit::sample_points(back) {
+                            assert_eq!(tap(&mut menu, p), Some(MenuEvent::Return));
+                        }
+                        for p in crate::ui::fit::sample_points(clear) {
+                            assert_eq!(tap(&mut menu, p), Some(MenuEvent::ClearReturn));
+                        }
                     }
                 }
             }

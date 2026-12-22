@@ -54,7 +54,7 @@ impl PageViewSheet {
         let adjustment = at(0., if wide { 260. } else { 157. }, width, 56.);
         let mut contrast = Stepper::control("0", &t);
         let (w, h) = Stepper::control_size(&t);
-        contrast.place_control(Rect::new(panel.right() - t.px(155.), adjustment.y + t.px(9.), w, h), &t);
+        contrast.place_control(Rect::new(panel.right() - t.margin - w, adjustment.y + t.px(9.), w, h), &t);
         let footer = at(0., if wide { 316. } else { 213. }, width, 44.);
         let caption = wide.then(|| at(16., 149., 256., 34.));
         let mut s = Self { theme: t, sheet, heading, modes, crop, contrast, adjustment, footer, caption, selected };
@@ -192,11 +192,12 @@ impl PageViewSheet {
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     let s = PageViewSheet::new(t, screen, &PdfView::default());
+    let (less, _, more) = s.contrast.parts();
     vec![
         crate::ui::fit::Parts::new(
             "PageViewSheet",
             s.sheet.rect(),
-            s.modes.iter().map(Button::rect).chain([s.crop.visual_rect(), s.contrast.rect()]),
+            s.modes.iter().map(Button::hit_rect).chain([s.crop.cell, less, more]),
         )
         .reference(16., 15., 36.),
     ]

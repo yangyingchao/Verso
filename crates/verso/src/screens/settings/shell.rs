@@ -21,6 +21,12 @@ pub(in crate::screens) fn theme(base: &Theme, screen: Rect) -> Theme {
     t
 }
 
+/// Keep related form controls together on tablet-sized displays. The surrounding
+/// sheet and keyboard retain the full viewport for dismissal and typing.
+pub(in crate::screens) fn form_column(area: Rect, t: &Theme) -> Rect {
+    area.center_box(area.w.min(t.mm(140.)), area.h)
+}
+
 pub(in crate::screens) use crate::screens::navigation::Header;
 
 pub(in crate::screens) fn heading(label: &str, r: Rect, cx: &mut DrawCx) {

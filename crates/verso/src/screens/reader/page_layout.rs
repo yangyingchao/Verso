@@ -148,8 +148,10 @@ impl ReaderLayout {
         };
         let navigation = button("", at(x, y, w - 50., 44.));
         let master = ToggleCell::control("", false, at(x + w - 42., y, 42., 44.), &t);
-        let progress = ToggleCell::control("Progress line", false, at(x, y + if wide { 52. } else { 46. }, w, 28.), &t);
         let py = y + if wide { 80. } else { 74. };
+        // Extend hit cells into the gap above, keeping the adjoining choices fixed.
+        let progress =
+            ToggleCell::control_with_hit("Progress line", false, at(x, py - 28., w, 28.), at(x, py - 30., w, 30.), &t);
         let positions = std::array::from_fn(|i| {
             let mut b = choice(
                 if i == 0 { "Top" } else { "Bottom" },
@@ -158,15 +160,16 @@ impl ReaderLayout {
             b.icon = Some(if i == 0 { Icon::ProgressTop } else { Icon::ProgressBottom });
             b
         });
-        let marks = ToggleCell::control(
+        let marks = ToggleCell::control_with_hit(
             "Chapter marks",
             false,
             at(x, py + if wide { 32. } else { 36. }, w, if wide { 28. } else { 32. }),
+            at(x, py + if wide { 32. } else { 36. }, w, if wide { 30. } else { 32. }),
             &t,
         );
         let mut reset = button("", if wide { at(404., 207., 60., 20.) } else { at(284., 254., 60., 20.) });
         let reset_visual = reset.rect();
-        reset.place_with_hit(reset_visual, Rect { y: reset_visual.y - t.px(8.), h: t.px(36.), ..reset_visual });
+        reset.place_with_hit(reset_visual, if wide { at(404., 199., 60., 36.) } else { at(284., 246., 60., 36.) });
         let margins = std::array::from_fn(|i| {
             choice(
                 "",
@@ -179,15 +182,8 @@ impl ReaderLayout {
         });
         let mut stepper = Stepper::control("3", &t);
         let (sw, sh) = Stepper::control_size(&t);
-        stepper.place_control(
-            at(
-                if wide { 325. } else { 205. },
-                if wide { 307. } else { 427. },
-                sw as f32 / v.scale,
-                sh as f32 / v.scale,
-            ),
-            &t,
-        );
+        let edge = at(if wide { 464. } else { 344. }, if wide { 307. } else { 427. }, 0., 0.);
+        stepper.place_control(Rect::new(edge.x - sw, edge.y, sw, sh), &t);
         // Center both controls together in the right pane above Adjusting.
         // Keep the slot grid fixed when a bar is disabled or selected.
         let slot_h = 48.;
@@ -202,10 +198,13 @@ impl ReaderLayout {
             (16., 328., 217., 28., 100.)
         };
         let bars = std::array::from_fn(|i| {
-            ToggleCell::control(
+            let bottom = by + i as f32 * stride + heading_h;
+            let hit_h = heading_h.max(30.);
+            ToggleCell::control_with_hit(
                 if i == 0 { "Top bar" } else { "Bottom bar" },
                 false,
                 at(bx, by + i as f32 * stride, bw, heading_h),
+                at(bx, bottom - hit_h, bw, hit_h),
                 &t,
             )
         });
@@ -849,13 +848,15 @@ fn draw_toggle_header(cx: &mut DrawCx, cell: &ToggleCell) {
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect) -> Vec<crate::ui::fit::Parts> {
     let root = ReaderLayout::new(t, screen, &PageLayout::default(), &Default::default());
+    let (less, _, more) = root.stepper.parts();
     let mut controls = vec![
         root.navigation.rect(),
         root.master.cell,
         root.progress.cell,
         root.marks.cell,
         root.reset.hit_rect(),
-        root.stepper.rect(),
+        less,
+        more,
     ];
     controls.extend(root.positions.iter().map(Button::hit_rect));
     controls.extend(root.margins.iter().map(Button::hit_rect));

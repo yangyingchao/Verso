@@ -50,6 +50,64 @@ fn landscape_orientation_keeps_full_host_and_scales_three_equal_choice_regions()
     }
 }
 
+#[test]
+fn dock_and_touch_targets_match_physical_edges() {
+    for (w, h, dpi) in crate::ui::fit::touch_screens() {
+        let screen = Rect::new(0, 0, w, h);
+        let t = Theme::for_dpi(dpi).with_reference(ReferenceViewport::new(screen));
+        let layout = DrawerLayout::new(&t, screen, 2, 9, false, false);
+        let orientation = if w > h { Orientation::Landscape } else { Orientation::Portrait };
+        let rotation = RotationPanel::new(&t, screen, orientation, Some(AutoRotate::All));
+        for panel in [layout.panel, rotation.panel] {
+            assert!(screen.contains_rect(&panel));
+            assert_eq!(panel.y, screen.y, "{screen:?}");
+            assert_eq!(panel.right(), screen.right(), "{screen:?}");
+        }
+        let mut controls = layout.tiles.clone();
+        controls.extend(layout.sliders.iter().map(|r| row_parts(&t, *r, w > h).slider));
+        crate::ui::fit::check_targets(&t, layout.panel, &controls);
+        let mut choices = rotation.arrows[..3].to_vec();
+        choices.extend(rotation.auto.unwrap().1);
+        crate::ui::fit::check_targets(&t, rotation.panel, &choices);
+
+        let mut d = TopDrawer::new(
+            &t,
+            screen,
+            orientation,
+            false,
+            Some(LIGHT),
+            LightRange::default(),
+            net(Some(true), false),
+            vec![Tile::Orientation, Tile::Connections, Tile::Refresh],
+            None,
+            Instant::now(),
+        );
+        let mut targets = d.layout.tiles.clone();
+        targets.extend([d.back.as_ref().unwrap().rect(), d.settings.rect()]);
+        targets.extend([d.light.as_ref().unwrap().bounds(), d.warmth.as_ref().unwrap().bounds()]);
+        crate::ui::fit::check_targets(&t, d.rect(), &targets);
+        // The grip is a cue. Swipe dismissal is not restricted to its three-pixel line.
+        let side = crate::ui::fit::touch_minimum(&t);
+        let grip = Rect::new(d.layout.handle.center().x - side / 2, d.rect().bottom() - side, side, side);
+        for from in crate::ui::fit::sample_points(grip) {
+            d.on_gesture(&Gesture::Down(from));
+            assert_eq!(
+                d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) }),
+                Some(DrawerEvent::Close)
+            );
+        }
+        tap_tile(&mut d, Tile::Connections);
+        assert_eq!(d.rect().right(), screen.right());
+        assert_eq!(d.rect().y, screen.y);
+        let mut targets = vec![d.connections.transfer.0, d.connections.policy.hit_rect()];
+        for (_, row, toggle) in &d.connections.rows {
+            assert!(row.contains_rect(&toggle.hit_rect()));
+            targets.push(toggle.hit_rect());
+        }
+        crate::ui::fit::check_targets(&t, d.rect(), &targets);
+    }
+}
+
 fn rows(l: &DrawerLayout) -> Vec<Vec<Rect>> {
     let mut rows: Vec<Vec<Rect>> = Vec::new();
     for &r in &l.tiles {

@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// Fill any leftover pixels on the cross axis without stretching the controls.
+pub(super) fn dock_panel(screen: Rect, panel: Rect) -> Rect {
+    if screen.w > screen.h {
+        Rect { y: screen.y, h: screen.h, ..panel }
+    } else {
+        Rect { x: screen.x, w: screen.w, ..panel }
+    }
+}
+
 /// Balanced rows with the approved portrait four / landscape three columns.
 /// Capability projections of zero, one and two retain their exact size.
 pub(super) fn tile_rows(tiles: usize, landscape: bool) -> Vec<usize> {
@@ -14,7 +23,7 @@ pub(super) fn tile_rows(tiles: usize, landscape: bool) -> Vec<usize> {
 
 impl DrawerLayout {
     pub fn new(_t: &Theme, screen: Rect, sliders: usize, tiles: usize, _book: bool, _ssh_note: bool) -> Self {
-        let v = ReferenceViewport::new(screen);
+        let v = ReferenceViewport::top_or_right(screen);
         let wide = v.logical_width == 480;
         let width = if wide { 288.0 } else { 360.0 };
         let x = if wide { 192.0 } else { 0.0 };
@@ -40,7 +49,7 @@ impl DrawerLayout {
             y += 56.;
         }
         let handle_y = if wide { 352. } else { y };
-        let panel = v.rect(x, 0., width, if wide { 360. } else { y + 9. });
+        let panel = dock_panel(screen, v.rect(x, 0., width, if wide { 360. } else { y + 9. }));
         let mut handle = v.rect(x + (width - 32.) / 2., handle_y + 2.5, 32., 3.);
         // Round the independent centered glyph against the already rounded
         // panel, rather than accumulating opposite half-pixel edge rounding.
@@ -52,7 +61,7 @@ impl DrawerLayout {
             dividers: Vec::new(),
             sliders: rows,
             tiles: rects,
-            rotation: v.rect(x, 0., width, if wide { 360. } else { 208. }),
+            rotation: dock_panel(screen, v.rect(x, 0., width, if wide { 360. } else { 208. })),
             handle,
         }
     }
@@ -60,7 +69,7 @@ impl DrawerLayout {
 
 impl RotationPanel {
     pub(super) fn new(_t: &Theme, screen: Rect, _orientation: Orientation, auto_rotate: Option<AutoRotate>) -> Self {
-        let v = ReferenceViewport::new(screen);
+        let v = ReferenceViewport::top_or_right(screen);
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
         let auto = auto_rotate.map(|_| {
@@ -71,17 +80,20 @@ impl RotationPanel {
             (label, cells, std::array::from_fn(|_| Press::default()))
         });
         Self {
-            panel: v.rect(
-                x,
-                0.,
-                width,
-                if wide {
-                    360.
-                } else if auto.is_some() {
-                    265.
-                } else {
-                    176.
-                },
+            panel: dock_panel(
+                screen,
+                v.rect(
+                    x,
+                    0.,
+                    width,
+                    if wide {
+                        360.
+                    } else if auto.is_some() {
+                        265.
+                    } else {
+                        176.
+                    },
+                ),
             ),
             title: v.rect(x + 16., 0., width - 32., 36.),
             arrows: std::array::from_fn(|i| {

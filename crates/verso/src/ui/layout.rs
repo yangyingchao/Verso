@@ -133,6 +133,17 @@ impl ReferenceViewport {
         }
     }
 
+    /// Drawer content keeps uniform scaling, flush with its opening edge.
+    pub fn top_or_right(bounds: Rect) -> Self {
+        let mut v = Self::new(bounds);
+        if bounds.w > bounds.h {
+            v.origin_x = bounds.right() as f32 - v.logical_width as f32 * v.scale;
+        } else {
+            v.origin_y = bounds.y as f32;
+        }
+        v
+    }
+
     pub fn rect(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
         let left = (self.origin_x + x * self.scale).round() as i32;
         let top = (self.origin_y + y * self.scale).round() as i32;

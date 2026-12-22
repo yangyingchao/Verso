@@ -95,8 +95,7 @@ impl Overview {
         self.done.place_with_hit(self.done_rect.center_box(self.done_rect.w, t.px(34.)), self.done_rect);
         // Preserve the pressed side across frames; 40px glyphs sit in full targets.
         let step = Rect::new(self.daily.right() - t.px(140.), self.daily.y + t.px(44.), t.px(140.), t.px(44.));
-        self.stepper.place_control(step, t);
-        self.stepper.place(step, t.control_target());
+        self.stepper.place_control_row(step, t.control_target(), t);
     }
     fn controls(&mut self, cx: &mut DrawCx, h: &History) {
         let t = cx.theme;

@@ -84,8 +84,8 @@ impl InputPanel {
     fn place(&mut self, t: &Theme) {
         // Keep the header clear even on a short landscape viewport.
         self.panel_top = self.keyboard.rect().y - t.px(162.);
-        let width = self.screen.w - 2 * t.margin;
-        self.field_rect = Rect::new(self.screen.x + t.margin, self.panel_top + t.px(52.), width, t.target);
+        let column = super::shell::form_column(self.screen.inset_xy(t.margin, 0), t);
+        self.field_rect = Rect::new(column.x, self.panel_top + t.px(52.), column.w, t.target);
         let actions = Rect { y: self.field_rect.bottom() + t.px(10.), ..self.field_rect };
         self.cancel.place(actions.column(2, t.px(10.), 0), t);
         self.save.place(actions.column(2, t.px(10.), 1), t);
@@ -129,7 +129,8 @@ impl InputPanel {
         let panel = Rect::new(self.screen.x, top, self.screen.w, kb.y - top);
         cx.fill(panel, PAPER);
         cx.hline(panel.y, panel.x, panel.right(), t.border, INK);
-        cx.line(self.heading, t.heading, self.heading_rect(), HAlign::Left);
+        let heading = if self.field_rect.w < self.screen.w - 2 * t.margin { t.section } else { t.heading };
+        cx.line(self.heading, heading, self.heading_rect(), HAlign::Left);
         self.field.draw(cx);
         self.cancel.draw(cx);
         self.save.draw(cx);
@@ -174,7 +175,7 @@ mod tests {
 
     #[test]
     fn panel_owns_confirmation_through_symbols_and_language_changes() {
-        for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1024, 758, 212), (1072, 1448, 300), (2480, 1860, 300)] {
+        for (w, h, dpi) in crate::ui::fit::touch_screens() {
             let screen = Rect::new(0, 0, w, h);
             let t = super::super::shell::theme(&Theme::for_dpi(dpi), screen);
             for numbers in [false, true] {
@@ -182,6 +183,8 @@ mod tests {
                 panel.numbers = numbers;
                 panel.open(&t, "", 16);
                 let kb = panel.keyboard.rect();
+                assert_eq!(panel.field_rect.w, (screen.w - 2 * t.margin).min(t.mm(140.)));
+                assert!((panel.field_rect.center().x - screen.center().x).abs() <= 1);
                 assert!(panel.panel_top >= t.top_bar - 1);
                 let save = panel.save.hit_rect();
                 let cancel = panel.cancel.hit_rect();

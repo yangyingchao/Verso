@@ -5,7 +5,7 @@ use super::*;
 impl Editor {
     fn new(field: Field, value: String, t: &Theme, screen: Rect, layouts: &[KeyboardLayout]) -> Self {
         let t = &shell::theme(t, screen);
-        let area = screen.split_top(t.top_bar).1.inset(t.margin);
+        let area = shell::form_column(screen.split_top(t.top_bar).1.inset(t.margin), t);
         let mut input =
             TextField::new(if matches!(field, Field::Languages(_)) { "Language codes" } else { "Set name" });
         input.edit(&TextInput::Insert(value));

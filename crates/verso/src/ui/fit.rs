@@ -1,7 +1,7 @@
 //! The shared check behind `screens/fit_tests.rs`: every sheet fits every
 //! screen. Each screen module builds its sheets in their fullest state in a
 //! `#[cfg(test)] fn fit_samples` and describes each one as `Parts`; the sweep
-//! runs `check` on every sample at every size in `SCREENS`.
+//! runs `check` on every sample at every size in `touch_screens`.
 
 use crate::geom::Rect;
 use crate::gfx::{TextRenderer, TextStyle};
@@ -10,6 +10,45 @@ use crate::ui::theme::Theme;
 /// Both orientations of the Paperwhite (300 dpi) and of a 6" 167 dpi Kindle,
 /// as (width, height, dpi).
 pub const SCREENS: [(i32, i32, u32); 4] = [(1272, 1696, 300), (1696, 1272, 300), (600, 800, 167), (800, 600, 167)];
+
+/// Distinct display dimensions. Oasis 3 and Colorsoft share one geometry.
+pub fn touch_screens() -> impl Iterator<Item = (i32, i32, u32)> {
+    [
+        (600, 800, 167),
+        (758, 1024, 212),
+        (1072, 1448, 300),
+        (1236, 1648, 300),
+        (1264, 1680, 300),
+        (1272, 1696, 300),
+        (1860, 2480, 300),
+    ]
+    .into_iter()
+    .flat_map(|(w, h, dpi)| [(w, h, dpi), (h, w, dpi)])
+}
+
+pub fn touch_minimum(t: &Theme) -> i32 {
+    (7.0 * t.dpi / 25.4).ceil() as i32
+}
+
+/// Effective touch allocations, after the host has divided any shared rows.
+pub fn check_targets(t: &Theme, panel: Rect, targets: &[Rect]) {
+    for (i, hit) in targets.iter().enumerate() {
+        assert!(
+            panel.contains_rect(hit) && hit.w.min(hit.h) >= touch_minimum(t),
+            "{panel:?} / {hit:?} at {} dpi",
+            t.dpi
+        );
+        for other in &targets[i + 1..] {
+            assert!(hit.intersect(other).is_none(), "{panel:?} / {hit:?} overlaps {other:?}");
+        }
+    }
+}
+
+pub fn sample_points(r: Rect) -> [crate::geom::Point; 5] {
+    let p = r.center();
+    use crate::geom::Point;
+    [p, Point::new(r.x, p.y), Point::new(r.right() - 1, p.y), Point::new(p.x, r.y), Point::new(p.x, r.bottom() - 1)]
+}
 
 /// I2.1 changed specimens only; do not broaden incumbent screen acceptance.
 pub const FOUNDATION_SCREENS: [(i32, i32, u32); 4] =
@@ -91,10 +130,14 @@ pub fn check(t: &Theme, screen: Rect, p: &Parts) -> Vec<String> {
             (reference.px(l), reference.px(r), reference.px_f32(h).floor() as i32)
         });
     let margins = Rect { x: screen.x + leading, w: screen.w - leading - trailing, ..screen };
+    let physical = touch_minimum(t);
     let keyboard_y = p.keyboard.map_or(i32::MAX, |k| k.y);
     for (i, b) in p.buttons.iter().enumerate() {
         if !p.panel.contains_rect(b) || !margins.contains_rect(b) {
             fail(format!("button {b:?} leaves the panel {:?} or the margins", p.panel));
+        }
+        if b.w.min(b.h) < physical {
+            fail(format!("button {b:?} needs at least {physical} pixels on both axes"));
         }
         let lowest = minimum;
         if b.h < lowest {

@@ -208,8 +208,8 @@ impl DictionaryFolders {
         let gap = t.px(10.);
         let buttons = c.bottom() - gap - t.target;
         let half = (c.w - gap) / 2;
-        self.add.place(Rect::new(c.x, buttons, half, t.target), t);
-        self.rescan.place(Rect::new(c.right() - half, buttons, half, t.target), t);
+        self.rescan.place(Rect::new(c.x, buttons, half, t.target), t);
+        self.add.place(Rect::new(c.right() - half, buttons, half, t.target), t);
         let mut above = buttons;
         if self.preset_offered() {
             // Leave rounding room for three complete rows with the optional shortcut.
@@ -661,6 +661,42 @@ mod tests {
     }
 
     #[test]
+    fn left_rescans_once_and_right_opens_picker_during_scan() {
+        let mut f = Fixture::new();
+        let file = f.root.join("unreadable");
+        std::fs::write(&file, b"preserve").unwrap();
+        f.store.save_dictionary_folders(std::slice::from_ref(&file)).unwrap();
+        for (w, h) in [(600, 800), (800, 600)] {
+            f.screen = Rect::new(0, 0, w, h);
+            f.theme = Theme::for_dpi(167);
+            let mut s = f.screen();
+            wait(&mut s);
+            assert!(s.status(FIXED).starts_with("Couldn’t read everything"));
+            with_cx(&f.theme, |cx| {
+                cx.screen = f.screen;
+                let tap = |s: &mut DictionaryFolders, p, cx: &mut EventCx| {
+                    s.on_gesture(Gesture::Down(p), cx);
+                    s.on_gesture(Gesture::Tap(p), cx)
+                };
+                let left = s.rescan.hit_rect().center();
+                assert!(left.x < w / 2);
+                assert!(matches!(tap(&mut s, left, cx), Action::None));
+                assert!(s.pending);
+                let id = s.request;
+                assert!(matches!(tap(&mut s, left, cx), Action::None));
+                for p in crate::ui::fit::sample_points(s.add.hit_rect()) {
+                    assert!(p.x > w / 2);
+                    assert!(matches!(tap(&mut s, p, cx), Action::Push(_)));
+                }
+                assert_eq!(id, s.request);
+            });
+            wait(&mut s);
+            assert_eq!(std::fs::read(&file).unwrap(), b"preserve");
+            assert_eq!(f.on_disk(), std::slice::from_ref(&file));
+        }
+    }
+
+    #[test]
     fn folders_keep_rows_and_actions_clear_of_pagination() {
         let mut f = Fixture::new();
         for (w, h, dpi) in [(600, 800, 167), (758, 1024, 212), (1236, 1648, 300), (1860, 2480, 300)] {
@@ -678,6 +714,7 @@ mod tests {
                     assert_eq!(pager.y, s.list.bottom());
                     assert!(pager.bottom() <= s.note.y);
                     assert!(count == 1 || pager.h >= minimum);
+                    assert!(s.rescan.hit_rect().right() < s.add.hit_rect().x);
                     let controls = [s.add.hit_rect(), s.rescan.hit_rect(), s.add_preset.hit_rect()];
                     for (i, r) in controls.iter().enumerate() {
                         assert!(r.y >= s.note.bottom() && f.screen.contains_rect(r));

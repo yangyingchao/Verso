@@ -105,6 +105,23 @@ impl Calendar {
         self.toggle.on = self.grouped;
         self.toggle.place(self.toggle_rect.right(), self.toggle_rect.center().y, t);
     }
+    #[cfg(test)]
+    pub(super) fn check_targets(&self, t: &Theme, h: &History) {
+        let mut targets = self.cells.clone();
+        targets.extend([self.prev.rect(), self.next.rect(), self.view_rect]);
+        crate::ui::fit::check_targets(t, self.screen, &targets);
+        let cal = h.calendar(self.month);
+        for (i, r) in self.cells.iter().enumerate() {
+            let expected = i
+                .checked_sub(cal.lead)
+                .and_then(|index| cal.days.get(index))
+                .map(|(day, _)| *day)
+                .filter(|day| *day <= h.today());
+            for p in crate::ui::fit::sample_points(*r) {
+                assert_eq!(self.day_at(p, h), expected);
+            }
+        }
+    }
     fn day_at(&self, p: crate::geom::Point, h: &History) -> Option<Day> {
         let cal = h.calendar(self.month);
         let i = self.cells.iter().position(|r| r.contains(p))?;

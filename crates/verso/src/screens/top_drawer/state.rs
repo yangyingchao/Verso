@@ -384,9 +384,12 @@ impl TopDrawer {
         text: &mut crate::gfx::TextRenderer,
         ssh_endpoint: Option<String>,
     ) {
-        let v = ReferenceViewport::new(self.screen);
+        let v = ReferenceViewport::top_or_right(self.screen);
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
+        // A rounded 44-unit toggle may be one pixel taller than a row whose
+        // top and bottom were rounded independently. Budget its whole hit area.
+        let min_row = 44_f32.max(t.control_target() as f32 / v.scale);
         let mut y = 36.;
         let mut rows = Vec::new();
         for connection in Connection::ALL {
@@ -403,7 +406,7 @@ impl TopDrawer {
             let text_width = t.px_f32(width - 32. - 78.);
             let secondary =
                 if detail.is_empty() { 0. } else { text.measure(&detail, style, Some(text_width)).1.ceil() / v.scale };
-            let height = (32. + secondary).max(44.);
+            let height = (32. + secondary).max(min_row);
             let row = v.rect(x + 16., y, width - 32., height);
             let mut toggle = Toggle::control(view.confirmed.unwrap_or(false));
             toggle.enabled = view.enabled;
@@ -430,7 +433,7 @@ impl TopDrawer {
             .ceil()
                 / v.scale
         };
-        let policy_height = (32. + policy_secondary).max(44.);
+        let policy_height = (32. + policy_secondary).max(min_row);
         let policy_row = v.rect(x + 16., y, width - 32., policy_height);
         let mut policy = Toggle::control(self.policy.saved);
         policy.enabled = self.policy.available && !self.policy.saving && self.transfer_available();
@@ -446,7 +449,7 @@ impl TopDrawer {
         let bottom = if wide { 360. } else { y + 12. };
         let handle = v.rect(x + (width - 36.) / 2., bottom - 7., 36., 3.);
         self.connections = ConnectionsPanel {
-            panel: v.rect(x, 0., width, bottom),
+            panel: layout::dock_panel(self.screen, v.rect(x, 0., width, bottom)),
             rows,
             transfer,
             policy_heading,

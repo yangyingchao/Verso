@@ -80,13 +80,24 @@ impl Stepper {
             self.repeat_at = None;
             return false;
         }
-        self.value_w = t.px(44.0);
-        self.place(area.center_box(w, h), t.px(40.0));
+        self.place_control_row(area.center_box(w, h), t.px(40.), t);
         true
+    }
+
+    /// The host supplies a complete row for both controls, including hit padding.
+    pub fn place_control_row(&mut self, row: Rect, side: i32, t: &Theme) {
+        self.value_w = t.px(44.);
+        self.place(row, side);
     }
 
     /// `side_w` is the width of each tappable side.
     pub fn place(&mut self, rect: Rect, side_w: i32) {
+        // Repainting the same row during a hold must keep its repeat timer.
+        // A moved/resized target cannot inherit the previous finger.
+        if self.rect != rect || self.side_w != side_w {
+            self.pressed = None;
+            self.repeat_at = None;
+        }
         self.rect = rect;
         self.side_w = side_w;
     }
@@ -342,6 +353,38 @@ mod tests {
 #[cfg(test)]
 mod control_tests {
     use super::*;
+    #[test]
+    fn separated_controls_accept_edges_repeats_and_cancel_on_relocation() {
+        for (w, h, dpi) in crate::ui::fit::touch_screens() {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(dpi).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            let mut s = Stepper::control("10", &t);
+            assert!(s.place_control(screen, &t));
+            let (less, _, more) = s.parts();
+            crate::ui::fit::check_targets(&t, screen, &[less, more]);
+            for (r, step) in [(less, Step::Less), (more, Step::More)] {
+                for p in crate::ui::fit::sample_points(r) {
+                    s.on_gesture(&Gesture::Down(p));
+                    assert_eq!(s.on_gesture(&Gesture::Tap(p)), Some(step));
+                }
+                for x in [less.right(), more.x - 1] {
+                    let p = Point::new(x, r.center().y);
+                    s.on_gesture(&Gesture::Down(p));
+                    assert_eq!(s.on_gesture(&Gesture::Tap(p)), None);
+                }
+                let p = r.center();
+                s.on_gesture(&Gesture::Down(p));
+                assert_eq!(s.on_gesture(&Gesture::LongPress(p)), Some(step));
+                assert!(s.place_control(screen, &t));
+                assert_eq!(s.on_tick(s.deadline().unwrap()), Some(step));
+                assert!(s.place_control(screen.moved(0, 5), &t));
+                assert_eq!(s.deadline(), None);
+                assert_eq!(s.on_gesture(&Gesture::Tap(p)), None);
+                assert!(s.place_control(screen, &t));
+            }
+        }
+    }
+
     #[test]
     fn boundary_changes_cancel_tap_hold_and_repeats() {
         let t = Theme::for_dpi(300);
