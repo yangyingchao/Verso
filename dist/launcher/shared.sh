@@ -125,6 +125,8 @@ BUFFERED_ARM=d15e7a46f8d17a9128b29f4d166c30f9b59261696f7e589872d8c0a7913f28be
 COMPACT_ARM=539ac12acafb1f464e1701d3bbff09e4a69ae8075dfb96b934dd71261f74caa2
 # PPW5 physical UI refinements including Library & Home density, aa8b87b5.
 PPW5_UI_ARM=28efe7988ca7dd87fc56ba1954ed81ee93b46cec1d24f8ae68f88506693273db
+# PPW5 Reader source pin and confirmed save recovery, ce776145.
+PPW5_SAVE_ARM=24f45e4f321e6320c609d4c13c1d6af4fa82bd410a9f4365e8339b2468442725
 # Separate trusted bootstrap tool (verso-pin b9f1875e), never an app identity.
 PIN_TOOL_SHA256=9e0b96caaa95c0490d3b4cba4fb64742ae15a4b9cd6e613918abba12b3d29a81
 PIN_TOOL="$APP_DIR/tools/vrd-pin"
@@ -160,7 +162,7 @@ image_hash() {
 }
 
 supports_live_compare() {
-    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ]
+    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ] || [ "$1" = "$PPW5_SAVE_ARM" ]
 }
 
 # Called only after hashing the private copy and matching a literal above.
@@ -235,7 +237,7 @@ pin_image() {
         startup_mark pin-private-hash-ready
     fi
     case "$DEVICE:$digest" in
-        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM") ;;
+        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM" | "Kindle:$PPW5_SAVE_ARM") ;;
         *) return 1 ;;
     esac
     # Only the first live comparison for the buffered app was performed
