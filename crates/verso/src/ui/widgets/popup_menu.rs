@@ -154,10 +154,14 @@ impl PopupMenu {
         let top = screen.y + t.px(44.);
         let bottom = screen.bottom() - t.px(44.);
         let gap = t.px(3.);
-        self.rect.y = if anchor.bottom() + gap + self.rect.h <= bottom {
-            anchor.bottom() + gap
-        } else if anchor.y - gap - self.rect.h >= top {
-            anchor.y - gap - self.rect.h
+        // A trigger may be inside the header/footer itself. Constrain both
+        // candidate edges before testing how much space they leave.
+        let below = (anchor.bottom() + gap).max(top);
+        let above = (anchor.y - gap).min(bottom);
+        self.rect.y = if below + self.rect.h <= bottom {
+            below
+        } else if above - self.rect.h >= top {
+            above - self.rect.h
         } else {
             let right = anchor.right() + gap;
             let left = anchor.x - gap - self.rect.w;
@@ -235,7 +239,7 @@ impl PopupMenu {
     /// Floating dropdowns share the usable body, including a reserved footer.
     /// Reflow whole rows into columns when needed; never compress their height.
     fn fit_reference(&mut self, screen: Rect, t: &Theme) {
-        let safe = Rect::new(screen.x + t.px(8.), screen.y + t.px(44.), screen.w - t.px(16.), screen.h - t.px(88.));
+        let safe = Rect::new(screen.x + t.px(8.), screen.y + t.px(44.), screen.w - t.px(16.), screen.h - 2 * t.px(44.));
         let capacity = ((safe.h - t.px(8.)) / self.row_h).max(1) as usize;
         let columns = self.items.len().max(1).div_ceil(capacity);
         self.rows = self.items.len().max(1).div_ceil(columns);
@@ -898,6 +902,7 @@ mod batch2_tests {
                 for anchor in [Rect::new(0, 0, 44, 44), Rect::new(w - 44, h - 44, 44, 44)] {
                     let mut menu = PopupMenu::reference(vec![(None, "Choice".into()); count], anchor, screen, &t);
                     assert!(screen.contains_rect(&menu.rect));
+                    assert!(menu.rect.y >= screen.y + t.px(44.));
                     assert!(menu.rect.bottom() <= screen.bottom() - t.px(44.));
                     for (i, r) in menu.item_rects(&t).into_iter().enumerate() {
                         assert!(menu.rect.contains_rect(&r));
