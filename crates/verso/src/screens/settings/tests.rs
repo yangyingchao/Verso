@@ -191,7 +191,7 @@ fn opens<P: Page>(parent: &mut SettingsPage<P>, row: RowId, id: PageId, t: &Them
                 t,
                 screen,
                 if id.reference() || id == PageId::InterfaceFont {
-                    crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.)
+                    crate::ui::layout::ReferenceViewport::new(screen).rect(6., 0., 44., 44.)
                 } else {
                     back(t)
                 }
@@ -216,10 +216,10 @@ fn every_page_opens_from_its_row_and_back_returns() {
         let (Action::Push(mut page), _) = tap(&mut list, &t, screen, row) else { panic!("row {i} opens {id:?}") };
         assert_eq!(page.name(), id.title());
         draw(page.as_mut(), &t, screen);
+        let close = crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.);
+        assert!(matches!(tap(page.as_mut(), &t, screen, close).0, Action::CloseSettings), "{id:?}'s Close");
         let back_target = if id.reference() || id == PageId::InterfaceFont {
-            // The approved 62A slice has trailing Back; other Settings owners
-            // retain their existing header until their own implementation batch.
-            crate::ui::layout::ReferenceViewport::new(screen).rect(310., 0., 44., 44.)
+            crate::ui::layout::ReferenceViewport::new(screen).rect(6., 0., 44., 44.)
         } else {
             back(&t)
         };

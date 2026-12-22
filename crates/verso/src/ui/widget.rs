@@ -43,7 +43,7 @@ impl<'a> DrawCx<'a> {
     /// Reborrow the current frame for controls using local typography.
     /// Keep widget refresh requests attached to the frame, including nested lists.
     pub fn with_theme<'b>(&'b mut self, theme: &'b Theme) -> DrawCx<'b> {
-        DrawCx::new(self.canvas, self.text, self.icons, theme, self.hints)
+        DrawCx { battery: self.battery, ..DrawCx::new(self.canvas, self.text, self.icons, theme, self.hints) }
     }
 
     /// Asks for `mode` wherever `rect` changed in this frame (see `ui::damage`).
@@ -110,64 +110,50 @@ impl<'a> DrawCx<'a> {
 
     pub fn battery(&mut self, rect: Rect) {
         if let Some(battery) = self.battery {
-            let label = format!("{}%{}", battery.percent, if battery.charging { " · Charging" } else { "" });
-            self.line(&label, self.theme.caption, rect, HAlign::Right);
+            let width = self.battery_width(battery);
+            self.battery_indicator(Rect { x: rect.right() - width.min(rect.w), w: width.min(rect.w), ..rect });
         }
     }
 
-    /// A battery outline filled to its level, or with a bolt while charging.
     pub fn battery_icon(&mut self, square: Rect, battery: crate::platform::Battery, gray: u8) {
-        if square.is_empty() {
-            return;
-        }
-        let icon = if battery.charging { Icon::BatteryCharging } else { Icon::Battery };
-        self.icons.draw(self.canvas, icon, square, gray);
-        if !battery.charging {
-            // Inside the 24-unit outline (body x 2–18, y 7–17, 2-unit stroke),
-            // one unit clear of the stroke: x 4–16, y 9–15.
-            let unit = square.w as f32 / 24.0;
-            let full = 12.0 * unit;
-            let w = (full * battery.percent.min(100) as f32 / 100.0).round() as i32;
-            let x = square.x + (4.0 * unit).round() as i32;
-            let y = square.y + (9.0 * unit).round() as i32;
-            self.fill(Rect::new(x, y, w.max(1), (6.0 * unit).round() as i32), gray);
-        }
+        self.icons.draw(self.canvas, Icon::battery(battery), square, gray);
     }
 
-    /// Dynamic battery icon (proportional fill or charging bolt) + `"82%"`,
-    /// left-aligned inside `rect` and clipped to it so it never overflows.
-    #[cfg(test)]
-    pub fn battery_indicator(&mut self, rect: Rect) {
+    pub(crate) fn battery_width(&mut self, battery: crate::platform::Battery) -> i32 {
+        let t = self.theme;
+        let size = t.mm(BATTERY_ICON_MM);
+        if battery.charging {
+            return size;
+        }
+        size + t.mm(BATTERY_GAP_MM) + self.text.width(&battery_label(battery), t.caption).ceil() as i32
+    }
+
+    fn battery_indicator(&mut self, rect: Rect) {
         let Some(battery) = self.battery else { return };
-        self.battery_with_label(rect, battery, &battery_label(battery));
-    }
-
-    #[cfg(test)]
-    fn battery_with_label(&mut self, rect: Rect, battery: crate::platform::Battery, label: &str) {
         if rect.is_empty() {
             return;
         }
         let t = self.theme;
-        let style = t.small.gray(crate::ui::theme::INK);
         let icon = t.mm(BATTERY_ICON_MM).min(rect.h).min(rect.w);
         let square = Rect::new(rect.x, rect.y + (rect.h - icon) / 2, icon, icon);
-        self.battery_icon(square, battery, style.gray);
+        self.battery_icon(square, battery, crate::ui::theme::INK);
         let text_x = square.right() + t.mm(BATTERY_GAP_MM);
-        if text_x < rect.right() {
-            self.line(label, style, Rect::new(text_x, rect.y, rect.right() - text_x, rect.h), HAlign::Left);
+        if !battery.charging && text_x < rect.right() {
+            self.line(
+                &battery_label(battery),
+                t.caption,
+                Rect::new(text_x, rect.y, rect.right() - text_x, rect.h),
+                HAlign::Left,
+            );
         }
     }
 }
 
-/// The battery indicator's icon, and the gap between it and its label.
-#[cfg(test)]
 const BATTERY_ICON_MM: f32 = 5.4;
-#[cfg(test)]
 const BATTERY_GAP_MM: f32 = 0.8;
 
-#[cfg(test)]
-fn battery_label(battery: crate::platform::Battery) -> String {
-    format!("{}%", battery.percent.min(100))
+pub(crate) fn battery_label(battery: crate::platform::Battery) -> String {
+    if battery.charging { String::new() } else { format!("{}%", battery.percent.min(100)) }
 }
 
 /// Tracks a finger on something you can tap.
@@ -292,6 +278,7 @@ mod tests {
         let high = render(Some(Battery { percent: 95, charging: false }), slot);
         let charging = render(Some(Battery { percent: 95, charging: true }), slot);
         assert!(ink(&high, slot) > ink(&low, slot), "fill grows with charge");
+        assert_eq!(charging, render(Some(Battery { percent: 7, charging: true }), slot));
         assert_ne!(high, charging, "charging draws the bolt instead of the fill");
         assert_eq!(ink(&high, slot), ink(&high, full_screen), "nothing overflows the battery slot");
         assert_eq!(ink(&charging, slot), ink(&charging, full_screen), "charging never overflows either");

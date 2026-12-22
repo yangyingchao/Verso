@@ -99,8 +99,15 @@ fn picker_and_editor_dismiss_one_level_and_restore_parent_without_submitting_dra
     wait(&mut l, &t, screen);
     let frame = l.rect(&t);
     let original_request = l.request;
-    let outside = crate::geom::Point::new(10, 10);
     l.open_picker(&t);
+    let back = l.back.rect().center();
+    let close = l.close.rect().center();
+    assert!(back.x < close.x);
+    assert!(tap(&mut l, back, &t, screen).is_none());
+    assert!(l.picker.is_none());
+    l.open_picker(&t);
+    assert!(matches!(tap(&mut l, close, &t, screen), Some(LookupEvent::Close)));
+    let outside = crate::geom::Point::new(10, 10);
     assert_eq!(l.rect(&t), frame);
     assert!(!l.allows_handles());
     let set = l.picker.as_ref().unwrap().set.rect().center();

@@ -120,6 +120,10 @@ impl Lookup {
             if self.close.on_gesture(g) {
                 return Some(LookupEvent::Close);
             }
+            if self.back.on_gesture(g) {
+                self.on_text_input(&TextInput::Dismiss, cx);
+                return None;
+            }
             if self.search.on_gesture(g) {
                 self.on_text_input(&TextInput::Submit, cx);
                 return None;
@@ -159,7 +163,11 @@ impl Lookup {
         {
             return None;
         }
-        if self.sheet.on_gesture(g) {
+        if self.close.on_gesture(g) {
+            self.navigation.cancel();
+            return Some(LookupEvent::Close);
+        }
+        if self.sheet.on_gesture(g) || self.back.on_gesture(g) {
             self.navigation.cancel();
             if let Some(p) = &mut self.picker {
                 if p.sets {
@@ -186,10 +194,6 @@ impl Lookup {
                 return None;
             }
             return Some(LookupEvent::Close);
-        }
-        if self.back.on_gesture(g) {
-            self.go_back();
-            return None;
         }
         if self.expand.on_gesture(g) {
             if self.on_wikipedia() {

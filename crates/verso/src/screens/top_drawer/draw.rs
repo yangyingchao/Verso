@@ -173,20 +173,7 @@ impl TopDrawer {
             );
         }
         if let Some(battery) = cx.battery {
-            let r = Rect::new(clock.right() + t.px(5.), s.y + t.px(15.), t.px(22.), t.px(14.));
-            let body = Rect::new(r.x, r.y + t.px(2.), t.px(18.), t.px(10.));
-            cx.canvas.stroke_rounded_rect(body, t.px_f32(1.), t.px_f32(1.5), INK);
-            cx.fill(Rect::new(r.x + t.px(20.), r.y + t.px(5.), t.px(2.).max(1), t.px(4.)), INK);
-            let fill = (t.px(14.) as f32 * battery.percent.min(100) as f32 / 100.).round() as i32;
-            if fill > 0 {
-                cx.fill(Rect::new(r.x + t.px(2.), r.y + t.px(4.), fill, t.px(6.)), INK);
-            }
-            if battery.charging {
-                let x = (r.right() + t.px(3.)) as f32;
-                let points = [(5., 0.), (0., 8.), (3.5, 8.), (1.5, 14.), (9., 5.5), (5., 5.5)]
-                    .map(|(dx, dy)| (x + t.px_f32(dx), r.y as f32 + t.px_f32(dy)));
-                cx.canvas.fill_polygon(&points, INK);
-            }
+            cx.battery_icon(Self::battery_rect(t, clock), battery, INK);
         }
     }
 

@@ -736,6 +736,20 @@ impl Screen for Reader {
         }
         Action::None
     }
+    fn close_origin_tool(&mut self) {
+        match self.overlay {
+            Overlay::Text(_) | Overlay::Fonts(_) => self.close_text(),
+            Overlay::Lookup(_) => {
+                self.overlay = Overlay::None;
+                self.selection.clear();
+                if let Some(worker) = &self.dictionary {
+                    worker.cancel();
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn on_return(&mut self, cx: &mut EventCx) {
         let saved = self.store.settings();
         if self.store.settings_saves() != self.settings_seen {

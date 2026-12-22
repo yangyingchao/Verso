@@ -306,6 +306,9 @@ impl SettingsSearch {
     }
 }
 impl Screen for SettingsSearch {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn name(&self) -> &'static str {
         "Settings search"
     }
@@ -392,14 +395,14 @@ impl Screen for SettingsSearch {
             self.place(&t);
             return Action::None;
         }
-        if self.header.on_gesture(&g) {
-            if self.keyboard.visible {
+        if let Some(action) = self.header.on_gesture(&g) {
+            if self.keyboard.visible && matches!(action, Action::Pop) {
                 self.keyboard.visible = false;
                 self.field.focused = false;
                 self.apply(&t);
                 return Action::None;
             }
-            return Action::Pop;
+            return action;
         }
         if !self.field.value().is_empty() && self.clear.on_gesture(&g) {
             self.edit(&TextInput::Clear, cx);

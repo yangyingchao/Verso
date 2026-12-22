@@ -157,8 +157,11 @@ impl Wikipedia {
     pub fn show_matches(&mut self) {
         self.open = None;
     }
+    pub fn can_go_back(&self) -> bool {
+        self.open.is_some() && (self.article_from_list || self.matches.len() > 1)
+    }
     pub fn back_view(&mut self) -> bool {
-        if self.open.is_some() && (self.article_from_list || self.matches.len() > 1) {
+        if self.can_go_back() {
             self.open = None;
             return true;
         }

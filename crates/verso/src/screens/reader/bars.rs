@@ -112,7 +112,11 @@ pub(super) fn slots(
 ) -> Option<Rect> {
     let mut widths = [(0, 0); 3];
     let icon = battery_icon_size(style);
-    let lead = |text: &ItemText| if text.battery.is_some() { icon + style.text.size.round() as i32 / 4 } else { 0 };
+    let lead = |text: &ItemText| match text.battery {
+        Some(b) if b.charging => icon,
+        Some(_) => icon + style.text.size.round() as i32 / 4,
+        None => 0,
+    };
     let needs: [Option<Need>; 3] = std::array::from_fn(|i| {
         let (text, _) = texts[i].as_ref()?;
         let mut width = |s: &str| if s.is_empty() { 0 } else { cx.text.width(s, style.text).ceil() as i32 };
@@ -410,6 +414,7 @@ mod tests {
         let (full, _) = battery_bar(Some(Battery { percent: 100, charging: false }));
         let (charging, _) = battery_bar(Some(Battery { percent: 100, charging: true }));
         assert!(ink(&full, bar) > ink(&low, bar), "the fill follows the level");
+        assert_eq!(charging, battery_bar(Some(Battery { percent: 17, charging: true })).0);
         assert_ne!(full, charging, "charging shows the bolt instead");
         // The icon sits before the text, inside the bar, right-aligned with it.
         let text_w = TextRenderer::new().width("100%", Theme::for_dpi(300).caption).ceil() as i32;

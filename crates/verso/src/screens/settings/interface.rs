@@ -328,6 +328,9 @@ impl InterfaceFontScreen {
 }
 
 impl Screen for InterfaceFontScreen {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn name(&self) -> &'static str {
         PageId::InterfaceFont.title()
     }
@@ -450,8 +453,8 @@ impl Screen for InterfaceFontScreen {
             self.place(&t);
             return Action::None;
         }
-        if self.header.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.header.on_gesture(&g) {
+            return action;
         }
         if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(&g) {
             let index = self.first() + i;
@@ -603,7 +606,7 @@ mod tests {
         let adapted = shell::theme(&t, PW);
         assert!(matches!(
             tap(&mut s, &t, PW, Rect::new(PW.right() - adapted.px(50.), 0, adapted.px(44.), adapted.px(44.))).0,
-            Action::Pop
+            Action::CloseSettings
         ));
     }
 

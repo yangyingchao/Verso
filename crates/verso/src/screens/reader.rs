@@ -431,8 +431,8 @@ enum Overlay {
     Highlights(Box<annotations::View>),
     Footnote(Box<Footnote>),
     /// "Remove bookmark and its note?", for a toggle on a page whose
-    /// bookmark has a note; true when it came from the menu, which returns.
-    RemoveBookmark(Box<ConfirmDelete<bool>>),
+    /// bookmark has a note. Dismissal returns to the book.
+    RemoveBookmark(Box<ConfirmDelete<()>>),
     /// After a forward tap on the last page.
     End(Box<EndSheet>),
     /// A held picture, full screen.

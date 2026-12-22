@@ -654,7 +654,7 @@ async function loadStatus() {
   $("name").textContent = status.name || "{{DEVICE}}";
   const facts = [];
   if (typeof status.free === "number") facts.push(size(status.free) + " free");
-  if (status.battery) facts.push(status.battery.percent + "% battery" + (status.battery.charging ? ", charging" : ""));
+  if (status.battery) facts.push(status.battery.charging ? "Charging" : status.battery.percent + "% battery");
   $("facts").textContent = facts.length ? " · " + facts.join(" · ") : "";
   $("upload-pause").hidden = !status.upload_pause;
   $("upload-pause").textContent = status.upload_pause || "";

@@ -5,7 +5,7 @@ use crate::ui::gesture::Gesture;
 use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{Theme, TypeRole};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{IconButton, TopBar};
+use crate::ui::widgets::IconButton;
 
 pub(in crate::screens) fn theme(base: &Theme, screen: Rect) -> Theme {
     let mut t = base.with_reference(ReferenceViewport::new(screen));
@@ -21,33 +21,7 @@ pub(in crate::screens) fn theme(base: &Theme, screen: Rect) -> Theme {
     t
 }
 
-pub(in crate::screens) struct Header {
-    top: TopBar,
-    navigation: IconButton,
-}
-impl Header {
-    pub fn new(title: &str, root: bool, screen: Rect, t: &Theme) -> Self {
-        let mut top = TopBar::new(title, false);
-        top.border = false;
-        top.trailing = t.px(44.);
-        top.place(screen, t);
-        let mut navigation = IconButton::new(if root { Icon::Close } else { Icon::ArrowLeft });
-        navigation.place(Rect::new(screen.right() - t.px(50.), screen.y, t.px(44.), t.px(44.)));
-        Self { top, navigation }
-    }
-    pub fn draw(&self, cx: &mut DrawCx) {
-        self.top.draw(cx);
-        let r = self.top.rect();
-        cx.hline(r.bottom(), r.x, r.right(), cx.theme.hairline, crate::ui::theme::DIVIDER);
-        self.navigation.draw(cx);
-    }
-    pub fn on_gesture(&mut self, g: &Gesture) -> bool {
-        self.navigation.on_gesture(g)
-    }
-    pub fn is_pressed(&self) -> bool {
-        self.navigation.is_pressed()
-    }
-}
+pub(in crate::screens) use crate::screens::navigation::Header;
 
 pub(in crate::screens) fn heading(label: &str, r: Rect, cx: &mut DrawCx) {
     let t = cx.theme;

@@ -555,8 +555,37 @@ fn frozen_editor_returns_newlines_keeps_drafts_and_uses_explicit_save() {
         let p = v.close.rect().center();
         v.gesture(&Gesture::Down(p), &state, numbering, &t);
         v.gesture(&Gesture::Tap(p), &state, numbering, &t);
-        assert!(matches!(v.prompt, Some(Prompt::Discard)));
+        assert!(matches!(v.prompt, Some(Prompt::Discard(HeaderNav::Close))));
         assert!(v.editing_note());
+    }
+}
+#[test]
+fn notes_back_and_close_keep_separate_destinations() {
+    let state = ready(&["a"]);
+    let map = PageMap::default();
+    let n = PageNumbering { map: &map, mode: PageNumbers::Screen, hidden: crate::reader::hidden::Hidden::none() };
+    for (w, h) in [(600, 800), (800, 600), (1236, 1648), (1648, 1236)] {
+        let t = Theme::for_dpi(300);
+        let mut v = View::new(&t, Rect::new(0, 0, w, h), &state, n, None, None, &[], false);
+        let tap = |v: &mut View, r: Rect| {
+            v.gesture(&Gesture::Down(r.center()), &state, n, &t);
+            v.gesture(&Gesture::Tap(r.center()), &state, n, &t)
+        };
+        let (back, close) = (v.back.rect(), v.close.rect());
+        assert!(back.intersect(&close).is_none());
+        v.detail(0);
+        draw_view(&mut v, &state);
+        assert!(tap(&mut v, back).is_none() && matches!(v.mode, Mode::List));
+        for mode in [Mode::Detail(0), Mode::Export, Mode::Import] {
+            v.mode = mode;
+            draw_view(&mut v, &state);
+            assert!(matches!(tap(&mut v, close), Some(Event::Close)));
+        }
+        v.edit_note(NoteTarget::Existing(0), &state, &t);
+        v.input(&TextInput::Insert("Draft".into()));
+        draw_view(&mut v, &state);
+        assert!(tap(&mut v, back).is_none());
+        assert!(matches!(v.prompt, Some(Prompt::Discard(HeaderNav::Back))));
     }
 }
 #[test]

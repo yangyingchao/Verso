@@ -29,7 +29,7 @@ pub(super) fn draw_library_state(cx: &mut DrawCx, cover: Rect, state: Option<&Bo
     let icon = if state.done() {
         Some(Icon::Check)
     } else if state.rereading {
-        Some(Icon::Refresh)
+        Some(Icon::Reread)
     } else {
         None
     };

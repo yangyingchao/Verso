@@ -284,7 +284,7 @@ impl Lookup {
             restore_origin: None,
             session_live: true,
             word_press: None,
-            back: IconButton::control(Icon::PaginationReturn),
+            back: IconButton::control(Icon::ArrowLeft),
             heading: Rect::default(),
             heading_press: Press::default(),
             header_pronunciation: None,

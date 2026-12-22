@@ -54,6 +54,9 @@ impl SettingsList {
     }
 }
 impl Screen for SettingsList {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Root
+    }
     fn name(&self) -> &'static str {
         "Settings"
     }
@@ -90,8 +93,8 @@ impl Screen for SettingsList {
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         let before = self.pressed();
-        if self.header.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.header.on_gesture(&g) {
+            return action;
         }
         if self.search.on_gesture(&g) {
             return Action::Push(Box::new(SettingsSearch::new(cx.theme, cx.screen, self.env.clone(), "")));

@@ -139,7 +139,7 @@ impl Reader {
             if self.pending_turn {
                 self.commit_turn(cx);
             }
-            self.toggle_bookmark(false, false, cx);
+            self.toggle_bookmark(false, cx);
             return Action::None;
         }
         if let Some(p) = page_tap
@@ -414,7 +414,7 @@ impl Reader {
                     Some(MenuEvent::Close) => self.overlay = Overlay::None,
                     Some(MenuEvent::Contents) => self.open_contents(cx.theme),
                     Some(MenuEvent::Search) => self.open_search(None, cx),
-                    Some(MenuEvent::Bookmark) => self.toggle_bookmark(false, true, cx),
+                    Some(MenuEvent::Bookmark) => self.toggle_bookmark(false, cx),
                     Some(MenuEvent::Notes) => self.open_highlights(None, cx),
                     Some(MenuEvent::Text) if self.pdf.is_some() => self.page_view(cx.theme),
                     Some(MenuEvent::Text) => self.text(cx.theme),
@@ -590,14 +590,9 @@ impl Reader {
             Overlay::RemoveBookmark(confirm) => {
                 cx.redraw();
                 if let Some(remove) = confirm.reference_gesture(&g, cx, self.store.settings().pagination_swipe) {
-                    let from_menu = confirm.target;
-                    if from_menu {
-                        self.menu(cx);
-                    } else {
-                        self.overlay = Overlay::None;
-                    }
+                    self.overlay = Overlay::None;
                     if remove {
-                        self.toggle_bookmark(true, from_menu, cx);
+                        self.toggle_bookmark(true, cx);
                     }
                 }
             }

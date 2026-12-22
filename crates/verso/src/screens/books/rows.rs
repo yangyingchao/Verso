@@ -267,7 +267,7 @@ impl Books {
             if state.is_some_and(|s| s.rereading) {
                 let width = cx.text.width(&label, style).ceil() as i32;
                 cx.icon(
-                    Icon::Refresh,
+                    Icon::Reread,
                     Rect::new(line.right() - width - t.px(14.), line.y, t.px(10.), line.h),
                     t.px(10.),
                     sub,

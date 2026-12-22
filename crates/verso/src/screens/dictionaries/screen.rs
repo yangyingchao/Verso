@@ -2,6 +2,9 @@
 use super::*;
 
 impl Screen for Dictionaries {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        if self.pending { crate::screens::SettingsLayer::Blocked } else { crate::screens::SettingsLayer::Page }
+    }
     fn notice_context(&self) -> u64 {
         crate::ui::widgets::toast::context((
             format!("{:?}", self.view),
@@ -211,7 +214,11 @@ impl Screen for Dictionaries {
                 }
                 return Action::None;
             }
-            if editor.cancel.on_gesture(&g) || self.top.on_gesture(&g) {
+            let navigation = self.top.on_gesture(&g);
+            if matches!(navigation, Some(Action::CloseSettings)) {
+                return Action::CloseSettings;
+            }
+            if editor.cancel.on_gesture(&g) || navigation.is_some() {
                 return self.back(cx.theme);
             }
             if !self.warnings.is_empty() && matches!(g, Gesture::Tap(p) if editor.hint.contains(p)) {
@@ -227,8 +234,8 @@ impl Screen for Dictionaries {
             }
             return Action::None;
         }
-        if self.top.on_gesture(&g) {
-            return self.back(cx.theme);
+        if let Some(action) = self.top.on_gesture(&g) {
+            return if matches!(action, Action::Pop) { self.back(cx.theme) } else { action };
         }
         if let Gesture::Tap(p) = g
             && self.note.contains(p)

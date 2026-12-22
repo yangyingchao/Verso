@@ -318,6 +318,13 @@ impl DrawerScreen {
 }
 
 impl Screen for DrawerScreen {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        if self.pending.is_some() {
+            crate::screens::SettingsLayer::Blocked
+        } else {
+            crate::screens::SettingsLayer::Page
+        }
+    }
     fn name(&self) -> &'static str {
         PageId::TopDrawer.title()
     }
@@ -514,8 +521,8 @@ impl Screen for DrawerScreen {
             self.place(&t);
             return Action::None;
         }
-        if self.header.on_gesture(&g) {
-            return if self.pending.is_none() { Action::Pop } else { Action::None };
+        if let Some(action) = self.header.on_gesture(&g) {
+            return if self.pending.is_none() { action } else { Action::None };
         }
         for i in 0..2 {
             if self.tabs[i].on_gesture(&g) {
@@ -806,7 +813,7 @@ mod tests {
         with_cx(&t, rect, &mut false, |cx| {
             let p = Point::new(340, 20);
             recovery.on_gesture(Gesture::Down(p), cx);
-            assert!(matches!(recovery.on_gesture(Gesture::Tap(p), cx), Action::Pop));
+            assert!(matches!(recovery.on_gesture(Gesture::Tap(p), cx), Action::CloseSettings));
         });
     }
 }

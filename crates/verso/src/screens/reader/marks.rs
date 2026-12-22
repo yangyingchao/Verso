@@ -134,13 +134,16 @@ impl Reader {
         }
         (title, pick(book.map(|b| &b.metadata.authors), &self.metadata.authors))
     }
+    fn close_annotations(&mut self) {
+        self.cancel_tool_navigation();
+        self.annotations.cancel_import();
+        self.overlay = Overlay::None;
+    }
     pub(super) fn annotation_event(&mut self, event: annotations::Event, cx: &mut EventCx) {
         use annotations::Event;
         match event {
             Event::Close => {
-                self.cancel_tool_navigation();
-                self.annotations.cancel_import();
-                self.overlay = Overlay::None;
+                self.close_annotations();
             }
             Event::Jump(i) => {
                 if let Some(a) = self.annotations.collection.records.get(i) {
@@ -197,9 +200,11 @@ impl Reader {
                     Err(e) => cx.contextual_toast(e, None),
                 }
             }
-            Event::CancelNote => {
+            Event::CancelNote(nav) => {
                 self.annotations.revise_failed();
-                if let Overlay::Highlights(v) = &mut self.overlay
+                if nav == crate::screens::navigation::Navigation::Close {
+                    self.close_annotations();
+                } else if let Overlay::Highlights(v) = &mut self.overlay
                     && v.saved(cx.theme)
                 {
                     self.overlay = Overlay::None;
@@ -266,8 +271,8 @@ impl Reader {
     }
     /// Toggles the bookmark on the displayed page (the corner tap, the menu's
     /// ribbon or a confirmed removal). Bookmarks with a note are removed only
-    /// after asking; `from_menu` returns there after the question.
-    pub(super) fn toggle_bookmark(&mut self, confirmed: bool, from_menu: bool, cx: &mut EventCx) {
+    /// after asking.
+    pub(super) fn toggle_bookmark(&mut self, confirmed: bool, cx: &mut EventCx) {
         let Some(page) = self.bookmark_page() else {
             cx.contextual_toast(annotations::NOT_READY, None);
             return;
@@ -286,7 +291,7 @@ impl Reader {
                 self.overlay = Overlay::RemoveBookmark(Box::new(ConfirmDelete::new(
                     cx.theme,
                     self.screen,
-                    from_menu,
+                    (),
                     "Remove bookmark and its note?",
                     message.into(),
                 )));

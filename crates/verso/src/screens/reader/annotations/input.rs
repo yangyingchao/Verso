@@ -63,9 +63,6 @@ impl View {
         }
         true
     }
-    fn leave_editor(&mut self) -> Option<Event> {
-        Some(Event::CancelNote)
-    }
     pub fn saved(&mut self, t: &Theme) -> bool {
         self.recovery = None;
         if self.editing_note() && self.editor_from_reader {
@@ -106,7 +103,7 @@ impl View {
                 if let Some(prompt) = self.prompt.take() {
                     if choice == 1 {
                         return match prompt {
-                            Prompt::Discard => self.leave_editor(),
+                            Prompt::Discard(nav) => Some(Event::CancelNote(nav)),
                             Prompt::Remove(i) => Some(Event::Remove(i)),
                             Prompt::Blank(i) | Prompt::DeleteNote(i) => Some(Event::DeleteNote(i)),
                         };
@@ -157,8 +154,24 @@ impl View {
             return None;
         }
         // The header and explicit actions remain usable above an open keyboard.
-        if self.close.on_gesture(g) {
+        let nav = if self.close.on_gesture(g) {
+            Some(HeaderNav::Close)
+        } else if self.has_parent() && self.back.on_gesture(g) {
+            Some(HeaderNav::Back)
+        } else {
+            None
+        };
+        if let Some(nav) = nav {
             return match &self.mode {
+                Mode::Note(_) => {
+                    if self.note.value() != self.original {
+                        self.prompt = Some(Prompt::Discard(nav));
+                        None
+                    } else {
+                        Some(Event::CancelNote(nav))
+                    }
+                }
+                _ if nav == HeaderNav::Close => Some(Event::Close),
                 Mode::List => Some(Event::Close),
                 Mode::Detail(_) if self.direct => Some(Event::Close),
                 Mode::Detail(_) => {
@@ -167,14 +180,6 @@ impl View {
                         self.place_picker(&[]);
                     }
                     None
-                }
-                Mode::Note(_) => {
-                    if self.note.value() != self.original {
-                        self.prompt = Some(Prompt::Discard);
-                        None
-                    } else {
-                        self.leave_editor()
-                    }
                 }
                 Mode::Import if self.preview_stage => {
                     self.preview_stage = false;

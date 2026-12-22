@@ -154,6 +154,11 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
     let low = Rect::new(100, 600, 120, 30);
     let card = open_at(&mut r, low);
     assert!(card.y == 0 && card.intersect(&low).is_none(), "{card:?}");
+    test_cx(&theme, |cx| r.on_return(cx));
+    assert!(matches!(r.overlay, Overlay::Lookup(_)), "Back keeps the lookup");
+    r.close_origin_tool();
+    test_cx(&theme, |cx| r.on_return(cx));
+    assert!(matches!(r.overlay, Overlay::None) && r.selection.selected.is_none());
 }
 
 #[test]

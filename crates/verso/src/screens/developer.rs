@@ -11,18 +11,17 @@ use crate::screens::{Action, EventCx, Screen};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::Theme;
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Toggle, TopBar};
+use crate::ui::widgets::Toggle;
 
 pub struct DeveloperScreen {
-    top: TopBar,
+    top: crate::screens::navigation::Header,
     content: Rect,
     keep_awake: Toggle,
 }
 
 impl DeveloperScreen {
     pub fn new(t: &Theme, screen: Rect) -> Self {
-        let mut top = TopBar::new("Developer", true);
-        top.place(screen, t);
+        let top = crate::screens::navigation::Header::native("Developer", screen, t, false);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         let mut this = Self { top, content, keep_awake: Toggle::new(false) };
         this.read_keep_awake();
@@ -37,6 +36,9 @@ impl DeveloperScreen {
 }
 
 impl Screen for DeveloperScreen {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn draw(&mut self, cx: &mut DrawCx) {
         self.top.draw(cx);
         let c = self.content;
@@ -49,8 +51,8 @@ impl Screen for DeveloperScreen {
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.top.on_gesture(&g) {
+            return action;
         }
         if let Some(on) = self.keep_awake.on_gesture(&g)
             && let Err(e) = awake::keep_awake(on)

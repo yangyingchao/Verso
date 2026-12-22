@@ -104,15 +104,18 @@ impl View {
             _ => {}
         }
     }
-    pub(super) fn header(&mut self, cx: &mut DrawCx, title: &str, meta: Option<String>, back: bool) {
+    pub(super) fn header(&mut self, cx: &mut DrawCx, title: &str, meta: Option<String>) {
         let t = &self.theme;
         let surface = if self.subset && matches!(self.mode, Mode::List) { self.picker } else { self.screen };
-        let title_rect = Rect::new(
-            surface.x + t.px(16.),
-            surface.y,
-            surface.w - t.px(if !self.subset && matches!(self.mode, Mode::List) { 114. } else { 70. }),
-            t.px(44.),
-        );
+        let left = if self.has_parent() {
+            self.back.draw(cx);
+            self.back.rect().right() + t.px(6.)
+        } else {
+            surface.x + t.px(16.)
+        };
+        let end =
+            if !self.subset && matches!(self.mode, Mode::List) { self.overflow.rect().x } else { self.close.rect().x };
+        let title_rect = Rect::new(left, surface.y, end - left - t.px(6.), t.px(44.));
         cx.line(title, t.text(TypeRole::Heading).family(Family::Serif).size(t.px_f32(20.)), title_rect, HAlign::Left);
         if let Some(meta) = meta {
             let width = cx.text.width(title, self.style(20., true)).ceil() as i32;
@@ -128,7 +131,6 @@ impl View {
                 HAlign::Left,
             );
         }
-        self.close.icon = if back { Icon::ArrowLeft } else { Icon::Close };
         self.close.draw(cx);
         cx.fill(Rect::new(surface.x, surface.y + t.px(44.) - t.hairline, surface.w, t.hairline), RULE);
     }
@@ -139,7 +141,6 @@ impl View {
             cx,
             if self.subset { "Highlights" } else { "Notes" },
             Some(format!("{} {}", self.ids.len(), if self.ids.len() == 1 { "entry" } else { "entries" })),
-            false,
         );
         let t = &self.theme;
         if !self.subset {

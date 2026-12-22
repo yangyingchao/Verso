@@ -14,7 +14,6 @@ use crate::store::Settings;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, PAPER, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::TopBar;
 
 use super::{Env, PageId, SettingsScreen};
 
@@ -31,7 +30,7 @@ pub(super) fn summary(s: &Settings) -> String {
 pub(super) struct TextScreen {
     env: Env,
     screen: Rect,
-    top: TopBar,
+    top: crate::screens::navigation::Header,
     typography: Typography,
     sheet: TextSheet,
     font_list: Option<FontList>,
@@ -45,9 +44,7 @@ pub(super) struct TextScreen {
 
 impl TextScreen {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
-        let mut top = TopBar::new(PageId::Text.title(), true);
-        top.show_battery = true;
-        top.place(screen, t);
+        let top = crate::screens::navigation::Header::native(PageId::Text.title(), screen, t, true);
         let typography = env.store.settings().typography;
         let settings_seen = env.store.settings_saves();
         let fonts = env.store.fonts();
@@ -150,6 +147,13 @@ impl TextScreen {
 }
 
 impl Screen for TextScreen {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        if self.save_pending || self.owns_save_recovery() {
+            crate::screens::SettingsLayer::Blocked
+        } else {
+            crate::screens::SettingsLayer::Page
+        }
+    }
     fn name(&self) -> &'static str {
         PageId::Text.title()
     }
@@ -267,11 +271,13 @@ impl Screen for TextScreen {
             }
             return Action::None;
         }
-        if self.top.on_gesture(&g) && self.sleep_failure.is_none() {
+        if let Some(action) = self.top.on_gesture(&g)
+            && self.sleep_failure.is_none()
+        {
             if self.save_pending {
                 self.flush_save(Some(cx));
             }
-            return Action::Pop;
+            return if self.sleep_failure.is_none() { action } else { Action::None };
         }
         let before = self.sheet.visual_state();
         let event = self.sheet.on_gesture(&g, &mut self.typography);

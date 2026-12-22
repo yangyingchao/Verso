@@ -99,15 +99,12 @@ impl App {
     }
 
     /// Reuse the existing Transfer owner from either Connections entry point.
-    pub(super) fn open_transfer(&mut self, from_connections: bool) {
+    pub(super) fn open_transfer(&mut self) {
+        self.drop_drawer();
         // Re-entry keeps the incumbent Session/server/code. Rendering
         // Connections never constructs a Transfer destination.
         if let Some(index) = self.stack.iter().rposition(|screen| screen.owns_transfer()) {
-            self.drop_drawer();
             self.stack.truncate(index + 1);
-            if self.settings_drawer_caller_depth.is_some_and(|depth| depth > index) {
-                self.settings_drawer_caller_depth = None;
-            }
             self.with_screen(|screen, cx| {
                 screen.on_return(cx);
                 crate::screens::Action::None
@@ -116,9 +113,6 @@ impl App {
         }
         // As with Settings, caller-owned required-save recovery must be
         // visible if the transition is refused.
-        if from_connections {
-            self.drop_drawer();
-        }
         if let Some(caller) = self.stack.last_mut()
             && let Err(error) = caller.before_settings()
         {
@@ -132,10 +126,6 @@ impl App {
             return;
         };
         let (store, waker) = (services.store.clone(), services.waker.clone());
-        if from_connections {
-            self.connections_drawer_caller_depth = Some(self.stack.len());
-        }
-        self.drop_drawer();
         self.with_screen(|_, cx| {
             crate::screens::Action::Push(Box::new(crate::screens::transfer::TransferScreen::new(
                 cx.theme, cx.screen, store, waker,
@@ -316,7 +306,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|drawer| drawer.net().wifi_pending.is_none() && drawer.net().ssh_pending.is_none())
                 {
-                    self.open_transfer(true);
+                    self.open_transfer();
                 }
             }
             DrawerEvent::DarkMode(dark) => {
@@ -398,14 +388,8 @@ impl App {
                 self.needs_redraw = true;
             }
             DrawerEvent::Settings => {
-                let caller_depth = self.stack.len();
                 self.drop_drawer();
                 self.open_settings(None);
-                if self.stack.len() > caller_depth {
-                    self.settings_drawer_caller_depth = Some(caller_depth);
-                } else {
-                    self.open_drawer();
-                }
             }
             DrawerEvent::About => {
                 self.drop_drawer();
@@ -779,7 +763,7 @@ pub(super) mod tests {
         let settings = store.settings();
         assert_eq!((settings.auto_rotate, settings.orientation), (AutoRotate::Off, Orientation::Landscape));
         assert_eq!(d.app.auto_rotate_request(), Some(false));
-        assert_eq!(view(&d), (TileState::Off, "Landscape".to_owned()));
+        assert_eq!(view(&d), (TileState::Off, String::new()));
         d.app.on_turned(Orientation::Portrait);
         assert!(d.app.prepare_orientation().is_none(), "off: turns are ignored");
         // Portrait turns a landscape screen upright at once, and seeding a
@@ -806,23 +790,23 @@ pub(super) mod tests {
         d.app.on_turned(Orientation::Portrait);
         assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Portrait));
         d.app.set_orientation(Orientation::Portrait);
-        open_panel(&mut d);
+        assert!(d.app.drawer.as_ref().unwrap().rotation_is_open());
         pick(&mut d, AutoRotate::Landscape);
         assert_eq!(view(&d), (TileState::On, "Auto".to_owned()));
         assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Landscape));
         d.app.set_orientation(Orientation::Landscape);
         d.app.on_turned(Orientation::PortraitFlipped);
         assert!(d.app.prepare_orientation().is_none(), "landscape ignores portrait turns");
-        // All follows the way it's held now, without restarting the sensor
-        // (the turn closed the drawer).
+        // A sensor turn keeps the panel open. All follows the way it's held
+        // now, without restarting the sensor.
         d.app.on_turned(Orientation::Portrait);
-        open_panel(&mut d);
+        assert!(d.app.drawer.as_ref().unwrap().rotation_is_open());
         pick(&mut d, AutoRotate::All);
         assert_eq!(d.app.auto_rotate_request(), None);
         assert_eq!(d.app.prepare_orientation().map(|(o, _)| o), Some(Orientation::Portrait));
         d.app.set_orientation(Orientation::Portrait);
-        // An arrow turns it off and saves that orientation.
-        open_panel(&mut d);
+        // A manual choice turns it off and saves that orientation.
+        assert!(d.app.drawer.as_ref().unwrap().rotation_is_open());
         let left = d.app.drawer.as_ref().unwrap().rotation_arrow(Edge::Left).unwrap();
         tap(&mut d.app, left.center());
         let settings = store.settings();
@@ -832,7 +816,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn drawer_actions_refresh_lock_orientation_restore_settings_and_switch_direct_wifi() {
+    fn drawer_actions_refresh_lock_orientation_close_settings_and_switch_direct_wifi() {
         use top_drawer::Tile;
         let mut d = drawer_app(true, true);
         tap(&mut d.app, Point::new(300, 600));
@@ -883,11 +867,8 @@ pub(super) mod tests {
         tap(&mut d.app, p);
         assert!(d.app.drawer.is_none());
         assert_eq!(d.app.stack.len(), 2);
-        assert_eq!(d.app.settings_drawer_caller_depth, Some(1));
         d.app.apply(crate::screens::Action::Pop);
-        assert!(d.app.drawer.is_some(), "root Close restores the invoking drawer session");
-        assert!(d.app.settings_drawer_caller_depth.is_none());
-        d.app.close_drawer();
+        assert!(d.app.drawer.is_none(), "root Close returns directly to the original screen");
         // A reading that finds Bluetooth tells the store, for the editor.
         *d.ops.bluetooth.lock().unwrap() = Some(false);
         d.app.probe_net();
@@ -965,7 +946,9 @@ pub(super) mod tests {
         d.app.services.as_mut().unwrap().net = Arc::new(top_drawer::tests::FakeNet::new(false, true));
         open_and_tap(&mut d, Tile::Exit);
         assert!(d.app.exit_prompt.is_none() && d.app.wants_exit());
+        assert!(d.app.exit_feedback);
         d.app.exit = false;
+        d.app.exit_feedback = false;
         // With Confirm before exiting on it asks about a running SSH server…
         d.store.save_settings(&crate::store::Settings { confirm_exit: true, ..d.store.settings() }).unwrap();
         open_and_tap(&mut d, Tile::Exit);
@@ -979,6 +962,7 @@ pub(super) mod tests {
         tap(&mut d.app, exit);
         assert!(d.app.wants_exit() && !d.app.stop_ssh_on_exit);
         d.app.exit = false;
+        d.app.exit_feedback = false;
         // A finished report says where it went.
         d.app.report = Some(crate::report::Building::done(Ok("report-20261201-120000.txt".into())));
         assert!(d.app.busy());
@@ -1083,6 +1067,14 @@ pub(super) mod tests {
         assert_eq!((app.stack.len(), returns.get()), (1, 2));
         app.after_present();
         assert_eq!(under.get(), Some(false), "which is showing again");
+        // Close from a nested page resumes only the entry screen, once.
+        app.open_settings(None);
+        app.open_settings(Some(crate::screens::settings::PageId::Reading));
+        app.open_settings(Some(crate::screens::settings::PageId::TapZones));
+        app.frame();
+        tap(&mut app, Point::new(553, 37));
+        assert_eq!((app.stack.len(), returns.get()), (1, 3));
+        assert!(app.drawer.is_none() && !app.wants_exit());
     }
 
     #[test]
@@ -1563,6 +1555,31 @@ mod refinement_tests {
     use crate::geom::Point;
     use crate::platform::{Edge, Orientation};
     #[test]
+    fn dismissing_a_child_consumes_the_tap_and_closes_the_whole_drawer() {
+        let mut d = super::tests::drawer_app(true, true);
+        for rotation in [true, false] {
+            d.app.open_drawer();
+            let drawer = d.app.drawer.as_mut().unwrap();
+            if rotation {
+                drawer.open_rotation();
+            } else {
+                drawer.open_connections();
+            }
+            let p = Point::new(300, 780);
+            assert!(!drawer.rect().contains(p));
+            // The underlying screen opens a drawer on any tap.
+            d.app.on_gesture(Gesture::Down(p));
+            d.app.on_gesture(Gesture::Tap(p));
+            assert!(d.app.drawer.is_none());
+            d.app.on_gesture(Gesture::Down(p));
+            d.app.on_gesture(Gesture::Tap(p));
+            assert!(d.app.drawer.is_some());
+            d.app.drawer.as_mut().unwrap().open_connections();
+            assert!(d.app.on_text_input(&crate::platform::TextInput::Dismiss));
+            assert!(d.app.drawer.is_none());
+        }
+    }
+    #[test]
     fn manual_direction_keeps_panel_until_application_and_recovers_failures() {
         let mut d = super::tests::drawer_app(true, true);
         d.app.open_drawer();
@@ -1602,7 +1619,7 @@ mod transfer_reentry_tests {
         }
     }
     #[test]
-    fn transfer_reentry_reuses_existing_session_owner_and_clears_removed_settings_caller() {
+    fn transfer_reentry_reuses_existing_session_owner_without_restoring_drawer() {
         let info = crate::platform::DeviceInfo {
             name: "test".into(),
             width: 600,
@@ -1614,13 +1631,12 @@ mod transfer_reentry_tests {
         app.stack.push(Box::new(Owned(true)));
         let depth = app.stack.len();
         app.stack.push(Box::new(Owned(false)));
-        app.settings_drawer_caller_depth = Some(depth);
-        app.connections_drawer_caller_depth = Some(depth - 1);
-        app.open_transfer(true);
+        app.open_transfer();
         assert_eq!(app.stack.len(), depth);
         assert!(app.stack.last().unwrap().owns_transfer());
-        assert!(app.settings_drawer_caller_depth.is_none());
-        assert_eq!(app.connections_drawer_caller_depth, Some(depth - 1));
+        app.apply(crate::screens::Action::Pop);
+        assert!(app.drawer.is_none());
+        assert_eq!(app.stack.len(), depth - 1);
     }
 }
 
@@ -1630,6 +1646,9 @@ mod transfer_save_barrier_tests {
     use crate::screens::{Action, EventCx, Screen};
     struct RequiredRecovery;
     impl Screen for RequiredRecovery {
+        fn settings_layer(&self) -> crate::screens::SettingsLayer {
+            crate::screens::SettingsLayer::Blocked
+        }
         fn draw(&mut self, _: &mut crate::ui::widget::DrawCx) {}
         fn on_gesture(&mut self, _: Gesture, _: &mut EventCx) -> Action {
             Action::None
@@ -1642,16 +1661,28 @@ mod transfer_save_barrier_tests {
         }
     }
     #[test]
+    fn close_settings_checks_covered_layers_before_unwinding() {
+        let mut d = super::tests::drawer_app(true, true);
+        d.app.open_settings(None);
+        d.app.open_settings(Some(crate::screens::settings::PageId::Reading));
+        d.app.open_settings(None);
+        d.app.open_settings(Some(crate::screens::settings::PageId::Reading));
+        d.app.apply(Action::CloseSettings);
+        assert_eq!(d.app.stack.len(), 3, "stop at the nearest settings entry");
+        d.app.stack.insert(2, Box::new(RequiredRecovery));
+        d.app.apply(Action::CloseSettings);
+        assert_eq!(d.app.stack.len(), 4, "no partial pop across a blocked page");
+    }
+    #[test]
     fn grouped_transfer_required_save_failure_exposes_incumbent_reader_recovery() {
         let mut d = super::tests::drawer_app(true, true);
         d.app.push_screen(Box::new(RequiredRecovery));
         d.app.open_drawer();
         d.app.drawer.as_mut().unwrap().open_connections();
         let depth = d.app.stack.len();
-        d.app.open_transfer(true);
+        d.app.open_transfer();
         assert!(d.app.drawer.is_none(), "required-save recovery is not covered by Connections");
         assert_eq!(d.app.stack.len(), depth, "no Transfer/session starts before required save");
-        assert!(d.app.connections_drawer_caller_depth.is_none());
         assert!(d.app.toast.is_none(), "caller retains its existing recovery UI");
     }
 }

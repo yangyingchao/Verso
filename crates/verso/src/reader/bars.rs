@@ -158,10 +158,10 @@ impl BarData<'_> {
             BarItem::Clock12 => ItemText::short(self.clock?.h12()),
             BarItem::Battery => {
                 let battery = self.battery?;
-                ItemText { battery: Some(battery), ..ItemText::short(format!("{}%", battery.percent)) }
+                ItemText { battery: Some(battery), ..ItemText::short(crate::ui::widget::battery_label(battery)) }
             }
         })
-        .filter(|t| !t.head.is_empty() || !t.tail.is_empty())
+        .filter(|t| t.battery.is_some() || !t.head.is_empty() || !t.tail.is_empty())
     }
 
     /// Characters of text from this page's start to the end of its chapter
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!(text(&d, BarItem::Clock24), "14:41");
         assert_eq!(text(&d, BarItem::Clock12), "2:41 PM");
         let battery = d.text(BarItem::Battery).unwrap();
-        assert_eq!(battery.tail, "82%");
+        assert!(battery.tail.is_empty());
         assert_eq!(battery.battery, Some(Battery { percent: 82, charging: true }), "drawn with its icon");
     }
 

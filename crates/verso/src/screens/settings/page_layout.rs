@@ -43,7 +43,7 @@ impl PageLayoutScreen {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store) -> Self {
         let settings = store.settings();
         let settings_seen = store.settings_saves();
-        let view = LayoutView::new(t, screen, &settings.page_layout, &settings.typography).with_battery();
+        let view = LayoutView::new(t, screen, &settings.page_layout, &settings.typography);
         Self {
             store,
             view,
@@ -90,6 +90,13 @@ impl PageLayoutScreen {
 }
 
 impl Screen for PageLayoutScreen {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        if self.save_pending || self.sleep_failure.is_some() {
+            crate::screens::SettingsLayer::Blocked
+        } else {
+            crate::screens::SettingsLayer::Page
+        }
+    }
     fn name(&self) -> &'static str {
         PageId::PageLayout.title()
     }
@@ -159,12 +166,15 @@ impl Screen for PageLayoutScreen {
         } else if self.save_pending && self.view.deadline().is_none() {
             self.flush_save(Some(cx));
         }
-        if matches!(event, Some(LayoutEvent::Close)) {
+        if let Some(event) = event {
             if self.save_pending {
                 self.flush_save(Some(cx));
             }
             if self.sleep_failure.is_none() {
-                return Action::Pop;
+                return match event {
+                    LayoutEvent::Close => Action::Pop,
+                    LayoutEvent::CloseSettings => Action::CloseSettings,
+                };
             }
         }
         Action::None

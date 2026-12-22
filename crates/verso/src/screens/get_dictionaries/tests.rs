@@ -191,7 +191,7 @@ fn pack_details_preserve_compatibility_refusals_and_phase_dependent_stop() {
     ] {
         let mut details = PackSheet::new(&t, screen, pack("en", "en", "en", 1), state, None, false);
         assert_eq!(details.buttons.iter().any(|(_, choice)| *choice == Choice::Stop), stoppable);
-        // Fullscreen Back is the single close owner; genuine Stop remains phase-dependent.
+        // Back returns to the pack list. Close leaves Settings. Stop remains phase-dependent.
         let mut cx = EventCx {
             theme: &t,
             screen,
@@ -203,9 +203,11 @@ fn pack_details_preserve_compatibility_refusals_and_phase_dependent_stop() {
             battery: None,
             dark: false,
         };
-        let point = crate::geom::Point::new(screen.right() - 28, 22);
-        assert_eq!(details.on_gesture(&Gesture::Down(point), &mut cx, Default::default()), None);
-        assert_eq!(details.on_gesture(&Gesture::Tap(point), &mut cx, Default::default()), Some(Choice::Close));
+        for (x, expected) in [(32, Choice::Close), (screen.right() - 28, Choice::CloseSettings)] {
+            let point = crate::geom::Point::new(x, 22);
+            assert_eq!(details.on_gesture(&Gesture::Down(point), &mut cx, Default::default()), None);
+            assert_eq!(details.on_gesture(&Gesture::Tap(point), &mut cx, Default::default()), Some(expected));
+        }
     }
 }
 

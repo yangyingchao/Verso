@@ -335,7 +335,7 @@ mod tests {
 
     fn back(page: &mut dyn Screen, theme: &Theme, rect: Rect) -> Action {
         let t = super::super::shell::theme(theme, rect);
-        tap(page, theme, rect, Rect::new(rect.right() - t.px(50.), rect.y, t.px(44.), t.px(44.))).0
+        tap(page, theme, rect, Rect::new(rect.x + t.px(6.), rect.y, t.px(44.), t.px(44.))).0
     }
 
     #[test]

@@ -53,6 +53,12 @@ fn draw_content(cx: &mut DrawCx, r: Rect, l: &PageLayout, data: &BarData, rtl: b
             for (s, cell) in Rect::new(r.x + pad, y, r.w - 2 * pad, line_h).columns(3, t.px(2.)).into_iter().enumerate()
             {
                 if let Some(text) = bar.slots[s].and_then(|item| data.text(item)) {
+                    if let Some(battery) = text.battery {
+                        let size = cell.h.min(cell.w);
+                        let x = [cell.x, cell.center().x - size / 2, cell.right() - size][s];
+                        cx.battery_icon(Rect::new(x, cell.y, size, size), battery, INK);
+                        continue;
+                    }
                     cx.line(
                         &format!("{}{}", text.head, text.tail),
                         t.text(TypeRole::Body).size(t.px_f32(font)),

@@ -18,6 +18,7 @@ impl Books {
             &self.new_folder,
             &self.sort_button,
             &self.back,
+            &self.browsing.close,
         ];
         NormalVisual {
             header: header.map(IconButton::is_pressed),
@@ -203,6 +204,15 @@ impl Books {
                 && self.new_folder.on_gesture(g)
             {
                 self.start_name(NameOperation::Create(path), cx.theme);
+                return Action::None;
+            }
+            if self.show_browse_close() && self.browsing.close.on_gesture(g) {
+                if self.in_groups() {
+                    self.open_group(None, None, cx);
+                } else {
+                    self.navigate(None, cx);
+                }
+                self.apply_pending(cx);
                 return Action::None;
             }
             if !self.is_top_level() && self.back.on_gesture(g) {

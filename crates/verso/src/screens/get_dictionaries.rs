@@ -593,6 +593,9 @@ impl GetDictionaries {
 }
 
 impl Screen for GetDictionaries {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn notice_context(&self) -> u64 {
         crate::ui::widgets::toast::context((
             &self.query,
@@ -712,6 +715,7 @@ impl Screen for GetDictionaries {
             self.sheet = None;
             match choice {
                 Choice::Close => {}
+                Choice::CloseSettings => return Action::CloseSettings,
                 Choice::Install => unreachable!(),
                 Choice::Remove => self.downloads.remove(&id, &self.waker),
                 Choice::Stop => self.downloads.cancel(&id),
@@ -728,8 +732,8 @@ impl Screen for GetDictionaries {
             self.place(t);
             return Action::None;
         }
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.top.on_gesture(&g) {
+            return action;
         }
         if !self.field.value().is_empty() && self.clear.on_gesture(&g) {
             self.edit(&TextInput::Clear, cx);
@@ -899,6 +903,7 @@ impl Screen for GetDictionaries {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
     Close,
+    CloseSettings,
     Install,
     Remove,
     /// Cancel a queued or running install.
@@ -1262,8 +1267,8 @@ impl PackSheet {
             }
             return None;
         }
-        if self.header.on_gesture(g) {
-            return Some(Choice::Close);
+        if let Some(action) = self.header.on_gesture(g) {
+            return Some(if matches!(action, Action::CloseSettings) { Choice::CloseSettings } else { Choice::Close });
         }
         if self.navigation.gesture(g, &mut self.pager, self.rows.body_rect(), self.screen, mode, cx) {
             self.rows.page = self.pager.page;

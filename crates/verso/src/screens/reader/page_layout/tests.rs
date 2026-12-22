@@ -238,11 +238,26 @@ fn child_and_picker_restore_one_draft_and_outside_dismisses_only_one_level() {
     assert!(rotated.state.selected.is_none());
     assert!(!rotated.layout.bottom.on);
     assert!(s.layout.bottom.on, "original snapshot is unchanged");
-    let p = rotated.close_rect().center();
+    let p = ReferenceViewport::new(rotated.screen).rect(6., 0., 44., 44.).center();
     rotated.on_gesture(&Gesture::Down(p), &Theme::for_dpi(300), &BarData::default());
     assert!(rotated.on_gesture(&Gesture::Tap(p), &Theme::for_dpi(300), &BarData::default()).is_none());
     assert!(!rotated.state.child);
     assert!(!rotated.layout.bottom.on);
+    let preview = s.preview;
+    tap(&mut s, preview);
+    for view in [&mut s, &mut rotated] {
+        if !view.state.child {
+            let nav = view.navigation.rect();
+            tap(view, nav);
+        }
+        assert!(view.state.child);
+        let layout = view.layout.clone();
+        let p = view.close_rect().center();
+        let t = Theme::for_dpi(300);
+        view.on_gesture(&Gesture::Down(p), &t, &BarData::default());
+        assert!(matches!(view.on_gesture(&Gesture::Tap(p), &t, &BarData::default()), Some(LayoutEvent::Close)));
+        assert_eq!(view.layout, layout);
+    }
 }
 
 #[test]

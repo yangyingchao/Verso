@@ -82,9 +82,9 @@ impl Lookup {
         self.toolbar = if typing || picker { Rect::default() } else { toolbar };
         let pane = if picker { frame } else { pane };
         let header = Rect::new(pane.x, pane.y, pane.w, t.px(44.));
-        self.close.place(Rect::default());
+        self.close.place(Rect::new(header.right() - t.px(44.), header.y, t.px(44.), header.h));
         let mut start = header.x + t.px(16.);
-        if !self.history.is_empty() && !picker && !typing {
+        if picker || !self.history.is_empty() || (self.on_wikipedia() && self.tabs.wikipedia().can_go_back()) {
             self.back.place(Rect { w: t.px(44.), ..header });
             start = self.back.rect().right();
         } else {
@@ -93,12 +93,16 @@ impl Lookup {
         let resize = !landscape && !typing && !picker;
         self.expand.icon = if self.tall() { Icon::Collapse } else { Icon::Expand };
         self.expand.place(if resize {
-            Rect::new(header.right() - t.px(44.), header.y, t.px(44.), header.h)
+            Rect::new(self.close.rect().x - t.px(44.), header.y, t.px(44.), header.h)
         } else {
             Rect::default()
         });
-        self.heading =
-            Rect::new(start, header.y, (if resize { self.expand.rect().x } else { header.right() }) - start, header.h);
+        self.heading = Rect::new(
+            start,
+            header.y,
+            (if resize { self.expand.rect().x } else { self.close.rect().x }) - start,
+            header.h,
+        );
         self.place_toolbar(t);
         let row = Rect::new(pane.x, header.bottom(), pane.w, t.px(44.));
         for control in [
@@ -187,9 +191,16 @@ impl Lookup {
         if typing {
             let field_h = t.px(if self.tabs.current() == Tab::Translate { 124. } else { 44. });
             let top =
-                self.keyboard.rect().y - field_h - t.px(48.) - if self.editor_error.is_some() { t.px(20.) } else { 0 };
-            self.heading = Rect::new(self.screen.x + t.px(16.), top + t.px(12.), self.screen.w - t.px(32.), t.px(18.));
-            self.field.place(Rect::new(self.heading.x, self.heading.bottom() + t.px(4.), self.heading.w, field_h));
+                self.keyboard.rect().y - field_h - t.px(56.) - if self.editor_error.is_some() { t.px(20.) } else { 0 };
+            self.back.place(Rect::new(self.screen.x, top, t.px(44.), t.px(44.)));
+            self.close.place(Rect::new(self.screen.right() - t.px(44.), top, t.px(44.), t.px(44.)));
+            self.heading = Rect::new(self.back.rect().right() + t.px(4.), top, self.screen.w - t.px(96.), t.px(44.));
+            self.field.place(Rect::new(
+                self.screen.x + t.px(16.),
+                self.heading.bottom(),
+                self.screen.w - t.px(32.),
+                field_h,
+            ));
         }
         if let Some((_, chooser)) = &mut self.chooser {
             chooser.screen = self.screen;
@@ -203,7 +214,7 @@ impl Lookup {
     pub(super) fn editor_bounds(&self, base: &Theme) -> Rect {
         let t = base.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
         let field = t.px(if self.tabs.current() == Tab::Translate { 124. } else { 44. });
-        let y = self.keyboard.rect().y - field - t.px(48.) - if self.editor_error.is_some() { t.px(20.) } else { 0 };
+        let y = self.keyboard.rect().y - field - t.px(56.) - if self.editor_error.is_some() { t.px(20.) } else { 0 };
         Rect::new(self.screen.x, y, self.screen.w, self.screen.bottom() - y)
     }
     fn place_list(&mut self, t: &Theme) {

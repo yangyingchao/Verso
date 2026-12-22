@@ -13,7 +13,7 @@ use crate::store::{FolderPreview, ProgressStyle, Settings, Store};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, TopBar};
+use crate::ui::widgets::{Button, ButtonKind};
 
 use super::layout::CONTROL_MM;
 use super::model::{Page, Row, RowEvent, RowId, Section};
@@ -359,7 +359,7 @@ impl Page for ProgressBarsPage {
 /// book counts, and the folders found with books to switch on
 /// ([`FolderChoice`]), a page at a time; then Add folder and the note.
 pub(super) struct FoldersScreen {
-    top: TopBar,
+    top: crate::screens::navigation::Header,
     store: Store,
     content: Rect,
     choice: FolderChoice,
@@ -370,9 +370,7 @@ pub(super) struct FoldersScreen {
 
 impl FoldersScreen {
     pub(super) fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let mut top = TopBar::new(PageId::LibraryFolders.title(), true);
-        top.show_battery = true;
-        top.place(screen, t);
+        let top = crate::screens::navigation::Header::native(PageId::LibraryFolders.title(), screen, t, true);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         let pager = Rect::new(content.x, content.bottom() - t.mm(11.0), content.w, t.mm(11.0));
         // Add folder and the note go under the rows.
@@ -392,6 +390,9 @@ impl FoldersScreen {
 }
 
 impl Screen for FoldersScreen {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn name(&self) -> &'static str {
         PageId::LibraryFolders.title()
     }
@@ -426,8 +427,8 @@ impl Screen for FoldersScreen {
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.top.on_gesture(&g) {
+            return action;
         }
         if self.choice.on_gesture(&g, cx) {
             return Action::None;

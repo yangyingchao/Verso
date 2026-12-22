@@ -10,8 +10,7 @@ impl TopDrawer {
         }
         if self.rotation_open || self.connections_open {
             if self.outside && matches!(g, Gesture::Tap(_)) || matches!(g, Gesture::Swipe { dir: Direction::Up, .. }) {
-                self.dismiss_child();
-                return None;
+                return Some(DrawerEvent::Close);
             }
             if self.rotation_open {
                 for (i, press) in self.rotation.presses.iter_mut().take(3).enumerate() {
@@ -149,9 +148,8 @@ impl TopDrawer {
             Tile::Sync => (!self.sync_busy).then_some(DrawerEvent::Sync),
         }
     }
-    /// Escape and outside gestures restore exactly one contextual level.
-    pub fn dismiss_child(&mut self) -> bool {
-        let active = self.rotation_open || self.connections_open;
+    /// Reset input when explicitly switching panels within the same drawer.
+    pub(super) fn reset_child(&mut self) {
         self.rotation_open = false;
         self.connections_open = false;
         self.outside = false;
@@ -163,6 +161,5 @@ impl TopDrawer {
         for (_, _, toggle) in &mut self.connections.rows {
             toggle.on_gesture(&Gesture::Cancel(Point::new(-1, -1)));
         }
-        active
     }
 }

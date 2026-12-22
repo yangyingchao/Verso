@@ -8,7 +8,7 @@ impl TopDrawer {
         self.rotation_open
     }
     pub fn open_rotation(&mut self) {
-        self.dismiss_child();
+        self.reset_child();
         self.rotation_open = true;
     }
     #[allow(clippy::too_many_arguments)]
@@ -161,7 +161,7 @@ impl TopDrawer {
     }
 
     pub fn open_connections(&mut self) {
-        self.dismiss_child();
+        self.reset_child();
         self.connections_open = true;
         // A second touch can arrive in the same batch, before draw measures
         // with the actual interface font. Keep immediate targets available.
@@ -172,6 +172,11 @@ impl TopDrawer {
 
     pub(super) fn transfer_available(&self) -> bool {
         self.net.wifi_pending.is_none() && self.net.ssh_pending.is_none()
+    }
+
+    pub(super) fn battery_rect(t: &Theme, clock: Rect) -> Rect {
+        let size = t.px(24.);
+        Rect::new(clock.right() + t.px(4.), clock.center().y - size / 2, size, size)
     }
 
     /// The visible panel.
@@ -195,8 +200,7 @@ impl TopDrawer {
             "child":if self.rotation_open { "orientation" } else if self.connections_open { "connections" } else { "none" },
             "wifi_radio":self.net.wifi,"wifi_joined":self.net.wifi_joined,"wifi_auto":self.net.wifi_auto,"wifi_operation":self.net.wifi_operation,
             "quick_controls":self.quick_controls,"home":self.back.as_ref().map(|b|rect(b.rect())),"settings":rect(self.settings.rect()),
-            "clock":{"rect":rect(clock),"value":self.clock},"battery_rect":rect(Rect::new(clock.right()+t.px(5.),s.y+t.px(15.),t.px(22.),t.px(14.))),
-            "charging_rect":rect(Rect::new(clock.right()+t.px(5.)+t.px(22.)+t.px(3.),s.y+t.px(15.),t.px(9.),t.px(14.))),
+            "clock":{"rect":rect(clock),"value":self.clock},"battery_rect":rect(Self::battery_rect(&t,clock)),
             "handle":rect(self.layout.handle),"sliders":self.layout.sliders.iter().map(|r|rect(*r)).collect::<Vec<_>>(),
             "light":self.light.as_ref().map(|s|s.value),"warmth":self.warmth.as_ref().map(|s|s.value),
             "tiles":self.tile_kinds().iter().zip(&self.layout.tiles).map(|(tile,r)|{

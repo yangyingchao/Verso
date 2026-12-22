@@ -259,8 +259,8 @@ impl BooksTab {
         let t = cx.theme;
         let wide = screen.w > screen.h;
         let partial = h.provenance.health != Health::Complete;
-        self.back_rect = Rect { w: t.px(72.), h: t.px(44.), ..area };
-        child_back(cx, self.back_rect, "Books");
+        self.back_rect = ReferenceViewport::new(screen).rect(6., 0., 44., 44.);
+        child_back(cx, self.back_rect, area, "Books");
         cx.line("All-time", sans(t, 10., Weight::Regular).gray(INK2), Rect { h: t.px(44.), ..area }, HAlign::Right);
         let content = Rect::new(area.x, area.y + t.px(44.), area.w, area.h - t.px(44.));
         let identity_w = if wide { t.px(162.) } else { content.w };

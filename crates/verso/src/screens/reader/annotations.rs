@@ -15,6 +15,7 @@ mod replies;
 mod state;
 mod view;
 
+use crate::screens::navigation::Navigation as HeaderNav;
 use import_export::import_summary;
 use view::{bookmark_label, format_page_status};
 
@@ -133,7 +134,7 @@ pub(super) enum Event {
     /// Save the editor's note (raw text; blank means no note).
     SaveNote(NoteTarget, String),
     DeleteNote(usize),
-    CancelNote,
+    CancelNote(HeaderNav),
     Export,
 }
 /// What the note editor writes to.
@@ -154,6 +155,7 @@ enum Mode {
 /// The Notes list's filter segments, in order.
 const FILTERS: [&str; 3] = ["All", "Highlights", "Bookmarks"];
 pub(super) struct View {
+    back: crate::ui::widgets::IconButton,
     close: crate::ui::widgets::IconButton,
     overflow: crate::ui::widgets::IconButton,
     menu: Option<crate::ui::widgets::PopupMenu>,
@@ -210,7 +212,7 @@ pub(super) struct View {
 }
 #[derive(Clone, Copy)]
 enum Prompt {
-    Discard,
+    Discard(HeaderNav),
     Remove(usize),
     Blank(usize),
     DeleteNote(usize),

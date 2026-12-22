@@ -21,7 +21,7 @@ use crate::store::{
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent};
 
 /// The rows always shown, before the configured folders.
 const VERSO: usize = 0;
@@ -98,7 +98,7 @@ impl FolderTarget for DictionaryTarget {
 }
 
 pub struct DictionaryFolders {
-    top: TopBar,
+    top: crate::screens::navigation::Header,
     store: Store,
     screen: Rect,
     content: Rect,
@@ -131,8 +131,7 @@ pub struct DictionaryFolders {
 
 impl DictionaryFolders {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let mut top = TopBar::new("Dictionary folders", true);
-        top.place(screen, t);
+        let top = crate::screens::navigation::Header::native("Dictionary folders", screen, t, false);
         let content = screen.split_top(t.top_bar).1.inset(t.margin);
         let worker = Worker::new(store.clone(), waker);
         let mut this = Self {
@@ -178,7 +177,7 @@ impl DictionaryFolders {
             .folders
             .iter()
             .map(|_| {
-                let mut b = IconButton::new(Icon::Close);
+                let mut b = IconButton::new(Icon::FolderMinus);
                 b.size = Some(t.icon_small);
                 b
             })
@@ -433,6 +432,9 @@ impl DictionaryFolders {
 }
 
 impl Screen for DictionaryFolders {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         self.top.draw(cx);
@@ -485,8 +487,8 @@ impl Screen for DictionaryFolders {
             }
             return Action::None;
         }
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.top.on_gesture(&g) {
+            return action;
         }
         if let Gesture::Swipe { dir, from, .. } = g
             && self.list.contains(from)

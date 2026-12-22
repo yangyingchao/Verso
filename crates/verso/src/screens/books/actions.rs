@@ -19,14 +19,14 @@ impl Books {
             items.push((Some(Icon::List), "Synopsis".into()));
         }
         if state.finished {
-            items.push((Some(Icon::Close), "Mark unfinished".into()));
+            items.push((Some(Icon::Unfinished), "Mark unfinished".into()));
         } else if state.did_not_finish {
-            items.push((Some(Icon::Check), "Mark finished".into()));
-            items.push((Some(Icon::Close), "Mark unfinished".into()));
+            items.push((Some(Icon::Finished), "Mark finished".into()));
+            items.push((Some(Icon::Unfinished), "Mark unfinished".into()));
         } else {
-            items.push((Some(Icon::Check), "Mark finished".into()));
+            items.push((Some(Icon::Finished), "Mark finished".into()));
             if !state.position.0.is_empty() || state.last_opened > 0 {
-                items.push((Some(Icon::Close), "Mark did not finish".into()));
+                items.push((Some(Icon::DidNotFinish), "Mark did not finish".into()));
             }
         }
         // Pinning never changes a reading status: did-not-finish books can't be
@@ -44,7 +44,7 @@ impl Books {
                     && !state.did_not_finish
                     && (!state.finished || state.rereading)))
         {
-            items.push((Some(Icon::Close), "Remove from Home".into()));
+            items.push((Some(Icon::RemoveFromHome), "Remove from Home".into()));
         }
         if self.can_select_in_library(&id) {
             items.push((Some(Icon::SquareCheck), if self.is_home() { "Select in Library" } else { "Select" }.into()));
@@ -110,9 +110,9 @@ impl Books {
     /// their states are known it offers Mark all finished.
     pub(super) fn mark_all_item(&mut self, ids: &[String]) -> (Option<Icon>, String) {
         if self.ensure_states(ids) && !ids.is_empty() && ids.iter().all(|id| self.is_finished(id)) {
-            (Some(Icon::Close), "Mark all unfinished".into())
+            (Some(Icon::Unfinished), "Mark all unfinished".into())
         } else {
-            (Some(Icon::Check), "Mark all finished".into())
+            (Some(Icon::Finished), "Mark all finished".into())
         }
     }
     /// Corrects an open folder or group menu's "Mark all" item once every
@@ -338,14 +338,14 @@ impl Books {
                 if folder { "Mark folder finished?" } else { "Mark all finished?" },
                 format!("Mark {count} in {place} as finished? Reading positions are kept."),
                 "Mark finished",
-                Icon::Check,
+                Icon::Finished,
             )
         } else {
             (
                 if folder { "Mark folder unfinished?" } else { "Mark all unfinished?" },
                 format!("Mark {count} in {place} as unfinished? They return to where you stopped reading."),
                 "Mark unfinished",
-                Icon::Close,
+                Icon::Unfinished,
             )
         };
         self.overlay = Some(Overlay::Confirm(ConfirmDelete::with_action(

@@ -37,6 +37,25 @@ fn draw(books: &mut Books, t: &Theme, screen: Rect) {
     books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut Vec::new()));
 }
 #[test]
+fn folder_close_returns_to_the_library_root() -> anyhow::Result<()> {
+    let (mut b, store, root, t, screen) = hybrid("browse-close")?;
+    with_cx(&t, screen, |cx| {
+        assert!(!b.show_browse_close());
+        b.navigate(Some("/books/Stack 40".into()), cx);
+        assert!(b.show_browse_close());
+        let close = b.browsing.close.rect();
+        assert!(close.x >= b.browsing.overflow.rect().right());
+        assert!(b.sort_button.rect().x >= b.path_rect.right());
+        tap(&mut b, close.center(), cx);
+        assert!(b.is_top_level());
+        assert!(!b.show_browse_close());
+        assert_eq!(b.navigation.folder, Some("/books".into()));
+    });
+    drop((b, store));
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+#[test]
 fn hybrid_counts_default_visibility_reclamation_and_conservative_provenance() -> anyhow::Result<()> {
     let (mut b, store, root, t, screen) = hybrid("hybrid-provenance")?;
     assert_eq!(b.browsing.empty_paths.len(), 16);

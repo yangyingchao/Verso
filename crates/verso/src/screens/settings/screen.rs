@@ -19,15 +19,15 @@ use crate::store::Store;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK2, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, TopBar, list};
+use crate::ui::widgets::{Button, List, ListEvent, Segment, Segmented, Toggle, list};
 
 use super::layout::{self, PageLayout, Placed};
 use super::model::{Kind, Opt, Page, Row, RowEvent, RowId, Section};
 use super::{PageId, SettingsScreen, pagination, shell};
 
 pub(super) struct SettingsPage<P: Page> {
-    top: TopBar,
-    header: Option<shell::Header>,
+    header: shell::Header,
+    reference: bool,
     screen: Rect,
     pages: pagination::Pages,
     restored_page: Option<usize>,
@@ -92,11 +92,9 @@ impl<P: Page> SettingsPage<P> {
         let reference = page.id().reference();
         let adapted = shell::theme(t, screen);
         let t = if reference { &adapted } else { t };
-        let mut top = TopBar::new(page.id().title(), true);
-        top.show_battery = true;
-        top.place(screen, t);
         Self {
-            header: reference.then(|| {
+            reference,
+            header: if reference {
                 shell::Header::new(
                     if page.id() == PageId::ProgressImport && screen.w <= screen.h {
                         page.id().short_title()
@@ -107,7 +105,9 @@ impl<P: Page> SettingsPage<P> {
                     screen,
                     t,
                 )
-            }),
+            } else {
+                shell::Header::with_battery(page.id().title(), screen, t)
+            },
             screen,
             pages: pagination::Pages::new(0x6800 + page.id() as u64),
             restored_page: None,
@@ -115,7 +115,6 @@ impl<P: Page> SettingsPage<P> {
             picker: None,
             return_focus: None,
             reveal_focus: true,
-            top,
             content: if reference {
                 Rect::new(screen.x + t.px(16.), screen.y + t.px(44.), screen.w - t.px(32.), screen.h - t.px(44.))
             } else {
@@ -152,18 +151,15 @@ impl<P: Page> SettingsPage<P> {
     /// custom rows' controls (`Page::custom_pressed`).
     fn pressed(&self) -> (bool, Option<RowId>, u32) {
         let row = self.placed.iter().map(|(id, _)| *id).find(|id| self.widgets.get(id).is_some_and(Widget::pressed));
-        (
-            self.header.as_ref().map_or_else(|| self.top.is_pressed(), |h| h.is_pressed()),
-            row,
-            self.page.custom_pressed(),
-        )
+        (self.header.is_pressed(), row, self.page.custom_pressed())
     }
 
     /// Hands a touch to the top bar and the rows: what it asks for, and
     /// whether it reached the page (a row event, or a custom row's action).
     fn route(&mut self, g: &Gesture, cx: &mut EventCx) -> (Action, bool) {
-        if self.header.as_mut().map_or_else(|| self.top.on_gesture(g), |h| h.on_gesture(g)) {
-            return (if self.page.can_leave() { Action::Pop } else { Action::None }, false);
+        let navigation = self.header.on_gesture(g);
+        if let Some(action) = navigation {
+            return (if self.page.can_leave() { action } else { Action::None }, false);
         }
         for i in 0..self.placed.len() {
             let (id, placed) = self.placed[i];
@@ -346,6 +342,14 @@ impl<P: Page> Screen for SettingsPage<P> {
         ))
     }
 
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        if !self.page.can_leave() || self.page.owns_save_recovery() || self.page.has_overlay() || self.picker.is_some()
+        {
+            crate::screens::SettingsLayer::Blocked
+        } else {
+            crate::screens::SettingsLayer::Page
+        }
+    }
     fn name(&self) -> &'static str {
         self.page.id().title()
     }
@@ -359,7 +363,7 @@ impl<P: Page> Screen for SettingsPage<P> {
     }
 
     fn relayout_state(&self, state: &mut RelayoutState) {
-        if self.header.is_some() {
+        if self.reference {
             let id = self.page.id();
             let focus = self
                 .return_focus
@@ -406,24 +410,15 @@ impl<P: Page> Screen for SettingsPage<P> {
 
     fn draw(&mut self, original: &mut DrawCx) {
         let adapted = shell::theme(original.theme, self.screen);
-        let t = if self.header.is_some() { &adapted } else { original.theme };
+        let t = if self.reference { &adapted } else { original.theme };
         let mut cx = original.with_theme(t);
         let cx = &mut cx;
-        let id = self.page.id();
-        if let Some(h) = &self.header {
-            h.draw(cx);
-        } else {
-            // Only the legacy top bar needs a shorter title beside its battery.
-            let room = self.top.rect().w - 2 * t.margin - t.target + t.mm(1.0) - t.mm(32.0);
-            let fits = cx.text.width(id.title(), t.title) <= room as f32;
-            self.top.title = if fits { id.title() } else { id.short_title() }.into();
-            self.top.draw(cx);
-        }
+        self.header.draw(cx);
         self.settings_seen = self.store.settings_saves();
         let key = LaidKey { saves: self.settings_seen, font: cx.text.ui_font_changes(), dpi: t.dpi.to_bits() };
         if self.stale || self.laid.as_ref().is_none_or(|laid| laid.key != key) {
             let sections = self.page.sections();
-            let (visible, layout) = if self.header.is_some() {
+            let (visible, layout) = if self.reference {
                 let page = &self.page;
                 let all = layout::editorial(
                     t,
@@ -463,7 +458,7 @@ impl<P: Page> Screen for SettingsPage<P> {
                     continue;
                 }
                 self.placed.push((row.id, *placed));
-                if let Some(widget) = update(self.widgets.remove(row.id), row, placed, t, self.header.is_some()) {
+                if let Some(widget) = update(self.widgets.remove(row.id), row, placed, t, self.reference) {
                     self.widgets.insert(row.id, widget);
                 }
             }
@@ -473,13 +468,13 @@ impl<P: Page> Screen for SettingsPage<P> {
         }
         let Some(laid) = &self.laid else { unreachable!("laid out above") };
         for (label, rect) in &laid.layout.labels {
-            if self.header.is_some() {
+            if self.reference {
                 shell::heading(label, *rect, cx);
             } else {
                 cx.section_label(label, *rect);
             }
         }
-        let rule = if matches!(id, PageId::Reading | PageId::Display) {
+        let rule = if matches!(self.page.id(), PageId::Reading | PageId::Display) {
             crate::ui::theme::PAPER
         } else {
             crate::ui::theme::RULE
@@ -520,12 +515,12 @@ impl<P: Page> Screen for SettingsPage<P> {
                     } else {
                         toggle.draw(cx);
                     }
-                    if self.header.is_some() {
+                    if self.reference {
                         cx.hline(placed.rect.bottom(), placed.rect.x, placed.rect.right(), t.hairline, rule);
                     }
                 }
                 Some(Widget::Button(button)) => button.draw(cx),
-                Some(Widget::Link(link)) if self.header.is_some() => link.draw_with_rule(cx, rule),
+                Some(Widget::Link(link)) if self.reference => link.draw_with_rule(cx, rule),
                 Some(Widget::Link(link)) => link.draw(cx),
                 None => {}
             }
@@ -547,7 +542,7 @@ impl<P: Page> Screen for SettingsPage<P> {
         if let Some((_, placed)) = self.placed.iter().find(|(id, _)| Some(*id) == self.mark) {
             cx.fill(mark_bar(t, placed.rect), INK);
         }
-        if self.header.is_some() {
+        if self.reference {
             self.pages.draw(self.screen, cx);
         }
         if self.page.has_overlay() {
@@ -571,7 +566,7 @@ impl<P: Page> Screen for SettingsPage<P> {
         if self.picker.is_some() {
             return Action::None;
         }
-        if self.header.is_some() && !self.page.has_overlay() {
+        if self.reference && !self.page.has_overlay() {
             self.mark = None;
             self.return_focus = None;
             self.pages.key(key);
@@ -591,7 +586,7 @@ impl<P: Page> Screen for SettingsPage<P> {
     fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
         let adapted = shell::theme(original.theme, self.screen);
         let mut local = EventCx {
-            theme: if self.header.is_some() { &adapted } else { original.theme },
+            theme: if self.reference { &adapted } else { original.theme },
             screen: original.screen,
             now: original.now,
             toast: original.toast,
@@ -644,7 +639,7 @@ impl<P: Page> Screen for SettingsPage<P> {
         if g.ends_touch() {
             self.control_touch = false;
         }
-        if self.header.is_some()
+        if self.reference
             && !control_touch
             && self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, cx)
         {
@@ -695,7 +690,7 @@ impl<P: Page> Screen for SettingsPage<P> {
             }
             return true;
         }
-        if self.header.is_some() && self.pages.active() {
+        if self.reference && self.pages.active() {
             self.mark = None;
             self.return_focus = None;
             self.pages.text(input, cx);
@@ -1260,7 +1255,7 @@ pub(super) mod tests {
         /// margins and apart, and every note with room for its text.
         pub(in crate::screens::settings) fn fit_errors(&self, t: &Theme, screen: Rect) -> Vec<String> {
             let mut text = TextRenderer::new();
-            if self.header.is_some() {
+            if self.reference {
                 let t = shell::theme(t, screen);
                 let sections = self.page.sections();
                 let pages = layout::editorial(

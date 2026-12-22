@@ -224,6 +224,19 @@ fn text_sheet_reader(name: &str, theme: &Theme) -> (Reader, std::sync::mpsc::Rec
     (r, commands)
 }
 
+#[test]
+fn font_downloads_back_keeps_text_and_close_returns_to_the_book() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _commands) = text_sheet_reader("font-download-close", &theme);
+    test_cx(&theme, |cx| r.on_return(cx));
+    assert!(matches!(r.overlay, Overlay::Text(_)));
+    r.close_origin_tool();
+    test_cx(&theme, |cx| r.on_return(cx));
+    assert!(matches!(r.overlay, Overlay::None));
+    assert_eq!(r.shown.as_ref().unwrap().number, 5);
+    remove_store("font-download-close");
+}
+
 /// Taps a Text sheet control (or, closed, the page) at `pick`'s point.
 fn tap_sheet(r: &mut Reader, theme: &Theme, pick: impl FnOnce(&TextSheet) -> Rect) {
     let p = match &r.overlay {

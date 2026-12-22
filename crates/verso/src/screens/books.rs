@@ -132,7 +132,7 @@ impl SearchSession {
 #[derive(PartialEq)]
 struct NormalVisual {
     /// The top bar's and Library header's icon buttons, pressed.
-    header: [bool; 9],
+    header: [bool; 10],
     browse: bool,
     home: [bool; 7],
     scanning: bool,
@@ -582,6 +582,9 @@ impl Books {
         } else {
             self.scanning_dots.stop();
         }
+    }
+    fn show_browse_close(&self) -> bool {
+        !self.is_home() && self.search.is_none() && self.selection.is_none() && !self.is_top_level()
     }
     /// True when Library is at its top level (either the single active root or
     /// the multi-root chooser `None`).

@@ -57,6 +57,16 @@ impl TopBar {
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
+        self.draw_title(cx, None);
+    }
+
+    /// Dual navigation leaves less room for long titles. Keep both hit areas
+    /// intact and fit only the title, within the caller's type scale.
+    pub fn draw_fitted(&self, cx: &mut DrawCx, min_size: f32) {
+        self.draw_title(cx, Some(min_size));
+    }
+
+    fn draw_title(&self, cx: &mut DrawCx, min_size: Option<f32>) {
         let t = cx.theme;
         let x = match &self.back {
             Some(b) => {
@@ -66,8 +76,20 @@ impl TopBar {
             None => self.rect.x + t.margin,
         };
         let style = if self.serif { t.title } else { t.button };
-        let battery_w = if self.show_battery && cx.battery.is_some() { t.mm(32.0) } else { 0 }.max(self.trailing);
+        let battery_w = cx
+            .battery
+            .filter(|_| self.show_battery)
+            .map_or(0, |reading| cx.battery_width(reading) + t.mm(2.0))
+            .max(self.trailing);
         let title = Rect::new(x, self.rect.y, self.rect.right() - t.margin - x - battery_w, self.rect.h);
+        let mut style = style;
+        if let Some(min_size) = min_size {
+            let width = cx.text.width(&self.title, style);
+            if width > title.w as f32 {
+                let fitted = style.size * (title.w - 1) as f32 / width;
+                style = style.size(fitted.max(min_size).min(style.size));
+            }
+        }
         cx.line(&self.title, style, title, HAlign::Left);
         if self.show_battery {
             cx.battery(self.rect.inset_xy(t.margin, 0));

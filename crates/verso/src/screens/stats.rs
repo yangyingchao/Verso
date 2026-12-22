@@ -331,7 +331,14 @@ impl Screen for StatsScreen {
         (|| {
             let v = ReferenceViewport::new(self.screen);
             let wide = self.screen.w > self.screen.h;
-            cx.line("Statistics", serif(&t, 20., Weight::SemiBold), v.rect(15., 0., 300., 44.), HAlign::Left);
+            let nested = self.usable()
+                && match self.tab {
+                    Tab::Calendar => self.calendar.detail,
+                    Tab::Books => self.books.selected.is_some(),
+                    Tab::Overview => false,
+                };
+            let start = if nested { 56. } else { 15. };
+            cx.line("Statistics", serif(&t, 20., Weight::SemiBold), v.rect(start, 0., 270. - start, 44.), HAlign::Left);
             cx.fill(v.rect(0., 43., if wide { 480. } else { 360. }, 1.), LINE);
             let close = v.rect(if wide { 436. } else { 316. }, 0., 44., 44.);
             cx.icon(Icon::Close, close, t.px(18.), INK);
@@ -635,10 +642,10 @@ pub(super) fn fit_samples(
 #[cfg(test)]
 mod tests;
 
-fn child_back(cx: &mut DrawCx, r: Rect, label: &str) {
+fn child_back(cx: &mut DrawCx, r: Rect, area: Rect, label: &str) {
     let t = cx.theme;
-    cx.icon(Icon::ArrowLeft, Rect { w: t.px(16.), ..r }, t.px(14.), INK);
-    cx.line(label, sans(t, 12., Weight::Medium), Rect { x: r.x + t.px(22.), w: r.w - t.px(22.), ..r }, HAlign::Left);
+    cx.icon(Icon::ArrowLeft, r, t.px(18.), INK);
+    cx.line(label, sans(t, 12., Weight::Medium), Rect { w: t.px(85.), h: t.px(44.), ..area }, HAlign::Left);
 }
 fn compact_date(day: Day) -> String {
     let weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(day.0 - day.monday().0) as usize];

@@ -253,31 +253,23 @@ fn rendering_keeps_underlying_pixels_and_clock_center_with_optional_battery() {
                     .unwrap();
                 }
                 let value = d.capture_state();
-                for field in ["battery_rect", "charging_rect"] {
-                    let r = value[field].as_array().unwrap();
-                    let (x, y, w, h) = (
-                        r[0].as_i64().unwrap() as i32,
-                        r[1].as_i64().unwrap() as i32,
-                        r[2].as_i64().unwrap() as i32,
-                        r[3].as_i64().unwrap() as i32,
-                    );
-                    if field == "charging_rect" {
-                        let body = value["battery_rect"].as_array().unwrap();
-                        assert!(x > (body[0].as_i64().unwrap() + body[2].as_i64().unwrap()) as i32);
-                        for line in y..y + h {
-                            let start = (line * canvas.width() as i32 + x + w + 1) as usize;
-                            assert!(canvas.gray_data()[start..start + t.px(20.) as usize].iter().all(|v| *v == PAPER));
-                        }
-                    }
-                    let minimum = (y..y + h)
-                        .flat_map(|y| (x..x + w).map(move |x| (x, y)))
-                        .map(|(x, y)| canvas.gray_data()[(y * canvas.width() as i32 + x) as usize])
-                        .min();
-                    assert_eq!(
-                        minimum,
-                        Some(if battery.is_some_and(|b| field == "battery_rect" || b.charging) { INK } else { PAPER }),
-                        "only the available glyph is drawn"
-                    );
+                let r = value["battery_rect"].as_array().unwrap();
+                let bounds = Rect::new(
+                    r[0].as_i64().unwrap() as i32,
+                    r[1].as_i64().unwrap() as i32,
+                    r[2].as_i64().unwrap() as i32,
+                    r[3].as_i64().unwrap() as i32,
+                );
+                let mut expected = Canvas::new(w as u32, h as u32);
+                expected.fill(PAPER);
+                if let Some(reading) = battery {
+                    icons.draw(&mut expected, Icon::battery(reading), bounds, INK);
+                }
+                // Include the former detached bolt's entire area.
+                for line in bounds.y..bounds.bottom() {
+                    let start = (line * canvas.width() as i32 + bounds.x) as usize;
+                    let end = start + (bounds.w + t.px(13.)) as usize;
+                    assert_eq!(&canvas.gray_data()[start..end], &expected.gray_data()[start..end]);
                 }
                 let clock = value["clock"]["rect"].as_array().unwrap();
                 let (x, y, w, h) = (

@@ -11,7 +11,7 @@ use crate::ui::widgets::pager::{
     gesture::{Outcome, PaginationGesture},
     universal::{Intent, Placement, UniversalPagination, Variant},
 };
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Toggle, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Toggle};
 use crate::ui::{gesture::Gesture, widget::DrawCx};
 
 #[derive(Clone)]
@@ -111,8 +111,7 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
 pub(super) struct LibraryManagement {
     env: Env,
     screen: Rect,
-    top: TopBar,
-    back: IconButton,
+    header: shell::Header,
     controls: Vec<(Control, Button)>,
     ranges: Vec<std::ops::Range<usize>>,
     roots: Vec<std::path::PathBuf>,
@@ -132,19 +131,11 @@ impl LibraryManagement {
     }
 
     pub(super) fn restore(t: &Theme, screen: Rect, env: Env, page: usize, focus: Option<RowId>) -> Self {
-        let mut top = TopBar::new("Library & Home", false);
-        let mut reference = t.with_reference(ReferenceViewport::new(screen));
-        reference.top_bar = reference.px(44.);
-        top.trailing = reference.px(50.);
-        top.border = false;
-        top.place(screen, &reference);
-        let mut back = IconButton::new(Icon::ArrowLeft);
-        back.place(Rect::new(screen.right() - reference.px(50.), screen.y, reference.px(44.), reference.px(44.)));
+        let reference = shell::theme(t, screen);
         let mut this = Self {
             env,
             screen,
-            top,
-            back,
+            header: shell::Header::new("Library & Home", false, screen, &reference),
             controls: Vec::new(),
             ranges: Vec::new(),
             roots: Vec::new(),
@@ -248,7 +239,7 @@ impl LibraryManagement {
             button.place(rect, &t);
             if let Control::Root(path) = control {
                 button.enabled = false;
-                let mut remove = IconButton::new(Icon::Close);
+                let mut remove = IconButton::new(Icon::FolderMinus);
                 remove.place(Rect::new(rect.right() - t.px(44.), rect.center().y - t.px(22.), t.px(44.), t.px(44.)));
                 remove.enabled = !Store::library_folders_overridden()
                     && self.roots.iter().any(|p| p != path && std::fs::read_dir(p).is_ok());
@@ -268,6 +259,9 @@ impl Screen for LibraryManagement {
         ))
     }
 
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn name(&self) -> &'static str {
         "Library & Home"
     }
@@ -293,9 +287,7 @@ impl Screen for LibraryManagement {
     fn draw(&mut self, original: &mut DrawCx) {
         let t = self.theme(original.theme);
         let mut cx = original.with_theme(&t);
-        self.top.draw(&mut cx);
-        self.back.draw(&mut cx);
-        cx.hline(self.screen.y + t.px(44.), self.screen.x, self.screen.right(), t.hairline, DIVIDER);
+        self.header.draw(&mut cx);
         let s = self.env.store.settings();
         let range = self.visible_range();
         let start = range.start;
@@ -393,8 +385,8 @@ impl Screen for LibraryManagement {
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
         self.focus = None;
-        if self.back.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.header.on_gesture(&g) {
+            return action;
         }
         let t = self.theme(cx.theme);
         let intent = self.pager.on_gesture(&g, &self.collection, self.screen, &t);

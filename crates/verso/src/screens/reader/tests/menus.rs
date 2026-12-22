@@ -264,8 +264,15 @@ fn the_corner_and_the_menu_ribbon_toggle_the_bookmark_without_rendering_the_page
     test_cx(&theme, |cx| r.receive(reply(request), cx));
     r.annotations.apply(crate::annotations::worker::Reply::Saved(Ok(())), 1, &mut |_| {});
     r.annotations.collection.records[0].note = Some("Opening image".into());
-    for remove in [false, true] {
-        test_cx(&theme, |cx| tap(&mut r, corner, cx));
+    for (via_menu, remove) in [(false, false), (true, false), (true, true)] {
+        test_cx(&theme, |cx| {
+            if via_menu {
+                r.menu(cx);
+                tap(&mut r, ribbon, cx);
+            } else {
+                tap(&mut r, corner, cx);
+            }
+        });
         let Overlay::RemoveBookmark(confirm) = &r.overlay else { panic!("asks first") };
         let button = if remove { confirm.delete.rect() } else { confirm.cancel.rect() };
         test_cx(&theme, |cx| tap(&mut r, button.center(), cx));

@@ -226,6 +226,9 @@ impl Screen for Books {
                 if !self.is_top_level() && (self.selection.is_none() || self.carrying()) {
                     self.back.draw(cx);
                 }
+                if self.show_browse_close() {
+                    self.browsing.close.draw(cx);
+                }
                 if self.carrying() {
                     let count = self.selection.as_ref().map_or(0, |s| s.items.len());
                     let path = self.navigation.folder.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
@@ -735,6 +738,12 @@ impl Screen for Books {
     }
     /// Back from Settings or Wi-Fi transfer: take in the KOReader import's
     /// states, and leave a book whose file the transfer deleted.
+    fn close_origin_tool(&mut self) {
+        if let Some(reader) = &mut self.reader {
+            reader.close_origin_tool();
+        }
+    }
+
     fn on_return(&mut self, cx: &mut EventCx) {
         self.reload_bulk_states(cx);
         self.reload_stats_card();
@@ -1010,6 +1019,7 @@ impl Screen for Books {
             state["library"] = serde_json::json!({
                 "browse":self.navigation.browse.label(),"folder":self.navigation.folder,"group":self.navigation.group,"series":self.navigation.series,
                 "view":if self.list(){"List"}else{"Tiles"},"sort":self.sort.label(),"page":self.browsing.main.collection.displayed,"pages":self.browsing.main.collection.bounds.total(),"available":self.browsing.main.collection.bounds.available(),"capacity":self.grid.paging().per_page,
+                "close":self.show_browse_close().then(||rect(self.browsing.close.rect())),
                 "body":rect(self.grid.rect()),"header":rect(self.path_rect),"sort_target":rect(self.sort_button.rect()),"overflow":rect(self.browsing.overflow.rect()),"pager":rect(self.browsing.main.pagination.geometry.counter),"previous":rect(self.browsing.main.pagination.geometry.previous),"next":rect(self.browsing.main.pagination.geometry.next),"expanded":rect(self.browsing.main.pagination.geometry.bar),"return":rect(self.browsing.main.pagination.geometry.return_hit),
                 "visible":self.grid.cells().iter().map(|(i,r)|serde_json::json!({"target":format!("{:?}",self.folders.get(*i).map(|p|Target::Folder(p.clone())).or_else(||self.tile(*i).map(|g|Target::Group(g.group.clone(),g.series.clone()))).or_else(||self.grid_book(*i).map(|b|Target::Book(b.id.clone())))),"id":self.grid_book(*i).map(|b|&b.id),"name":self.grid_book(*i).map(|b|b.metadata.title.clone()).or_else(||self.folders.get(*i).map(|p|collections::name(p))).or_else(||self.tile(*i).map(|g|g.name.clone())),"count":self.folders.get(*i).map(|p|self.collections.folders[p].count).or_else(||self.tile(*i).map(|g|g.books.len())),"cell":rect(*r),"cover":rect(self.cover_rect(*r,&self.library_theme(&t)))})).collect::<Vec<_>>(),
                 "empty":{"accessible_name":"Empty folders","page":self.browsing.empty.collection.displayed,"pages":self.browsing.empty.collection.bounds.total(),"count":self.browsing.empty_paths.len(),"body":rect(self.browsing.empty.body),"pager":rect(self.browsing.empty.pagination.geometry.counter),"visible":self.browsing.empty_grid.cells().iter().map(|(i,r)|serde_json::json!({"path":self.browsing.empty_paths[*i],"cell":rect(*r)})).collect::<Vec<_>>()},

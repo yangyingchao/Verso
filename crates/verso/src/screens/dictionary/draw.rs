@@ -168,8 +168,9 @@ impl Lookup {
         );
 
         if edit {
-            cx.icon(Icon::SelectionHighlight, Rect::new(r.right() - t.px(44.), r.y, t.px(44.), r.h), t.px(16.), ink);
+            cx.icon(Icon::Pencil, Rect::new(r.right() - t.px(44.), r.y, t.px(44.), r.h), t.px(16.), ink);
         }
+        self.close.draw(cx);
         if !self.back.rect().is_empty() {
             self.back.draw(cx);
         }
@@ -408,6 +409,8 @@ impl Lookup {
                 self.heading,
                 HAlign::Left,
             );
+            self.back.draw(cx);
+            self.close.draw(cx);
             let field = self.field.rect();
             cx.canvas.stroke_rounded_rect(field, 0., t.px(1.).max(1) as f32, INK);
             self.field.draw_lookup_editor(cx);

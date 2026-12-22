@@ -99,7 +99,7 @@ impl Calendar {
         self.legend = Rect { w: self.prev.rect().x - area.x, ..footer };
         self.summary = Rect::new(area.x, footer.bottom(), area.w, t.px(44.));
         self.view_rect = Rect::new(area.right() - t.px(70.), self.summary.y, t.px(70.), t.px(44.));
-        self.back_rect = Rect { w: t.px(85.), h: t.px(44.), ..area };
+        self.back_rect = ReferenceViewport::new(screen).rect(6., 0., 44., 44.);
         self.total = Rect::new(area.x, area.y + t.px(44.), area.w, t.px(if wide { 54. } else { 64. }));
         self.toggle_rect = Rect::new(area.right() - t.px(118.), self.total.y, t.px(118.), self.total.h);
         self.toggle.on = self.grouped;
@@ -311,7 +311,7 @@ impl Calendar {
         let day = self.shown(h);
         let detail = h.day(day);
         let partial = h.provenance.health != Health::Complete;
-        child_back(cx, self.back_rect, "Calendar");
+        child_back(cx, self.back_rect, area, "Calendar");
         cx.line(
             &format!("{}, {}", WEEKDAYS[(day.0 - day.monday().0) as usize], long_date(day)),
             sans(t, 11., Weight::Regular).gray(INK2),

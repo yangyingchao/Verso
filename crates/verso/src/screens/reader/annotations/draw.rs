@@ -26,7 +26,7 @@ impl View {
                 if let Some(a) = state.visible_records().get(i) {
                     let kind = a.kind;
                     let noted = a.note.is_some();
-                    self.header(cx, if kind == Kind::Highlight { "Highlight" } else { "Bookmark" }, None, !self.direct);
+                    self.header(cx, if kind == Kind::Highlight { "Highlight" } else { "Bookmark" }, None);
                     if self.detail_pages.is_empty() {
                         let location =
                             state.pages().get(i).copied().flatten().map(|p| format_page_status(p, numbering));
@@ -120,7 +120,7 @@ impl View {
                         a.quotation.clone(),
                     )
                 });
-                self.header(cx, title, None, false);
+                self.header(cx, title, None);
                 let (excerpt, area) = self.note_layout(&t);
                 if let (Some(r), Some((chapter, quote))) = (excerpt, context) {
                     cx.line(
@@ -160,12 +160,7 @@ impl View {
                 self.keyboard.draw(cx);
             }
             Mode::Import => {
-                self.header(
-                    cx,
-                    if self.preview_stage { "Import preview" } else { "Import annotations" },
-                    None,
-                    self.preview_stage,
-                );
+                self.header(cx, if self.preview_stage { "Import preview" } else { "Import annotations" }, None);
                 if !self.preview_stage {
                     let compact = self.screen.w > self.screen.h && self.keyboard.visible;
                     let y = t.px(if compact { 52. } else { 60. });
@@ -249,7 +244,7 @@ impl View {
                 self.keyboard.draw(cx);
             }
             Mode::Export => {
-                self.header(cx, "Export annotations", None, false);
+                self.header(cx, "Export annotations", None);
                 let text = match &state.export_result {
                     Some(Ok(p)) => format!("Exported to\n\n{}", p.display()),
                     Some(Err(e)) => format!("Couldn't export: {e}"),
@@ -289,7 +284,7 @@ impl View {
             );
         } else if let Some(prompt) = self.prompt {
             let (title, body, action) = match prompt {
-                Prompt::Discard => ("Discard changes?", "Your note has unsaved changes.", "Discard"),
+                Prompt::Discard(_) => ("Discard changes?", "Your note has unsaved changes.", "Discard"),
                 Prompt::Blank(_) | Prompt::DeleteNote(_) => {
                     ("Delete note?", "The highlight or bookmark will be kept.", "Delete note")
                 }

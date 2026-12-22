@@ -34,6 +34,8 @@ impl View {
     ) -> Self {
         let theme = t.with_reference(ReferenceViewport::new(screen));
         let t = &theme;
+        let mut back = crate::ui::widgets::IconButton::control(Icon::ArrowLeft);
+        back.place(Rect::new(screen.x + t.px(6.), screen.y, t.px(44.), t.px(44.)));
         let mut close = crate::ui::widgets::IconButton::control(Icon::Close);
         close.place(Rect::new(screen.right() - t.px(46.), screen.y, t.px(44.), t.px(44.)));
         let mut overflow = crate::ui::widgets::IconButton::control(Icon::Overflow);
@@ -50,6 +52,7 @@ impl View {
         let subset = ids.is_some();
         let direct = ids.as_ref().is_some_and(|ids| ids.len() == 1);
         let mut v = Self {
+            back,
             close,
             overflow,
             menu: None,
@@ -234,6 +237,14 @@ impl View {
         self.keyboard = Keyboard::reference_action(&self.layouts, Some(("Return", TextInput::Insert("\n".into()))));
         self.keyboard.place(self.screen, &self.theme);
         self.keyboard.visible = focused;
+    }
+    pub(super) fn has_parent(&self) -> bool {
+        match self.mode {
+            Mode::List | Mode::Note(NoteTarget::New(_)) => false,
+            Mode::Detail(_) => !self.direct,
+            Mode::Note(_) => !self.editor_from_reader,
+            Mode::Import | Mode::Export => true,
+        }
     }
     pub fn editing_note(&self) -> bool {
         matches!(self.mode, Mode::Note(_))

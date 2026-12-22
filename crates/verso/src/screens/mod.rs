@@ -19,6 +19,7 @@ pub mod footnote;
 pub mod gallery;
 pub mod get_dictionaries;
 pub mod koreader_import;
+mod navigation;
 pub mod page_view;
 pub mod paged_text;
 #[cfg(feature = "desktop")]
@@ -54,6 +55,15 @@ use crate::ui::widgets::Toast;
 /// so each key redraws only the field.
 pub const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(180);
 
+/// Only contiguous Settings screens may be dismissed by the header close button.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SettingsLayer {
+    Outside,
+    Root,
+    Page,
+    Blocked,
+}
+
 /// What a screen wants to happen next.
 pub enum Action {
     None,
@@ -61,6 +71,8 @@ pub enum Action {
     Push(Box<dyn Screen>),
     /// Close this screen and go back to the one below.
     Pop,
+    /// Return to the screen that opened this Settings session.
+    CloseSettings,
     /// Leave Verso.
     Exit,
     /// Leave Verso at once with this exit code, for the launcher: install
@@ -155,6 +167,10 @@ pub enum TopDrawerBookAction {
 }
 
 pub trait Screen {
+    fn settings_layer(&self) -> SettingsLayer {
+        SettingsLayer::Outside
+    }
+
     /// The screen's name in the log: the type's, or a fixed word. Never
     /// anything about a book or folder.
     fn name(&self) -> &'static str {
@@ -204,6 +220,10 @@ pub trait Screen {
     /// The Top Drawer opened over this screen: close what it replaces (the
     /// Reader Menu).
     fn top_drawer_opened(&mut self) {}
+
+    /// Close also dismisses the transient tool that opened a nested screen.
+    /// Back skips this hook and resumes that tool with its state intact.
+    fn close_origin_tool(&mut self) {}
 
     /// The screen pushed over this one closed; this one is on top again.
     fn on_return(&mut self, _cx: &mut EventCx) {}

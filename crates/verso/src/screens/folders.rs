@@ -12,7 +12,7 @@ use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row, TopBar};
+use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row};
 
 const PARENT_OVERLAP: &str = "This parent contains folders already watched. Choose a separate folder.";
 
@@ -180,9 +180,8 @@ impl FolderTarget for LibraryFolders {
 }
 
 pub struct FolderPicker {
-    top: TopBar,
+    top: crate::screens::navigation::Header,
     screen: Rect,
-    reference_back: crate::ui::widgets::IconButton,
     target: Box<dyn FolderTarget>,
     note_text: String,
     root: PathBuf,
@@ -232,15 +231,11 @@ impl FolderPicker {
             t
         });
         let t = reference.as_ref().unwrap_or(t);
-        let mut top =
-            TopBar::new(if reference.is_some() { "Add Library folder" } else { "Add folder" }, reference.is_none());
-        if reference.is_some() {
-            top.trailing = t.px(50.);
-            top.border = false;
-        }
-        top.place(screen, t);
-        let mut reference_back = crate::ui::widgets::IconButton::new(crate::gfx::Icon::ArrowLeft);
-        reference_back.place(Rect::new(screen.right() - t.px(50.), screen.y, t.px(44.), t.px(44.)));
+        let top = if reference.is_some() {
+            crate::screens::navigation::Header::new("Add Library folder", false, screen, t)
+        } else {
+            crate::screens::navigation::Header::native("Add folder", screen, t, false)
+        };
         let content = screen.split_top(t.top_bar).1.inset_xy(t.margin, 0);
         let path = Rect::new(content.x, content.y + t.mm(2.0), content.w, t.mm(8.0));
         let mut add = Button::new("Add this folder", ButtonKind::Primary);
@@ -254,7 +249,6 @@ impl FolderPicker {
         let mut this = Self {
             top,
             screen,
-            reference_back,
             target,
             note_text: String::new(),
             root,
@@ -410,6 +404,9 @@ impl FolderPicker {
 }
 
 impl Screen for FolderPicker {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn notice_context(&self) -> u64 {
         crate::ui::widgets::toast::context((&self.current, self.confirmation.is_some(), &self.error))
     }
@@ -421,18 +418,8 @@ impl Screen for FolderPicker {
         let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
         let cx = &mut local;
         self.top.draw(cx);
-        if self.reference.is_some() {
-            self.reference_back.draw(cx);
-            cx.hline(
-                self.top.rect().bottom(),
-                self.screen.x,
-                self.screen.right(),
-                t.hairline,
-                crate::ui::theme::DIVIDER,
-            );
-            if self.up {
-                self.up_button.draw(cx);
-            }
+        if self.reference.is_some() && self.up {
+            self.up_button.draw(cx);
         }
         cx.line(
             &if self.reference.is_some() { self.current.display().to_string() } else { display_folder(&self.current) },
@@ -572,8 +559,8 @@ impl Screen for FolderPicker {
             }
             return Action::None;
         }
-        if (self.reference.is_some() && self.reference_back.on_gesture(&g)) || self.top.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.top.on_gesture(&g) {
+            return action;
         }
         if let Some(theme) = self.reference.clone() {
             if self.up && self.up_button.on_gesture(&g) {

@@ -111,7 +111,7 @@ fn grouped_and_individual_services_share_confirmed_pending_and_action_guards() {
 }
 
 #[test]
-fn child_outside_up_and_escape_restore_exactly_one_level() {
+fn child_outside_and_swipe_request_full_dismissal() {
     for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
         let t = Theme::for_dpi(300);
         let mut d = TopDrawer::new(
@@ -126,21 +126,17 @@ fn child_outside_up_and_escape_restore_exactly_one_level() {
             None,
             Instant::now(),
         );
-        let parent = d.rect();
         for child in [Tile::Orientation, Tile::Connections] {
             assert_eq!(tap_tile(&mut d, child), None);
             let outside = if screen.w > screen.h { Point::new(10, 50) } else { Point::new(50, screen.h - 1) };
-            assert_eq!(tap(&mut d, outside), None, "outside restores parent and consumes tap");
-            assert_eq!(d.rect(), parent);
-            assert!(!d.rotation_open && !d.connections_open);
-            tap_tile(&mut d, child);
-            assert!(d.dismiss_child(), "Escape consumes the active child");
-            assert!(!d.dismiss_child(), "parent dismissal is a separate action");
-            tap_tile(&mut d, child);
+            assert_eq!(tap(&mut d, outside), Some(DrawerEvent::Close));
             let from = d.rect().center();
             d.on_gesture(&Gesture::Down(from));
-            assert_eq!(d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) }), None);
-            assert_eq!(d.rect(), parent);
+            assert_eq!(
+                d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) }),
+                Some(DrawerEvent::Close)
+            );
+            d.reset_child();
         }
         let outside = if screen.w > screen.h { Point::new(10, 50) } else { Point::new(50, screen.h - 1) };
         assert_eq!(tap(&mut d, outside), Some(DrawerEvent::Close));
@@ -274,15 +270,14 @@ fn horizontal_slider_drag_retains_release_ownership_after_vertical_motion() {
 }
 
 #[test]
-fn dismissing_a_child_clears_pressed_targets_before_reopening() {
+fn switching_panels_clears_pressed_targets_before_reopening() {
     let (_, mut d) = drawer(net(Some(true), false));
     tap_tile(&mut d, Tile::Orientation);
     let arrow = d.rotation_arrow(Edge::Bottom).unwrap();
     d.on_gesture(&Gesture::Down(arrow.center()));
     assert!(d.rotation.presses[1].is_down());
-    let from = arrow.center();
-    d.on_gesture(&Gesture::Swipe { dir: Direction::Up, from, to: Point::new(from.x, 0) });
-    tap_tile(&mut d, Tile::Orientation);
+    d.open_connections();
+    d.open_rotation();
     assert!(d.rotation.presses.iter().all(|p| !p.is_down()));
 }
 

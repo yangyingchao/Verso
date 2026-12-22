@@ -32,8 +32,8 @@ const ICON_BUTTONS: [(Icon, &str); 6] = [
 const MENU_ITEMS: [(Icon, &str); 4] = [
     (Icon::BookOpen, "Open"),
     (Icon::Info, "Details"),
-    (Icon::Check, "Mark as finished"),
-    (Icon::Close, "Remove from Continue reading"),
+    (Icon::Finished, "Mark as finished"),
+    (Icon::RemoveFromHome, "Remove from Continue reading"),
 ];
 
 /// Stand-in books for the grid: title, author, cover gray (`None` = a plain

@@ -225,6 +225,9 @@ impl DownloadsScreen {
     }
 }
 impl Screen for DownloadsScreen {
+    fn settings_layer(&self) -> crate::screens::SettingsLayer {
+        crate::screens::SettingsLayer::Page
+    }
     fn relayout_state(&self, state: &mut crate::screens::RelayoutState) {
         state.settings.push(crate::screens::settings::SettingsScreen::Downloads(DownloadsResume {
             page: self.pages.collection.displayed,
@@ -335,8 +338,8 @@ impl Screen for DownloadsScreen {
             self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, &mut local);
             return Action::None;
         }
-        if self.top.on_gesture(&g) {
-            return Action::Pop;
+        if let Some(action) = self.top.on_gesture(&g) {
+            return action;
         }
         if self.updates.available()
             && !self.status.checking

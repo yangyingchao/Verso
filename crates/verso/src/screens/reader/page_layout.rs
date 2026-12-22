@@ -1,9 +1,11 @@
-//! Frozen Reader Page Layout and its Bar content child share one draft. Only the
-//! root X applies explicit tool edits; sleep/close retain their existing save path.
+//! Reader Page Layout and Bar content share one draft. X applies it from either
+//! screen. Back retains the draft; sleep/close retain their existing save path.
 //! Controls sketch the draft without sending engine previews;
 //! rebuilding the interface restores the draft, child, selection and picker page.
 //! Setup embeds the same bar/progress controls with immediate saves and no margins.
 use super::layout::LayoutEvent;
+use crate::screens::navigation::{Header, Navigation};
+use crate::screens::settings::shell;
 use crate::store::PaginationSwipe;
 use crate::ui::widgets::pager::gesture::{Outcome, PaginationGesture};
 mod preview;
@@ -41,6 +43,7 @@ pub(crate) struct ReaderLayout {
     screen: Rect,
     theme: Theme,
     shell: Sheet,
+    child_header: Option<Header>,
     preview: Rect,
     navigation: Button,
     master: ToggleCell,
@@ -218,8 +221,9 @@ impl ReaderLayout {
         let layout = state.layout.clone();
         let mut s = Self {
             layout,
-            state,
             screen,
+            child_header: state.child.then(|| Header::new("Bar content", false, screen, &shell::theme(&t, screen))),
+            state,
             theme: t,
             shell,
             preview,
@@ -260,6 +264,7 @@ impl ReaderLayout {
     }
     fn embed(&mut self, frame: Rect) {
         self.embedded = Some(frame);
+        self.child_header = None;
         if self.state.child {
             return;
         }
@@ -411,7 +416,17 @@ impl ReaderLayout {
             }
             return None;
         }
-        if (self.embedded.is_none() || self.state.child) && self.shell.route(g) == PanelGesture::Dismiss {
+        // Setup embeds the controls and keeps its own single-level navigation.
+        let dismiss = if let Some(header) = &mut self.child_header {
+            match header.navigation(g) {
+                Some(Navigation::Close) => return Some(LayoutEvent::Close),
+                Some(Navigation::Back) => true,
+                None => false,
+            }
+        } else {
+            (self.embedded.is_none() || self.state.child) && self.shell.route(g) == PanelGesture::Dismiss
+        };
+        if dismiss {
             if self.state.child {
                 self.state.child = false;
                 self.rebuild();
@@ -531,7 +546,11 @@ impl ReaderLayout {
         let wide = self.screen.w > self.screen.h;
         let mut hints = vec![];
         let mut c = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
-        if self.embedded.is_none() || self.state.child {
+        if let Some(header) = &self.child_header {
+            let theme = shell::theme(&t, self.screen);
+            c.fill(self.screen, PAPER);
+            header.draw(&mut c.with_theme(&theme));
+        } else if self.embedded.is_none() || self.state.child {
             self.shell.draw(&mut c);
         }
         let at = |x, y, w, h| v.rect(x, y, w, h);
@@ -550,7 +569,8 @@ impl ReaderLayout {
         }
         if self.state.child {
             if wide {
-                c.canvas.fill_rect(at(183., 36., 1., 324.), RULE);
+                let start = if self.child_header.is_some() { 44. } else { 36. };
+                c.canvas.fill_rect(at(183., start, 1., 360. - start), RULE);
                 label(&mut c, &summary(&self.layout), at(8., 240., 168., 20.), 12., SECONDARY);
             } else {
                 c.canvas.fill_rect(at(0., 200., 360., 1.), RULE);

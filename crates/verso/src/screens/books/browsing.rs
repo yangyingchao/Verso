@@ -39,6 +39,7 @@ pub(super) struct Browsing {
     pub status: library::worker::Status,
     pub show_empty: bool,
     pub overflow: IconButton,
+    pub close: IconButton,
     /// Detached reveal navigation is never sent to the preference writer.
     pub saved_navigation: Option<Navigation>,
     pub contextual_choices: Option<Choices>,
@@ -57,6 +58,7 @@ impl Browsing {
             status: Default::default(),
             show_empty: false,
             overflow: IconButton::new(Icon::Overflow),
+            close: IconButton::new(Icon::Close),
             saved_navigation: None,
             contextual_choices: None,
         }
@@ -175,17 +177,22 @@ impl Books {
         };
         // Ordinary Library keeps its accepted dock/rail header geometry.
         // Temporary Search reclaims the full viewport in its own layout below.
-        self.sort_button.place(v.rect(if landscape { 335. } else { 257. }, 47., 44., 44.));
-        self.browsing.overflow.place(v.rect(if landscape { 379. } else { 301. }, 47., 44., 44.));
+        let end = if landscape { 423. } else { 345. };
+        let close = self.show_browse_close();
+        self.browsing.close.place(if close { v.rect(end - 44., 47., 44., 44.) } else { Rect::default() });
         if self.search.is_some() {
             self.grid = self.layout_library_search(&t);
         } else {
-            self.sort_button.place(v.rect(if landscape { 335. } else { 257. }, 47., 44., 44.));
-            self.browsing.overflow.place(v.rect(if landscape { 379. } else { 301. }, 47., 44., 44.));
+            // Multi-select hides the Close action but keeps the browsing header
+            // anchored until selection ends. Carry mode has its own toolbar.
+            let reserve_close = !self.is_top_level() && !self.carrying();
+            let sort = end - if reserve_close { 132. } else { 88. };
+            self.sort_button.place(v.rect(sort, 47., 44., 44.));
+            self.browsing.overflow.place(v.rect(sort + 44., 47., 44., 44.));
             self.back.place(v.rect(15., 47., 44., 44.));
             self.new_folder.place(self.browsing.overflow.rect());
             let left = if self.is_top_level() { 15. } else { 59. };
-            self.path_rect = v.rect(left, 47., if landscape { 335. - left } else { 257. - left }, 44.);
+            self.path_rect = v.rect(left, 47., sort - left, 44.);
             self.browse_rect = self.path_rect;
             self.header = Rect::default();
             self.grid = library_grid(self.screen, area, self.lead() + self.books.len(), self.view, false, &t);

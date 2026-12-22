@@ -16,10 +16,11 @@ use crate::page_layout::{
 };
 use crate::platform::{Battery, RefreshMode};
 use crate::reader::bars::{BarData, ItemText};
+use crate::screens::navigation::{Header, Navigation};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{MenuEvent, PopupMenu, Segmented, SideLabel, Step, Stepper, Toggle, TopBar};
+use crate::ui::widgets::{MenuEvent, PopupMenu, Segmented, SideLabel, Step, Stepper, Toggle};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -80,6 +81,7 @@ pub(crate) fn sample_data(toc: &[TocEntry]) -> BarData<'_> {
 
 pub(crate) enum LayoutEvent {
     Close,
+    CloseSettings,
 }
 
 /// An open slot picker: which bar (0 top, 1 bottom) and slot it fills.
@@ -105,7 +107,7 @@ pub(crate) struct LayoutView {
     /// True when the open book's reading direction is right-to-left.
     rtl: bool,
     /// None when embedded.
-    top_bar: Option<TopBar>,
+    top_bar: Option<Header>,
     /// The sketch: the top and bottom of the page, `half` tall each, with
     /// the middle left out. `scale` maps page pixels to sketch pixels;
     /// `blank` further shortens the top and bottom margins.
@@ -158,19 +160,10 @@ impl LayoutView {
     }
 
     fn full_screen(t: &Theme, screen: Rect, layout: &PageLayout, typography: &Typography, fixed_page: bool) -> Self {
-        let mut top_bar = TopBar::new("Page layout", true);
-        top_bar.place(screen, t);
+        let top_bar = Header::with_battery("Page layout", screen, t);
         let body_y = top_bar.rect().bottom();
         let frame = Rect::new(screen.x, body_y, screen.w, screen.bottom() - body_y);
         Self::build(t, screen, frame, Some(top_bar), layout, typography, fixed_page)
-    }
-
-    /// Shows the battery icon in the top bar (for Settings → Reading → Page layout).
-    pub fn with_battery(mut self) -> Self {
-        if let Some(bar) = &mut self.top_bar {
-            bar.show_battery = true;
-        }
-        self
     }
 
     /// The editor inside `frame` (already clear of the screen's margins),
@@ -184,7 +177,7 @@ impl LayoutView {
         t: &Theme,
         screen: Rect,
         frame: Rect,
-        top_bar: Option<TopBar>,
+        top_bar: Option<Header>,
         layout: &PageLayout,
         typography: &Typography,
         fixed_page: bool,
@@ -485,7 +478,7 @@ impl LayoutView {
     {
         (
             self.picker.as_ref().map(|p| (p.bar, p.slot, p.menu.is_pressed())),
-            self.top_bar.as_ref().is_some_and(TopBar::is_pressed),
+            self.top_bar.as_ref().is_some_and(Header::is_pressed),
             self.pressed,
             self.can_reset() && self.reset_press.is_down(),
             self.layout.clone(),
@@ -507,9 +500,12 @@ impl LayoutView {
             return None;
         }
         if let Some(top_bar) = &mut self.top_bar
-            && top_bar.on_gesture(g)
+            && let Some(nav) = top_bar.navigation(g)
         {
-            return Some(LayoutEvent::Close);
+            return Some(match nav {
+                Navigation::Back => LayoutEvent::Close,
+                Navigation::Close => LayoutEvent::CloseSettings,
+            });
         }
         let slots = self.slot_rects(t.dpi);
         if let Gesture::Down(p) = *g {

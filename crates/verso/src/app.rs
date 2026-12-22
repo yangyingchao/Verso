@@ -152,10 +152,6 @@ pub struct App {
     /// The quick-settings drawer while it's open, over the top screen and
     /// under the prompts and toasts.
     drawer: Option<TopDrawer>,
-    /// Existing drawer session to resume when its Settings root closes.
-    /// The stack depth survives rotation; geometry is rebuilt by open_drawer.
-    settings_drawer_caller_depth: Option<usize>,
-    connections_drawer_caller_depth: Option<usize>,
     drawer_manual_rotation: bool,
     drawer_rotation_before: Option<(Orientation, AutoRotate)>,
     drawer_restore_rotation: bool,
@@ -227,8 +223,6 @@ impl App {
             relayout_blocked: false,
             services: None,
             drawer: None,
-            settings_drawer_caller_depth: None,
-            connections_drawer_caller_depth: None,
             drawer_manual_rotation: false,
             drawer_rotation_before: None,
             drawer_restore_rotation: false,
@@ -1091,13 +1085,9 @@ impl App {
             self.notices.push_front(notice);
             return true;
         }
-        if let Some(drawer) = &mut self.drawer {
+        if self.drawer.is_some() {
             if matches!(input, TextInput::Dismiss) {
-                if drawer.dismiss_child() {
-                    self.needs_redraw = true;
-                } else {
-                    self.close_drawer();
-                }
+                self.close_drawer();
             }
             return true;
         }
@@ -1300,10 +1290,6 @@ impl App {
             );
             object.insert("exit_feedback".into(), serde_json::json!(self.exit_feedback));
             object.insert("drawer".into(), serde_json::json!(self.drawer.as_ref().map(TopDrawer::capture_state)));
-            object.insert(
-                "settings_drawer_origin".into(),
-                serde_json::json!(self.settings_drawer_caller_depth.is_some()),
-            );
         }
         state
     }
@@ -1691,6 +1677,40 @@ impl App {
         self.validate_notice();
     }
 
+    // Preflight the whole Settings session before popping anything. A covered
+    // page can still own recovery. A direct entry has no Settings list below it.
+    fn settings_caller_depth(&self) -> Option<usize> {
+        use crate::screens::SettingsLayer;
+        let mut keep = self.stack.len();
+        for screen in self.stack.iter().rev() {
+            match screen.settings_layer() {
+                SettingsLayer::Outside => break,
+                SettingsLayer::Blocked => return None,
+                SettingsLayer::Page => keep -= 1,
+                SettingsLayer::Root => {
+                    keep -= 1;
+                    break;
+                }
+            }
+        }
+        (keep > 0 && keep < self.stack.len()).then_some(keep)
+    }
+
+    fn return_to(&mut self, depth: usize) {
+        self.notice_epoch = self.notice_epoch.wrapping_add(1);
+        self.needs_redraw = true;
+        if depth == 0 {
+            self.request_exit();
+            return;
+        }
+        self.stack.truncate(depth);
+        self.with_screen(|screen, cx| {
+            screen.on_return(cx);
+            Action::None
+        });
+        self.on_background();
+    }
+
     fn apply(&mut self, action: Action) {
         match action {
             Action::None => {}
@@ -1699,29 +1719,13 @@ impl App {
                 self.stack.push(screen);
                 self.needs_redraw = true;
             }
-            Action::Pop => {
-                self.notice_epoch = self.notice_epoch.wrapping_add(1);
-                self.needs_redraw = true;
-                if self.stack.len() == 1 {
-                    self.request_exit();
+            Action::Pop => self.return_to(self.stack.len().saturating_sub(1)),
+            Action::CloseSettings => {
+                if let Some(depth) = self.settings_caller_depth() {
+                    self.stack[depth - 1].close_origin_tool();
+                    self.return_to(depth);
                 } else {
-                    self.stack.pop();
-                    self.with_screen(|screen, cx| {
-                        screen.on_return(cx);
-                        Action::None
-                    });
-                    if self.settings_drawer_caller_depth == Some(self.stack.len()) {
-                        self.settings_drawer_caller_depth = None;
-                        self.open_drawer();
-                    }
-                    if self.connections_drawer_caller_depth == Some(self.stack.len()) {
-                        self.connections_drawer_caller_depth = None;
-                        self.open_drawer();
-                        if let Some(drawer) = &mut self.drawer {
-                            drawer.open_connections();
-                        }
-                    }
-                    self.on_background();
+                    self.needs_redraw = true;
                 }
             }
             Action::Exit => self.request_exit(),
@@ -1752,7 +1756,7 @@ impl App {
             }
             Action::OpenTopDrawer => self.open_drawer(),
             Action::OpenSettings(page) => self.open_settings(page),
-            Action::OpenTransfer => self.open_transfer(false),
+            Action::OpenTransfer => self.open_transfer(),
         }
         self.validate_notice();
         self.finish_dark_wait_if_ready();
