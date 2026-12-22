@@ -2,9 +2,8 @@
 //! in one column, or two in landscape (`page`); and the switch row and the
 //! tap-zone picture, also drawn by setup and the Developer screen.
 use crate::geom::Rect;
-use crate::gfx::{HAlign, TextRenderer};
+use crate::gfx::TextRenderer;
 use crate::ui::theme::{INK2, Theme};
-use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Toggle;
 
 use super::model::{Kind, Row, RowId, Section};
@@ -234,36 +233,6 @@ fn place_row(
     let bottom = [p.label, p.control, p.note].iter().map(Rect::bottom).max().unwrap_or(y);
     p.rect = Rect::new(x, y, w, bottom - y);
     p
-}
-
-/// A switch row in a column `w` wide from `x`: its label beside the toggle
-/// (on two lines when it needs them) and a note below. Places the toggle;
-/// returns the next row's top.
-pub(in crate::screens) fn switch_row(
-    cx: &mut DrawCx,
-    toggle: &mut Toggle,
-    (label, note): (&str, &str),
-    x: i32,
-    y: i32,
-    w: i32,
-) -> i32 {
-    let t = cx.theme;
-    let label_w = w - Toggle::size(t).0 - t.mm(3.0);
-    // The note starts just below the label, as under a one-line label.
-    let top = if cx.text.width(label, t.body) <= label_w as f32 {
-        cx.line(label, t.body, Rect::new(x, y, label_w, t.mm(6.0)), HAlign::Left);
-        y + t.mm(6.0)
-    } else {
-        let h = cx.text.measure(label, t.body, Some(label_w as f32)).1.ceil() as i32;
-        cx.paragraph(label, t.body, Rect::new(x, y + t.mm(1.0), label_w, h), HAlign::Left);
-        y + t.mm(1.5) + h
-    };
-    toggle.place(x + w, y + t.mm(3.0), t);
-    toggle.draw(cx);
-    let style = t.small.gray(INK2);
-    let note_h = cx.text.measure(note, style, Some(w as f32)).1.ceil() as i32;
-    cx.paragraph(note, style, Rect::new(x, top, w, note_h), HAlign::Left);
-    top + note_h + t.mm(SECTION_GAP_MM)
 }
 
 /// Measured Settings rows with a single rhythm across page breaks.

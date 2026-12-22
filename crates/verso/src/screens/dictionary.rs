@@ -243,7 +243,6 @@ impl Lookup {
         let request =
             if asked { worker.lookup_context(query.into(), false, selection.clone(), context.clone()) } else { 0 };
         let mut keyboard = Keyboard::reference(&[KeyboardLayout::En], Some(SUBMIT));
-        keyboard.set_submit(SUBMIT);
         keyboard.place(screen, t);
         let revision = worker.revision();
         let action = |label| Button::control(label, ButtonKind::Text);
@@ -397,7 +396,6 @@ impl Lookup {
     pub fn with_keyboard_layouts(mut self, layouts: &[KeyboardLayout], t: &Theme) -> Self {
         let visible = self.keyboard.visible;
         self.keyboard = Keyboard::reference(layouts, Some(SUBMIT));
-        self.keyboard.set_submit(SUBMIT);
         self.keyboard.visible = visible;
         self.keyboard.place(self.screen, t);
         self

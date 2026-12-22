@@ -95,7 +95,6 @@ impl SyncServerPage {
         };
         let mut panel = InputPanel::new(t, self.screen, &s.keyboard_layouts, heading, placeholder);
         panel.save.label = "Done".into();
-        panel.keyboard.set_submit("Done");
         if field == Field::Password {
             panel = panel.sensitive();
         }

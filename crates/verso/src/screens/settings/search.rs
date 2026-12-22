@@ -21,10 +21,9 @@ use crate::ui::widgets::{Keyboard, List, ListEvent, TextField, list};
 use super::model::RowId;
 use super::{Env, PageId, SettingsScreen};
 
-/// The keyboard in the settings' layouts, its submit key Done.
+/// The keyboard in the settings' layouts, with Search as the only submit action.
 fn keyboard(t: &Theme, screen: Rect, env: &Env) -> Keyboard {
     let mut keyboard = Keyboard::reference(&env.store.settings().keyboard_layouts, Some("Search"));
-    keyboard.set_submit("Search");
     keyboard.place(screen, t);
     keyboard
 }

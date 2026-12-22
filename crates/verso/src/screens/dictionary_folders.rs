@@ -10,10 +10,11 @@ use crate::dictionary::{Dictionary, Source, SourceStatus};
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::library::collections::normalize;
-use crate::platform::Waker;
+use crate::platform::{TextInput, Waker};
 use crate::screens::books::Details;
 use crate::screens::folders::{FolderPicker, FolderTarget, display_folder};
 use crate::screens::{Action, EventCx, Screen};
+use crate::screens::{dictionary::pagination::Navigation, settings::shell};
 use crate::store::{
     MAX_DICTIONARY_FOLDERS, Store, find_dictionary_folder, koreader_dictionary_folder, with_dictionary_folder,
     without_dictionary_folder,
@@ -21,7 +22,7 @@ use crate::store::{
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
-use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager, PagerEvent};
+use crate::ui::widgets::{Button, ButtonKind, IconButton, Pager};
 
 /// The rows always shown, before the configured folders.
 const VERSO: usize = 0;
@@ -69,6 +70,9 @@ impl DictionaryTarget {
     }
 }
 impl FolderTarget for DictionaryTarget {
+    fn title(&self) -> &'static str {
+        "Add dictionary folder"
+    }
     fn check(&self, folder: &Path) -> (bool, String) {
         match self.refusal(folder) {
             Some(why) => (false, why),
@@ -101,6 +105,7 @@ pub struct DictionaryFolders {
     top: crate::screens::navigation::Header,
     store: Store,
     screen: Rect,
+    theme: Theme,
     content: Rect,
     worker: Worker,
     request: u64,
@@ -122,6 +127,7 @@ pub struct DictionaryFolders {
     row_h: i32,
     list: Rect,
     pager: Pager,
+    navigation: Navigation,
     note: Rect,
     add: Button,
     add_preset: Button,
@@ -131,8 +137,10 @@ pub struct DictionaryFolders {
 
 impl DictionaryFolders {
     pub fn new(t: &Theme, screen: Rect, store: Store, waker: Waker) -> Self {
-        let top = crate::screens::navigation::Header::native("Dictionary folders", screen, t, false);
-        let content = screen.split_top(t.top_bar).1.inset(t.margin);
+        let theme = shell::theme(t, screen);
+        let t = &theme;
+        let top = shell::Header::new("Dictionary folders", false, screen, t);
+        let content = screen.split_top(t.top_bar).1.inset_xy(t.margin, 0);
         let worker = Worker::new(store.clone(), waker);
         let mut this = Self {
             top,
@@ -151,16 +159,18 @@ impl DictionaryFolders {
             removes: Vec::new(),
             press: Press::default(),
             pressed: None,
-            row_h: t.row2,
+            row_h: t.px(54.),
+            theme,
+            navigation: Navigation::default(),
             list: Rect::default(),
             pager: Pager::new(1),
             note: Rect::default(),
-            add: Button::new("Add folder", ButtonKind::Primary).with_icon(Icon::Folder),
-            add_preset: Button::new("Add KOReader folder", ButtonKind::Secondary),
-            rescan: Button::new("Rescan", ButtonKind::Secondary),
+            add: Button::control("Add folder", ButtonKind::Primary).with_icon(Icon::Folder),
+            add_preset: Button::control("Add KOReader folder", ButtonKind::Secondary),
+            rescan: Button::control("Rescan", ButtonKind::Secondary),
             details: None,
         };
-        this.reload(t);
+        this.reload();
         // Lists dictionaries without a book or a lookup.
         this.request = this.worker.catalog(false);
         this.pending = true;
@@ -168,7 +178,7 @@ impl DictionaryFolders {
     }
 
     /// Rereads the folder list from disk and lays out the rows.
-    fn reload(&mut self, t: &Theme) {
+    fn reload(&mut self) {
         self.saves_seen = Store::dictionary_folder_saves();
         let config = self.store.dictionary_folders();
         self.folders = config.folders;
@@ -177,12 +187,12 @@ impl DictionaryFolders {
             .folders
             .iter()
             .map(|_| {
-                let mut b = IconButton::new(Icon::FolderMinus);
-                b.size = Some(t.icon_small);
+                let mut b = IconButton::control(Icon::FolderMinus);
+                b.size = Some(self.theme.px(20.));
                 b
             })
             .collect();
-        self.layout(t);
+        self.layout();
     }
 
     fn preset_offered(&self) -> bool {
@@ -190,26 +200,33 @@ impl DictionaryFolders {
             && self.folders.len() < MAX_DICTIONARY_FOLDERS
     }
 
-    fn layout(&mut self, t: &Theme) {
+    fn layout(&mut self) {
         let c = self.content;
-        let gap = t.mm(3.0);
-        let buttons = c.bottom() - t.button_h;
+        let t = &self.theme;
+        self.navigation.cancel();
+        self.pressed = None;
+        let gap = t.px(10.);
+        let buttons = c.bottom() - gap - t.target;
         let half = (c.w - gap) / 2;
-        self.add.place(Rect::new(c.x, buttons, half, t.button_h), t);
-        self.rescan.place(Rect::new(c.right() - half, buttons, half, t.button_h), t);
+        self.add.place(Rect::new(c.x, buttons, half, t.target), t);
+        self.rescan.place(Rect::new(c.right() - half, buttons, half, t.target), t);
         let mut above = buttons;
         if self.preset_offered() {
-            above -= gap + t.button_h;
-            self.add_preset.place(Rect::new(c.x, above, c.w, t.button_h), t);
+            // Leave rounding room for three complete rows with the optional shortcut.
+            above -= t.px(6.) + t.target;
+            self.add_preset.place(Rect::new(c.x, above, c.w, t.target), t);
         }
-        let note_h = if self.config_error.is_some() { t.mm(24.0) } else { t.mm(14.0) };
-        self.note = Rect::new(c.x, above - gap - note_h, c.w, note_h);
-        self.pager.place(Rect::new(c.x, self.note.y - t.mm(12.0), c.w, t.mm(11.0)), t);
-        self.list = Rect::new(c.x, c.y, c.w, self.pager.rect().y - c.y);
+        let note_h = t.px(if self.config_error.is_some() { 80. } else { 40. });
+        self.note = Rect::new(c.x, above - t.px(4.) - note_h, c.w, note_h);
+        let end = self.note.y - t.px(4.);
+        let ph = if self.rows() as i32 * self.row_h > end - c.y { t.target } else { 0 };
+        self.pager.reference = true;
+        self.pager.place(Rect::new(c.x, end - ph, c.w, ph), t);
+        self.list = Rect::new(c.x, c.y, c.w, end - ph - c.y);
         let per = self.per_page();
         let page = self.pager.page;
         self.pager.set(page, self.rows().div_ceil(per));
-        self.place_removes(t);
+        self.place_removes();
     }
 
     fn rows(&self) -> usize {
@@ -236,10 +253,11 @@ impl DictionaryFolders {
         Rect::new(self.list.x, self.list.y + k * self.row_h, self.list.w, self.row_h)
     }
 
-    fn place_removes(&mut self, t: &Theme) {
+    fn place_removes(&mut self) {
+        let t = &self.theme;
         for row in self.visible().filter(|&r| r >= FIXED) {
             let r = self.row_rect(row);
-            self.removes[row - FIXED].place(Rect::new(r.right() - t.target + t.mm(2.0), r.y, t.target, r.h));
+            self.removes[row - FIXED].place(Rect::new(r.right() - t.target, r.y, t.target, r.h));
         }
     }
 
@@ -362,7 +380,7 @@ impl DictionaryFolders {
             Some(e) => format!(
                 "Dictionary folder settings couldn’t be read, so only Verso’s folder is searched. Adding a folder replaces them. {e}"
             ),
-            None => "Verso searches these folders and their subfolders. Removing a folder doesn’t delete anything. Tap a folder for details.".into(),
+            None => "Searches subfolders for StarDict dictionaries. Removing a folder keeps its files.".into(),
         }
     }
 
@@ -375,14 +393,14 @@ impl DictionaryFolders {
                 cx.toast("Couldn’t save dictionary folders", None);
             }
         }
-        self.changed(cx.theme);
+        self.changed();
     }
 
     /// The folder list may have changed on disk: reread it and, if it did,
     /// rediscover with the new configuration.
-    fn changed(&mut self, t: &Theme) {
+    fn changed(&mut self) {
         let before = (self.folders.clone(), self.config_error.clone());
-        self.reload(t);
+        self.reload();
         if (self.folders.clone(), self.config_error.clone()) != before {
             self.request = self.worker.catalog(true);
             self.pending = true;
@@ -435,7 +453,8 @@ impl Screen for DictionaryFolders {
     fn settings_layer(&self) -> crate::screens::SettingsLayer {
         crate::screens::SettingsLayer::Page
     }
-    fn draw(&mut self, cx: &mut DrawCx) {
+    fn draw(&mut self, original: &mut DrawCx) {
+        let cx = &mut original.with_theme(&self.theme);
         let t = cx.theme;
         self.top.draw(cx);
         for row in self.visible() {
@@ -446,9 +465,9 @@ impl Screen for DictionaryFolders {
                 cx.fill(r, INK_FILL);
             }
             let text = Rect { w: r.w - t.target, ..r };
-            let (top, bottom) = text.split_top(r.h / 2 + t.mm(0.4));
-            cx.line(&self.label(row), t.body.gray(fg), top.moved(0, t.mm(1.2)), HAlign::Left);
-            cx.line(&self.status(row), t.small.gray(fg2), bottom.moved(0, -t.mm(1.0)), HAlign::Left);
+            let (top, bottom) = text.split_top(r.h / 2);
+            cx.line(&self.label(row), t.body.gray(fg), top.moved(0, t.px(4.)), HAlign::Left);
+            cx.line(&self.status(row), t.small.gray(fg2), bottom.moved(0, -t.px(4.)), HAlign::Left);
             if let Some(i) = self.folder(row)
                 && !pressed
             {
@@ -456,7 +475,6 @@ impl Screen for DictionaryFolders {
             }
             cx.hline(r.bottom() - t.hairline / 2 - 1, r.x, r.right(), t.hairline, LINE);
         }
-        self.pager.draw(cx);
         cx.paragraph(&self.note_text(), t.small.gray(INK2), self.note, HAlign::Left);
         if self.preset_offered() {
             self.add_preset.draw(cx);
@@ -464,16 +482,39 @@ impl Screen for DictionaryFolders {
         self.add.draw(cx);
         self.rescan.enabled = !self.pending;
         self.rescan.draw(cx);
+        self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         if let Some(details) = &mut self.details {
-            details.draw(cx);
+            details.draw(original);
         }
     }
 
+    fn on_text_input(&mut self, input: &TextInput, cx: &mut EventCx) -> bool {
+        if !self.navigation.editing() {
+            return false;
+        }
+        let (used, msg) = self.navigation.text(input, &mut self.pager, cx.now);
+        if let Some(message) = msg {
+            cx.contextual_toast(message, None);
+        }
+        self.place_removes();
+        cx.redraw();
+        used
+    }
+    fn deadline(&self) -> Option<std::time::Instant> {
+        self.navigation.deadline()
+    }
+    fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if self.navigation.tick(&mut self.pager, cx.now) {
+            self.place_removes();
+            cx.redraw();
+        }
+        Action::None
+    }
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
         if let Some(details) = &mut self.details {
             details.on_key(key, cx);
-        } else if self.pager.on_key(key).is_some() {
-            self.place_removes(cx.theme);
+        } else if !self.navigation.active() && self.pager.on_key(key).is_some() {
+            self.place_removes();
             cx.redraw();
         }
         Action::None
@@ -487,19 +528,20 @@ impl Screen for DictionaryFolders {
             }
             return Action::None;
         }
+        if self.navigation.gesture(
+            &g,
+            &mut self.pager,
+            self.list,
+            self.screen,
+            self.store.settings().pagination_swipe,
+            cx,
+        ) {
+            self.pressed = None;
+            self.place_removes();
+            return Action::None;
+        }
         if let Some(action) = self.top.on_gesture(&g) {
             return action;
-        }
-        if let Gesture::Swipe { dir, from, .. } = g
-            && self.list.contains(from)
-            && self.pager.on_swipe(dir).is_some()
-        {
-            self.place_removes(cx.theme);
-            return Action::None;
-        }
-        if let Some(PagerEvent::Changed(_)) = self.pager.on_gesture(&g) {
-            self.place_removes(cx.theme);
-            return Action::None;
         }
         if let Some(i) = self.visible().filter_map(|r| r.checked_sub(FIXED)).find(|&i| self.removes[i].on_gesture(&g)) {
             self.remove(i, cx);
@@ -543,7 +585,7 @@ impl Screen for DictionaryFolders {
     /// The picker closed (it may have saved) or the catalog arrived.
     fn on_background(&mut self, cx: &mut EventCx) {
         if Store::dictionary_folder_saves() != self.saves_seen {
-            self.changed(cx.theme);
+            self.changed();
             cx.redraw();
         }
         if self.receive() {
@@ -582,7 +624,7 @@ mod tests {
         fn screen(&self) -> DictionaryFolders {
             let mut s = DictionaryFolders::new(&self.theme, self.screen, self.store.clone(), Waker::new(|| {}));
             s.preset = Some(PathBuf::from(KOREADER));
-            s.layout(&self.theme);
+            s.layout();
             s
         }
         fn on_disk(&self) -> Vec<PathBuf> {
@@ -615,6 +657,47 @@ mod tests {
         while !s.receive() || s.pending {
             assert!(Instant::now() < deadline, "no catalog");
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn folders_keep_rows_and_actions_clear_of_pagination() {
+        let mut f = Fixture::new();
+        for (w, h, dpi) in [(600, 800, 167), (758, 1024, 212), (1236, 1648, 300), (1860, 2480, 300)] {
+            for (w, h) in [(w, h), (h, w)] {
+                f.theme = Theme::for_dpi(dpi);
+                f.screen = Rect::new(0, 0, w, h);
+                let minimum = (7. * f.theme.dpi / 25.4).ceil() as i32;
+                for count in [1, 14] {
+                    let paths = (0..count).map(|i| f.root.join(format!("dictionary-{i}"))).collect::<Vec<_>>();
+                    f.store.save_dictionary_folders(&paths).unwrap();
+                    let mut s = f.screen();
+                    wait(&mut s);
+                    assert_eq!(s.pager.pages == 1, count == 1, "{w}x{h} {count} {:?} {}", s.list, s.row_h);
+                    let pager = s.pager.rect();
+                    assert_eq!(pager.y, s.list.bottom());
+                    assert!(pager.bottom() <= s.note.y);
+                    assert!(count == 1 || pager.h >= minimum);
+                    let controls = [s.add.hit_rect(), s.rescan.hit_rect(), s.add_preset.hit_rect()];
+                    for (i, r) in controls.iter().enumerate() {
+                        assert!(r.y >= s.note.bottom() && f.screen.contains_rect(r));
+                        assert!(r.w.min(r.h) >= minimum);
+                        assert!(controls[i + 1..].iter().all(|other| r.intersect(other).is_none()));
+                    }
+                    for page in 0..s.pager.pages {
+                        s.pager.page = page;
+                        s.place_removes();
+                        for row in s.visible() {
+                            let r = s.row_rect(row);
+                            assert!(s.list.contains_rect(&r));
+                            if let Some(index) = s.folder(row) {
+                                let remove = s.removes[index].rect();
+                                assert!(r.contains_rect(&remove) && remove.w.min(remove.h) >= minimum);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

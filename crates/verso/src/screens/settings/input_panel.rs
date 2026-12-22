@@ -11,7 +11,7 @@ use crate::ui::widgets::{Button, ButtonKind, Keyboard, KeyboardLayout, TextField
 
 /// What a touch on the panel asks the page to do.
 pub(super) enum PanelEvent {
-    /// A key, Save on the keyboard included (`TextInput::Submit`).
+    /// An editing key. The panel owns confirmation.
     Input(TextInput),
     Cancel,
     Save,
@@ -29,7 +29,7 @@ pub(super) struct InputPanel {
     pub(super) field: TextField,
     field_rect: Rect,
     panel_top: i32,
-    pub(super) keyboard: Keyboard,
+    keyboard: Keyboard,
     pub(super) cancel: Button,
     pub(super) save: Button,
 }
@@ -46,8 +46,8 @@ impl InputPanel {
         heading: &'static str,
         placeholder: &'static str,
     ) -> Self {
-        let mut keyboard = Keyboard::new(layouts);
-        keyboard.set_submit("Save");
+        let t = &super::shell::theme(t, screen);
+        let mut keyboard = Keyboard::reference(layouts, None);
         keyboard.place(screen, t);
         let mut this = Self {
             screen,
@@ -61,8 +61,8 @@ impl InputPanel {
             field_rect: Rect::default(),
             panel_top: 0,
             keyboard,
-            cancel: Button::new("Cancel", ButtonKind::Secondary),
-            save: Button::new("Save", ButtonKind::Primary),
+            cancel: Button::control("Cancel", ButtonKind::Secondary),
+            save: Button::control("Save", ButtonKind::Primary),
         };
         this.place(t);
         this
@@ -82,17 +82,17 @@ impl InputPanel {
 
     /// The field and buttons, above the keyboard.
     fn place(&mut self, t: &Theme) {
-        let kb = self.keyboard.rect();
-        let edit_h = (t.mm(14.0) + t.target + t.mm(3.0) + t.button_h + t.margin).min(kb.y);
-        let edit_y = (kb.y - edit_h).max(0);
-        self.panel_top = edit_y;
-        let inner = Rect::new(self.screen.x + t.margin, edit_y + t.mm(14.0), self.screen.w - 2 * t.margin, edit_h);
-        self.field_rect = Rect::new(inner.x, inner.y, inner.w, t.target);
-        let gap = t.mm(3.0);
-        let w = (inner.w - gap) / 2;
-        let row_y = inner.y + t.target + t.mm(3.0);
-        self.cancel.place(Rect::new(inner.x, row_y, w, t.button_h), t);
-        self.save.place(Rect::new(inner.right() - w, row_y, w, t.button_h), t);
+        // Keep the header clear even on a short landscape viewport.
+        self.panel_top = self.keyboard.rect().y - t.px(162.);
+        let width = self.screen.w - 2 * t.margin;
+        self.field_rect = Rect::new(self.screen.x + t.margin, self.panel_top + t.px(52.), width, t.target);
+        let actions = Rect { y: self.field_rect.bottom() + t.px(10.), ..self.field_rect };
+        self.cancel.place(actions.column(2, t.px(10.), 0), t);
+        self.save.place(actions.column(2, t.px(10.), 1), t);
+    }
+
+    pub(super) fn heading_rect(&self) -> Rect {
+        Rect { y: self.panel_top, h: self.field_rect.y - self.panel_top, ..self.field_rect }
     }
 
     /// Opens with `value` typed, holding at most `limit` characters.
@@ -108,7 +108,7 @@ impl InputPanel {
         self.field.place(self.field_rect);
         self.field.edit(&TextInput::Insert(value.into()));
         self.keyboard.set_symbols(self.numbers);
-        self.keyboard.place(self.screen, t);
+        self.keyboard.place(self.screen, &super::shell::theme(t, self.screen));
         self.keyboard.visible = true;
         self.save.enabled = true;
     }
@@ -125,16 +125,11 @@ impl InputPanel {
     pub(super) fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let kb = self.keyboard.rect();
-        let top = (self.field_rect.y - t.mm(14.0)).max(0);
+        let top = self.panel_top;
         let panel = Rect::new(self.screen.x, top, self.screen.w, kb.y - top);
         cx.fill(panel, PAPER);
         cx.hline(panel.y, panel.x, panel.right(), t.border, INK);
-        cx.line(
-            self.heading,
-            t.heading,
-            Rect::new(panel.x + t.margin, panel.y + t.mm(3.0), panel.w - 2 * t.margin, t.mm(9.0)),
-            HAlign::Left,
-        );
+        cx.line(self.heading, t.heading, self.heading_rect(), HAlign::Left);
         self.field.draw(cx);
         self.cancel.draw(cx);
         self.save.draw(cx);
@@ -143,7 +138,7 @@ impl InputPanel {
 
     pub(super) fn on_gesture(&mut self, g: &Gesture, t: &Theme) -> Option<PanelEvent> {
         if self.sensitive {
-            let top = (self.field_rect.y - t.mm(14.)).max(self.screen.y);
+            let top = self.panel_top.max(self.screen.y);
             let outside = Rect::new(self.screen.x, self.screen.y, self.screen.w, top - self.screen.y);
             if self.outside.on_gesture(g, outside) == Some(PressEvent::Tap) {
                 return Some(PanelEvent::Cancel);
@@ -167,7 +162,46 @@ impl InputPanel {
     /// The panel's touch targets and keyboard, for `screens/fit_tests.rs`.
     #[cfg(test)]
     pub(super) fn fit_parts(&self, name: &'static str) -> crate::ui::fit::Parts {
-        let targets = [self.field_rect, self.cancel.rect(), self.save.rect()];
-        crate::ui::fit::Parts::new(name, self.screen, targets).keyboard(self.keyboard.rect())
+        let targets = [self.field_rect, self.cancel.hit_rect(), self.save.hit_rect()];
+        crate::ui::fit::Parts::new(name, self.screen, targets).reference(16., 16., 44.).keyboard(self.keyboard.rect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::Point;
+
+    #[test]
+    fn panel_owns_confirmation_through_symbols_and_language_changes() {
+        for (w, h, dpi) in [(600, 800, 167), (800, 600, 167), (1024, 758, 212), (1072, 1448, 300), (2480, 1860, 300)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = super::super::shell::theme(&Theme::for_dpi(dpi), screen);
+            for numbers in [false, true] {
+                let mut panel = InputPanel::new(&t, screen, &KeyboardLayout::ALL, "Value", "Value");
+                panel.numbers = numbers;
+                panel.open(&t, "", 16);
+                let kb = panel.keyboard.rect();
+                assert!(panel.panel_top >= t.top_bar - 1);
+                let save = panel.save.hit_rect();
+                let cancel = panel.cancel.hit_rect();
+                assert!(save.bottom() < kb.y && save.intersect(&cancel).is_none());
+                assert!(save.h.min(cancel.h) >= (7. * t.dpi / 25.4).ceil() as i32);
+                let mut tap = |p| {
+                    assert!(panel.on_gesture(&Gesture::Down(p), &t).is_none());
+                    panel.on_gesture(&Gesture::Tap(p), &t)
+                };
+                let at = |x| Point::new(t.px(x), kb.bottom() - t.px(20.));
+                for p in [at(25.), at(if w > h { 95. } else { 75. })] {
+                    assert!(tap(p).is_none());
+                }
+                assert!(matches!(
+                    tap(Point::new(kb.right() - t.px(20.), kb.bottom() - t.px(20.))),
+                    Some(PanelEvent::Input(TextInput::Right))
+                ));
+                assert!(matches!(tap(cancel.center()), Some(PanelEvent::Cancel)));
+                assert!(matches!(tap(save.center()), Some(PanelEvent::Save)));
+            }
+        }
     }
 }

@@ -12,7 +12,7 @@ use crate::store::{Store, narrowed_to, with_folder};
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{INK2, Theme};
 use crate::ui::widget::DrawCx;
-use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, PagerEvent, Row};
+use crate::ui::widgets::{Button, ButtonKind, List, ListEvent, Pager, Row};
 
 const PARENT_OVERLAP: &str = "This parent contains folders already watched. Choose a separate folder.";
 
@@ -52,9 +52,7 @@ fn subfolders(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 
 /// What the picker does with the folder on screen.
 pub trait FolderTarget {
-    fn reference(&self) -> bool {
-        false
-    }
+    fn title(&self) -> &'static str;
     /// Whether `folder` can be added, and the note shown above the button.
     fn check(&self, folder: &Path) -> (bool, String);
     /// Saves `folder`. `Ok` carries the toast and closes the picker; `Err`
@@ -97,8 +95,8 @@ impl LibraryFolders {
     }
 }
 impl FolderTarget for LibraryFolders {
-    fn reference(&self) -> bool {
-        true
+    fn title(&self) -> &'static str {
+        "Add Library folder"
     }
     fn check(&self, folder: &Path) -> (bool, String) {
         let reserved = folder.file_name().is_some_and(|name| {
@@ -197,11 +195,9 @@ pub struct FolderPicker {
     note: Rect,
     add: Button,
     confirmation: Option<ConfirmDelete<(PathBuf, crate::library::files::Identity)>>,
-    reference: Option<Theme>,
+    theme: Theme,
     up_button: Button,
-    collection: crate::ui::widgets::pager::collection::Collection,
-    pagination: crate::ui::widgets::pager::universal::UniversalPagination,
-    gesture: crate::ui::widgets::pager::gesture::PaginationGesture,
+    navigation: crate::screens::dictionary::pagination::Navigation,
 }
 
 impl FolderPicker {
@@ -220,7 +216,7 @@ impl FolderPicker {
     }
 
     pub(crate) fn at(t: &Theme, screen: Rect, target: Box<dyn FolderTarget>, root: PathBuf, start: PathBuf) -> Self {
-        let reference = target.reference().then(|| {
+        let theme = {
             let mut t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
             t.top_bar = t.px(44.);
             t.row = t.px(44.);
@@ -229,22 +225,10 @@ impl FolderPicker {
             t.small = t.small.size(t.px_f32(11.));
             t.title = t.title.size(t.px_f32(20.));
             t
-        });
-        let t = reference.as_ref().unwrap_or(t);
-        let top = if reference.is_some() {
-            crate::screens::navigation::Header::new("Add Library folder", false, screen, t)
-        } else {
-            crate::screens::navigation::Header::native("Add folder", screen, t, false)
         };
-        let content = screen.split_top(t.top_bar).1.inset_xy(t.margin, 0);
-        let path = Rect::new(content.x, content.y + t.mm(2.0), content.w, t.mm(8.0));
-        let mut add = Button::new("Add this folder", ButtonKind::Primary);
-        add.place(Rect::new(content.x, screen.bottom() - t.margin - t.button_h, content.w, t.button_h), t);
-        let note = Rect::new(content.x, add.rect().y - t.mm(11.0), content.w, t.mm(9.0));
+        let top = crate::screens::navigation::Header::new(target.title(), false, screen, &theme);
         let mut pager = Pager::new(1);
-        pager.place(Rect::new(content.x, note.y - t.mm(12.0), content.w, t.mm(11.0)), t);
-        // Rows span the screen; their text lines up with the margin.
-        let list_rect = Rect::new(screen.x, path.bottom() + t.mm(1.0), screen.w, pager.rect().y - path.bottom());
+        pager.reference = true;
         let start = if start.starts_with(&root) { start } else { root.clone() };
         let mut this = Self {
             top,
@@ -256,31 +240,22 @@ impl FolderPicker {
             up: false,
             entries: Vec::new(),
             error: None,
-            path,
+            path: Rect::default(),
             list: List::new(Vec::new()),
-            list_rect,
+            list_rect: Rect::default(),
             pager,
-            note,
-            add,
+            note: Rect::default(),
+            add: Button::control("Add this folder", ButtonKind::Primary),
             confirmation: None,
-            reference: reference.clone(),
+            theme,
             up_button: Button::control("Up", ButtonKind::Text).with_leading_icon(crate::gfx::Icon::ArrowLeft),
-            collection: crate::ui::widgets::pager::collection::Collection::new(
-                0x623B,
-                1,
-                crate::ui::widgets::pager::collection::Bounds::Known(1),
-                1,
-            ),
-            pagination: crate::ui::widgets::pager::universal::UniversalPagination::new(
-                crate::ui::widgets::pager::universal::Variant::Standard,
-            ),
-            gesture: Default::default(),
+            navigation: Default::default(),
         };
-        this.open(this.current.clone(), t);
+        this.open(this.current.clone());
         this
     }
 
-    fn open(&mut self, dir: PathBuf, t: &Theme) {
+    fn open(&mut self, dir: PathBuf) {
         match subfolders(&dir) {
             Ok(entries) => {
                 self.entries = entries;
@@ -294,86 +269,71 @@ impl FolderPicker {
         }
         self.current = dir;
         self.up = self.current != self.root;
-        if let Some(theme) = &self.reference {
-            let screen = self.screen;
-            let width = screen.w;
-            let bottom = screen.bottom();
-            self.up_button.kind = ButtonKind::Secondary;
-            self.up_button.label = self
-                .current
+        let theme = &self.theme;
+        let screen = self.screen;
+        let width = screen.w;
+        let bottom = screen.bottom();
+        self.up_button.kind = ButtonKind::Secondary;
+        self.up_button.label =
+            self.current
                 .parent()
                 .map(|p| {
                     if p == self.root { "Up to device storage".into() } else { format!("Up to {}", display_folder(p)) }
                 })
                 .unwrap_or_default();
-            self.up_button.place(
-                Rect::new(screen.x + theme.margin, screen.y + theme.px(44.), width - 2 * theme.margin, theme.px(44.)),
-                theme,
-            );
-            let y = screen.y + theme.px(44.) + if self.up { theme.px(44.) } else { 0 };
-            // The path is static text. Reserve the 44 px minimum for the
-            // folder rows, parent navigation and footer actions.
-            self.path = Rect::new(screen.x + theme.margin, y, width - 2 * theme.margin, theme.px(24.));
-            self.add = Button::control("Add this folder", ButtonKind::Primary);
-            self.add.place(
-                Rect::new(
-                    screen.right() - theme.margin - theme.px(120.),
-                    bottom - theme.px(48.),
-                    theme.px(120.),
-                    theme.px(38.),
-                ),
-                theme,
-            );
-            self.add.place_with_hit(
-                self.add.rect(),
-                Rect::new(self.add.rect().x, bottom - theme.px(54.), theme.px(120.), theme.px(44.)),
-            );
-            self.note = Rect::new(self.path.x, bottom - theme.px(94.), self.path.w, theme.px(34.));
-            let mut end = bottom - theme.px(60.);
-            let (eligible, reason) = self.target.check(&self.current);
-            if (!eligible || self.error.is_some()) && reason != PARENT_OVERLAP {
-                end = self.note.y;
-            }
-            let need_pager = self.entries.len() as i32 * theme.px(44.) > end - self.path.bottom();
-            let pager = Rect::new(
-                self.path.x,
-                end - if need_pager { theme.px(44.) } else { 0 },
-                self.path.w,
-                if need_pager { theme.px(44.) } else { 0 },
-            );
-            self.pager.place(pager, theme);
-            self.list_rect = Rect::new(screen.x, self.path.bottom(), width, (pager.y - self.path.bottom()).max(0));
+        self.up_button.place(
+            Rect::new(screen.x + theme.margin, screen.y + theme.px(44.), width - 2 * theme.margin, theme.px(44.)),
+            theme,
+        );
+        let y = screen.y + theme.px(44.) + if self.up { theme.px(44.) } else { 0 };
+        // The path is static text. Reserve the 44 px minimum for the
+        // folder rows, parent navigation and footer actions.
+        self.path = Rect::new(screen.x + theme.margin, y, width - 2 * theme.margin, theme.px(24.));
+
+        self.add.place(
+            Rect::new(
+                screen.right() - theme.margin - theme.px(120.),
+                bottom - theme.px(48.),
+                theme.px(120.),
+                theme.px(38.),
+            ),
+            theme,
+        );
+        self.add.place_with_hit(
+            self.add.rect(),
+            Rect::new(self.add.rect().x, bottom - theme.px(54.), theme.px(120.), theme.px(44.)),
+        );
+        self.note = Rect::new(self.path.x, bottom - theme.px(94.), self.path.w, theme.px(34.));
+        let mut end = bottom - theme.px(60.);
+        let (eligible, reason) = self.target.check(&self.current);
+        if (!eligible || self.error.is_some()) && reason != PARENT_OVERLAP {
+            end = self.note.y;
         }
-        let mut rows = Vec::new();
-        if self.up && self.reference.is_none() {
-            let parent = self.current.parent().unwrap_or(&self.root);
-            rows.push(Row::new(format!("Up to {}", display_folder(parent))));
-        }
-        rows.extend(self.entries.iter().map(|p| {
-            let mut row = Row::new(p.file_name().unwrap_or_default().to_string_lossy());
-            if self.reference.is_some() {
+        let need_pager = self.entries.len() as i32 * theme.px(44.) > end - self.path.bottom();
+        let pager = Rect::new(
+            self.path.x,
+            end - if need_pager { theme.px(44.) } else { 0 },
+            self.path.w,
+            if need_pager { theme.px(44.) } else { 0 },
+        );
+        self.pager.place(pager, theme);
+        self.list_rect = Rect::new(screen.x, self.path.bottom(), width, (pager.y - self.path.bottom()).max(0));
+        let rows = self
+            .entries
+            .iter()
+            .map(|p| {
+                let mut row = Row::new(p.file_name().unwrap_or_default().to_string_lossy());
                 row.icon = Some(crate::gfx::Icon::Folder);
-            } else {
-                row = row.chevron();
-            }
-            row
-        }));
+                row
+            })
+            .collect();
         self.list = List::new(rows);
-        let row_h = if self.reference.is_some() {
-            let capacity = (self.list_rect.h / t.row).max(1);
-            (self.list_rect.h / capacity).max(t.row)
-        } else {
-            t.row
-        };
-        self.list.place(self.list_rect, row_h, t.margin);
+        let capacity = (self.list_rect.h / theme.row).max(1);
+        let row_h = (self.list_rect.h / capacity).max(theme.row);
+        self.list.place(self.list_rect, row_h, theme.margin);
         let pages = self.list.paging().pages();
         self.pager.set(0, pages);
-        self.collection.reconfigure(
-            0x623B,
-            self.collection.displayed as u64 + 1,
-            self.list.paging().per_page,
-            crate::ui::widgets::pager::collection::Bounds::Known(pages),
-        );
+        self.navigation.cancel();
         self.recheck();
     }
 }
@@ -412,71 +372,42 @@ impl Screen for FolderPicker {
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
-        let reference = self.reference.clone();
-        let t = reference.as_ref().unwrap_or(cx.theme);
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, t, &mut hints);
-        let cx = &mut local;
+        let t = &self.theme;
+        let cx = &mut cx.with_theme(t);
         self.top.draw(cx);
-        if self.reference.is_some() && self.up {
+        if self.up {
             self.up_button.draw(cx);
         }
         cx.line(
-            &if self.reference.is_some() { self.current.display().to_string() } else { display_folder(&self.current) },
-            if self.reference.is_some() {
-                t.body.size(t.px_f32(12.)).weight(crate::gfx::Weight::SemiBold)
-            } else {
-                t.body
-            },
+            &self.current.display().to_string(),
+            t.body.size(t.px_f32(12.)).weight(crate::gfx::Weight::SemiBold),
             self.path,
             HAlign::Left,
         );
-        if self.reference.is_some() {
-            cx.hline(
-                self.path.bottom() - t.hairline,
-                self.screen.x,
-                self.screen.right(),
-                t.hairline,
-                crate::ui::theme::DIVIDER,
-            );
-        }
-        if let Some(error) = &self.error {
-            let rect = Rect::new(self.path.x, self.list_rect.y + t.row, self.path.w, t.row);
-            cx.line(error, t.body.gray(INK2), rect, HAlign::Left);
-        } else if self.entries.is_empty() {
-            let rect = Rect::new(self.path.x, self.list_rect.y + if self.up { t.row } else { 0 }, self.path.w, t.row);
-            cx.line("No subfolders", t.body.gray(INK2), rect, HAlign::Left);
+        cx.hline(
+            self.path.bottom() - t.hairline,
+            self.screen.x,
+            self.screen.right(),
+            t.hairline,
+            crate::ui::theme::DIVIDER,
+        );
+        if self.error.is_some() || self.entries.is_empty() {
+            let rect = Rect::new(self.path.x, self.list_rect.y, self.path.w, t.row);
+            cx.line(self.error.as_deref().unwrap_or("No subfolders"), t.body.gray(INK2), rect, HAlign::Left);
         }
         self.list.draw(cx);
-        if self.reference.is_some() {
-            self.pagination.place(
-                crate::ui::widgets::pager::universal::Placement {
-                    owner: self.pager.rect(),
-                    parent: self.list_rect,
-                    screen: self.screen,
-                    centered: false,
-                },
-                &self.collection,
-                t,
-                cx.text,
-            );
-            self.pagination.draw(cx, &self.collection);
-        } else {
-            self.pager.draw(cx);
-        }
-        if self.reference.is_none() || (!self.add.enabled && self.note_text != PARENT_OVERLAP) {
+        if !self.add.enabled && self.note_text != PARENT_OVERLAP {
             cx.paragraph(&self.note_text, t.small.gray(INK2), self.note, HAlign::Left);
         }
-        if self.reference.is_some() {
-            cx.hline(
-                self.screen.bottom() - t.px(60.),
-                self.screen.x,
-                self.screen.right(),
-                t.hairline,
-                crate::ui::theme::DIVIDER,
-            );
-        }
+        cx.hline(
+            self.screen.bottom() - t.px(60.),
+            self.screen.x,
+            self.screen.right(),
+            t.hairline,
+            crate::ui::theme::DIVIDER,
+        );
         self.add.draw(cx);
+        self.navigation.draw(&self.pager, self.pager.rect(), self.screen, cx);
         if let Some(confirm) = &mut self.confirmation {
             confirm.draw_reference(cx);
         }
@@ -485,7 +416,7 @@ impl Screen for FolderPicker {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":"FolderPicker","path":self.current,"up":self.up,"up_label":self.up_button.label,"up_rect":rect(self.up_button.rect()),"path_rect":rect(self.path),"eligible":self.add.enabled,"note":self.note_text,"note_visible":self.reference.is_none()||(!self.add.enabled&&self.note_text!=PARENT_OVERLAP),"capacity":self.list.paging().per_page,"rows":self.list.visible().map(|(_,r)|rect(r)).collect::<Vec<_>>(),"footer":rect(self.pager.rect()),"pages":self.list.paging().pages(),"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
+        serde_json::json!({"screen":"FolderPicker","path":self.current,"up":self.up,"up_label":self.up_button.label,"up_rect":rect(self.up_button.rect()),"path_rect":rect(self.path),"eligible":self.add.enabled,"note":self.note_text,"note_visible":(!self.add.enabled&&self.note_text!=PARENT_OVERLAP),"capacity":self.list.paging().per_page,"rows":self.list.visible().map(|(_,r)|rect(r)).collect::<Vec<_>>(),"footer":rect(self.pager.rect()),"pages":self.list.paging().pages(),"add":rect(self.add.rect()),"list":rect(self.list_rect),"page":self.list.page+1,"entries":self.entries,"confirmation":self.confirmation.as_ref().map(|c|serde_json::json!({"path":c.target.0,"confirm":rect(c.delete.rect()),"cancel":rect(c.cancel.rect())}))})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if let Some(v) = &mut self.confirmation {
@@ -496,32 +427,26 @@ impl Screen for FolderPicker {
             return true;
         }
 
-        if self.reference.is_none() || !self.collection.expanded {
+        if !self.navigation.editing() {
             return false;
         }
-        if let Some(intent) = self.pagination.input(input, &self.collection) {
-            match intent {
-                crate::ui::widgets::pager::universal::Intent::Navigate(n) => {
-                    if let Some(ticket) = self.collection.navigate(n) {
-                        self.collection.accept(ticket);
-                        self.list.page = self.collection.displayed - 1;
-                        self.pager.set(self.list.page, self.list.paging().pages());
-                    }
-                }
-                crate::ui::widgets::pager::universal::Intent::Collapse => self.collection.collapse(),
-                crate::ui::widgets::pager::universal::Intent::Invalid(error) => cx.contextual_toast(error, None),
-                _ => {}
-            }
+        let (used, message) = self.navigation.text(input, &mut self.pager, cx.now);
+        if let Some(message) = message {
+            cx.contextual_toast(message, None);
         }
+        self.list.page = self.pager.page;
         cx.redraw();
-        true
+        used
     }
     fn deadline(&self) -> Option<std::time::Instant> {
-        self.confirmation.as_ref().and_then(|v| v.deadline())
+        if let Some(confirm) = &self.confirmation { confirm.deadline() } else { self.navigation.deadline() }
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
         if let Some(v) = &mut self.confirmation {
             v.tick(cx);
+        } else if self.navigation.tick(&mut self.pager, cx.now) {
+            self.list.page = self.pager.page;
+            cx.redraw();
         }
         Action::None
     }
@@ -531,13 +456,9 @@ impl Screen for FolderPicker {
             return Action::None;
         }
 
-        if let Some(page) = self.pager.on_key(key) {
-            if self.reference.is_some()
-                && let Some(ticket) =
-                    self.collection.navigate(crate::ui::widgets::pager::collection::Navigation::Page(page + 1))
-            {
-                self.collection.accept(ticket);
-            }
+        if !self.navigation.active()
+            && let Some(page) = self.pager.on_key(key)
+        {
             self.list.page = page;
             cx.redraw();
         }
@@ -559,70 +480,26 @@ impl Screen for FolderPicker {
             }
             return Action::None;
         }
+        if self.navigation.gesture(
+            &g,
+            &mut self.pager,
+            self.list_rect,
+            self.screen,
+            crate::store::PaginationSwipe::Both,
+            cx,
+        ) {
+            self.list.page = self.pager.page;
+            return Action::None;
+        }
         if let Some(action) = self.top.on_gesture(&g) {
             return action;
         }
-        if let Some(theme) = self.reference.clone() {
-            if self.up && self.up_button.on_gesture(&g) {
-                let parent = self.current.parent().unwrap_or(&self.root).to_owned();
-                self.open(parent, &theme);
-                return Action::None;
-            }
-            let screen = self.screen;
-            let intent = self.pagination.on_gesture(&g, &self.collection, screen, &theme);
-            match intent {
-                Some(crate::ui::widgets::pager::universal::Intent::Open) => {
-                    self.collection.open();
-                    return Action::None;
-                }
-                Some(crate::ui::widgets::pager::universal::Intent::Collapse) => {
-                    self.collection.collapse();
-                    return Action::None;
-                }
-                Some(crate::ui::widgets::pager::universal::Intent::Consumed) => return Action::None,
-                _ => {}
-            }
-            let navigation = if let Some(crate::ui::widgets::pager::universal::Intent::Navigate(n)) = intent {
-                Some(n)
-            } else {
-                match self.gesture.on_gesture(
-                    &g,
-                    self.collection.gesture_owner(self.list_rect),
-                    crate::store::PaginationSwipe::Both,
-                ) {
-                    crate::ui::widgets::pager::gesture::Outcome::Navigate(s) => Some(s.into()),
-                    _ => None,
-                }
-            };
-            if let Some(n) = navigation {
-                if let Some(ticket) = self.collection.navigate(n) {
-                    self.collection.accept(ticket);
-                    self.list.page = self.collection.displayed - 1;
-                    self.pager.set(self.list.page, self.list.paging().pages());
-                }
-                return Action::None;
-            }
-        }
-        if self.reference.is_none()
-            && let Gesture::Swipe { dir, from, .. } = g
-            && self.list_rect.contains(from)
-            && let Some(page) = self.pager.on_swipe(dir)
-        {
-            self.list.page = page;
-            return Action::None;
-        }
-        if self.reference.is_none()
-            && let Some(PagerEvent::Changed(page)) = self.pager.on_gesture(&g)
-        {
-            self.list.page = page;
+        if self.up && self.up_button.on_gesture(&g) {
+            self.open(self.current.parent().unwrap_or(&self.root).to_owned());
             return Action::None;
         }
         if let Some(ListEvent::Tapped(i)) = self.list.on_gesture(&g) {
-            let next = match (self.up && self.reference.is_none(), i) {
-                (true, 0) => self.current.parent().map_or_else(|| self.root.clone(), Path::to_path_buf),
-                (up, i) => self.entries[i - usize::from(up)].clone(),
-            };
-            self.open(next, cx.theme);
+            self.open(self.entries[i].clone());
             return Action::None;
         }
         if self.add.on_gesture(&g) {
@@ -672,7 +549,7 @@ mod tests {
                 root.clone(),
                 root.clone(),
             );
-            let t = picker.reference.clone().unwrap();
+            let t = picker.theme.clone();
             assert_eq!(picker.note_text, PARENT_OVERLAP);
             assert!(!picker.add.enabled);
             assert_eq!(picker.pager.rect().bottom(), screen.bottom() - t.px(60.));
@@ -680,7 +557,7 @@ mod tests {
             assert!(capacity == if screen.w < screen.h { 7 } else { 4 });
             assert!(picker.list_rect.h >= capacity as i32 * t.px(44.));
             let short = root.join("Folder 00");
-            picker.open(short, &t);
+            picker.open(short);
             assert_eq!(picker.list.paging().pages(), 1);
             assert!(picker.entries.is_empty());
             assert!(picker.up_button.hit_rect().h >= t.px(44.));
@@ -713,14 +590,14 @@ mod tests {
             let mut text = crate::gfx::TextRenderer::new();
             let mut icons = crate::gfx::IconRenderer::default();
             picker.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
-            let theme = picker.reference.clone().unwrap();
+            let theme = picker.theme.clone();
             assert_eq!(picker.up_button.kind, ButtonKind::Secondary);
             assert!(picker.up_button.rect().h >= theme.px(44.));
             assert!(picker.pager.rect().bottom() <= picker.note.y);
-            let geo = picker.pagination.geometry;
+            let geo = picker.navigation.geometry();
             assert!(!geo.previous.is_empty() && !geo.next.is_empty());
             assert!(geo.previous.h >= theme.px(44.));
-            let before = picker.collection.displayed;
+            let before = picker.pager.page + 1;
             let mut toast = None;
             let mut forced = vec![];
             let mut redraw = false;
@@ -740,12 +617,12 @@ mod tests {
                 picker.on_gesture(Gesture::Down(target.center()), &mut cx);
                 picker.on_gesture(Gesture::Tap(target.center()), &mut cx);
                 if target == geo.previous {
-                    assert_eq!(picker.collection.displayed, before, "disabled previous consumes without navigating");
+                    assert_eq!(picker.pager.page + 1, before, "disabled previous consumes without navigating");
                 }
             }
-            assert_eq!(picker.collection.displayed, 2);
+            assert_eq!(picker.pager.page + 1, 2);
             picker.on_key(crate::platform::KeyAction::PagePrev, &mut cx);
-            assert_eq!(picker.collection.displayed, 1);
+            assert_eq!(picker.pager.page + 1, 1);
             assert_eq!(picker.list.page, 0);
             if let Ok(out) = std::env::var("VERSO_BATCH1_CAPTURE") {
                 std::fs::create_dir_all(&out)?;
@@ -793,24 +670,24 @@ mod tests {
         let names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();
         assert_eq!(names, ["books", "documents"], "sorted, folders only, no hidden ones");
         assert!(!picker.add.enabled, "Add cannot silently absorb watched children");
-        picker.open(root.join("documents"), &t);
+        picker.open(root.join("documents"));
         let doc_names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();
         assert_eq!(doc_names.len(), 1, "Tolkien only; Up has its own full target: {doc_names:?}");
         assert_eq!(doc_names[0], "Tolkien");
-        picker.open(root.join("documents"), &t);
+        picker.open(root.join("documents"));
         assert!(!picker.add.enabled, "a library folder");
-        picker.open(root.join("documents/Tolkien"), &t);
+        picker.open(root.join("documents/Tolkien"));
         assert!(picker.add.enabled && picker.add.label == "Replace…", "inside a library folder");
         assert!(
             matches!(library.change(&picker.current), Some(Change::Narrow { folders, .. }) if folders == [root.join("documents/Tolkien")])
         );
-        picker.open(root.join("books"), &t);
+        picker.open(root.join("books"));
         let names: Vec<_> = picker.list.rows.iter().map(|r| r.label.clone()).collect();
         assert_eq!(names, ["A", "b"]);
         assert!(
             matches!(library.change(&picker.current), Some(Change::Add(f)) if f == [root.join("documents"), root.join("books")])
         );
-        picker.open(root.join("missing"), &t);
+        picker.open(root.join("missing"));
         assert!(picker.error.is_some() && picker.entries.is_empty());
         let mut toast = None;
         let mut redraw = false;

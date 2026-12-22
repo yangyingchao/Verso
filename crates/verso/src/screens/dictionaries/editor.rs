@@ -4,22 +4,22 @@ use super::*;
 
 impl Editor {
     fn new(field: Field, value: String, t: &Theme, screen: Rect, layouts: &[KeyboardLayout]) -> Self {
+        let t = &shell::theme(t, screen);
         let area = screen.split_top(t.top_bar).1.inset(t.margin);
         let mut input =
             TextField::new(if matches!(field, Field::Languages(_)) { "Language codes" } else { "Set name" });
         input.edit(&TextInput::Insert(value));
         input.focused = true;
         input.place(Rect { h: t.target, ..area });
-        let mut keyboard = Keyboard::new(layouts);
-        keyboard.set_submit("Save");
+        let mut keyboard = Keyboard::reference(layouts, None);
         keyboard.visible = true;
         keyboard.place(screen, t);
         let y = area.y + t.target + t.mm(18.0);
         let w = (area.w - t.mm(3.0)) / 2;
-        let mut cancel = Button::new("Cancel", ButtonKind::Secondary);
-        cancel.place(Rect::new(area.x, y, w, t.button_h), t);
-        let mut save = Button::new("Save", ButtonKind::Primary);
-        save.place(Rect::new(area.right() - w, y, w, t.button_h), t);
+        let mut cancel = Button::control("Cancel", ButtonKind::Secondary);
+        cancel.place(Rect::new(area.x, y, w, t.target), t);
+        let mut save = Button::control("Save", ButtonKind::Primary);
+        save.place(Rect::new(area.right() - w, y, w, t.target), t);
         if screen.w > screen.h {
             let field_w = area.w * 3 / 5 - t.mm(3.0);
             input.place(Rect::new(area.x, area.y, field_w, t.target));

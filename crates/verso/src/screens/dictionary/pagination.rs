@@ -115,6 +115,10 @@ impl Navigation {
         let r = |r: Rect| [r.x, r.y, r.w, r.h];
         serde_json::json!({"collapsed":r(g.collapsed),"counter":r(g.counter),"bar":r(g.bar),"field":r(g.field_hit),"expanded":self.collection.expanded,"fit_error":self.widget.fit_error})
     }
+    #[cfg(test)]
+    pub fn geometry(&self) -> crate::ui::widgets::pager::universal::Geometry {
+        self.widget.geometry
+    }
     pub fn active(&self) -> bool {
         self.collection.expanded || self.widget.editing()
     }

@@ -46,7 +46,6 @@ use crate::ui::theme::Theme;
 
 pub(crate) use display::{select_auto_rotate, select_orientation};
 pub use drawer::DrawerResume;
-pub(super) use layout::switch_row;
 use model::{Page, RowId, Section};
 use screen::SettingsPage;
 pub(crate) use wifi::select_automatic_wifi;

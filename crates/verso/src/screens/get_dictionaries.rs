@@ -265,7 +265,6 @@ impl GetDictionaries {
         let worker = Worker::new(store.clone(), waker.clone());
         let request = worker.catalog(false);
         let mut keyboard = Keyboard::reference(&store.settings().keyboard_layouts, Some("Search"));
-        keyboard.set_submit("Search");
         keyboard.place(screen, &adapted);
         keyboard.visible = false;
         let (tx, rx) = mpsc::channel();

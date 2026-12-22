@@ -49,7 +49,8 @@ pub(super) struct TextFilesPage {
 impl TextFilesPage {
     pub(super) fn new(t: &Theme, screen: Rect, env: Env) -> Self {
         let s = env.store.settings();
-        let panel = InputPanel::new(t, screen, &s.keyboard_layouts, "Minimum file size", "Size in KB").numbers();
+        let mut panel = InputPanel::new(t, screen, &s.keyboard_layouts, "Minimum file size", "Size in KB").numbers();
+        panel.save.label = "Done".into();
         Self {
             env,
             panel,
@@ -204,8 +205,7 @@ impl Page for TextFilesPage {
         self.panel.draw(cx);
         if self.input_error {
             let t = cx.theme;
-            let field = self.panel.field.rect();
-            let heading = Rect::new(field.x, field.y - t.mm(11.), field.w, t.mm(9.));
+            let heading = self.panel.heading_rect().inset_xy(0, t.border);
             cx.fill(heading, crate::ui::theme::PAPER);
             cx.line(ERROR, t.caption, heading, crate::gfx::HAlign::Left);
         }

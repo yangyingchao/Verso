@@ -207,7 +207,7 @@ impl Screen for Dictionaries {
                 return Action::None;
             }
             if editor.keyboard.visible
-                && let Some(input) = editor.keyboard.on_gesture_inside(&g, cx.theme)
+                && let Some(input) = editor.keyboard.on_gesture_inside(&g, &shell::theme(cx.theme, self.screen))
             {
                 if let Some(input) = input {
                     self.on_text_input(&input, cx);

@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::geom::Rect;
-use crate::gfx::{Family, HAlign, Icon, TextStyle, Weight};
+use crate::gfx::{HAlign, Icon, TextStyle, Weight};
 use crate::platform::{RefreshMode, TextInput};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{FILL, INK, INK_FILL, INK3, LINE, PAPER, Theme};
+use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER, Theme};
 use crate::ui::widget::{DrawCx, Press, PressEvent};
 
 /// A layout the keyboard can type in, saved by its language code.
@@ -158,7 +158,10 @@ struct Key {
 
 impl Key {
     fn new(face: KeyFace, style: KeyStyle, action: KeyAction, rect: Rect, gap: i32) -> Self {
-        Self { face, style, rect, hit: rect.inset(-gap / 2), press: Press::default(), action }
+        // Split each gap once. For odd gaps the leading key owns the extra
+        // pixel so adjacent half-open hit rectangles meet without overlap.
+        let hit = Rect::new(rect.x - gap / 2, rect.y - gap / 2, rect.w + gap, rect.h + gap);
+        Self { face, style, rect, hit, press: Press::default(), action }
     }
 
     /// The character a character key shows and types.
@@ -170,13 +173,11 @@ impl Key {
         }
     }
 
-    fn draw(&self, cx: &mut DrawCx, shift: Shift, reference: bool, numeric: bool) {
+    fn draw(&self, cx: &mut DrawCx, shift: Shift, numeric: bool) {
         let t = cx.theme;
         let (r, radius, border) = (self.rect, t.radius, t.border as f32);
-        if reference {
-            cx.canvas.fill_rounded_rect(r, radius, PAPER);
-        }
-        let key_border = if reference { crate::ui::theme::RULE } else { INK };
+        cx.canvas.fill_rounded_rect(r, radius, PAPER);
+        let key_border = crate::ui::theme::RULE;
         let pressed = self.press.is_down();
         // Shift shows its state; letters show their case at draw time, so
         // Shift taps don't lay the keys out again.
@@ -196,18 +197,13 @@ impl Key {
             }
         } else {
             match style {
-                KeyStyle::Letter => {
+                KeyStyle::Letter | KeyStyle::Function => {
                     cx.canvas.stroke_rounded_rect(r, radius, border, key_border);
                     INK
                 }
                 KeyStyle::Space => {
                     cx.canvas.stroke_rounded_rect(r, radius, border, key_border);
                     INK3
-                }
-                KeyStyle::Function => {
-                    cx.canvas.fill_rounded_rect(r, radius, if reference { PAPER } else { FILL });
-                    cx.canvas.stroke_rounded_rect(r, radius, border, key_border);
-                    INK
                 }
                 KeyStyle::Active | KeyStyle::Primary => {
                     cx.canvas.fill_rounded_rect(r, radius, INK_FILL);
@@ -218,18 +214,14 @@ impl Key {
         let mut buf = [0; 4];
         let label = match self.face {
             KeyFace::Icon(icon) => {
-                let size = if reference {
-                    t.px(match icon {
-                        Icon::KeyboardBackspace | Icon::KeyboardEnter => 18.0,
-                        Icon::KeyboardLeft | Icon::KeyboardRight => 14.0,
-                        Icon::Globe => 15.0,
-                        _ => 16.0,
-                    })
-                } else {
-                    t.pt(10.5) as i32
-                };
+                let size = t.px(match icon {
+                    Icon::KeyboardBackspace | Icon::KeyboardEnter => 18.0,
+                    Icon::KeyboardLeft | Icon::KeyboardRight => 14.0,
+                    Icon::Globe => 15.0,
+                    _ => 16.0,
+                });
                 cx.icon(icon, r, size, fg);
-                if reference && caps_bar {
+                if caps_bar {
                     cx.fill(Rect::new(r.center().x - t.px(4.0), r.bottom() - t.px(6.0), t.px(8.0), t.hairline), fg);
                 }
                 return;
@@ -237,28 +229,8 @@ impl Key {
             KeyFace::Text(label) => label,
             KeyFace::Char => self.char(shift).unwrap_or_default().encode_utf8(&mut buf),
         };
-        let text = if reference {
-            Keyboard::reference_style(style, numeric, t).gray(fg)
-        } else {
-            match style {
-                KeyStyle::Letter => TextStyle::new(t.pt(10.5), Weight::Regular, Family::Sans).gray(fg),
-                KeyStyle::Function | KeyStyle::Active => {
-                    TextStyle::new(t.pt(9.5), Weight::Regular, Family::Sans).gray(fg)
-                }
-                KeyStyle::Primary => t.button.gray(fg),
-                KeyStyle::Space => t.small.gray(fg),
-            }
-        };
-        if caps_bar {
-            let bar_h = t.border + 1;
-            let text_rect = Rect::new(r.x, r.y - bar_h, r.w, r.h);
-            cx.line(label, text, text_rect.inset_xy(t.mm(0.8), 0), HAlign::Center);
-            let bar_w = (text.size * 0.8).round() as i32;
-            let bar_y = r.center().y + (text.size * 0.52).round() as i32;
-            cx.canvas.fill_rect(Rect::new(r.center().x - bar_w / 2, bar_y, bar_w, bar_h), fg);
-        } else {
-            cx.line(label, text, r.inset_xy(if reference { t.px(1.0) } else { t.mm(0.8) }, 0), HAlign::Center);
-        }
+        let text = Keyboard::reference_style(style, numeric, t).gray(fg);
+        cx.line(label, text, r.inset_xy(t.px(1.0), 0), HAlign::Center);
     }
 }
 
@@ -284,44 +256,27 @@ pub struct Keyboard {
     screen: Rect,
     keys: Vec<Key>,
     outside: bool,
-    /// The submit key's label; empty means "Search".
-    submit: &'static str,
-    reference: bool,
     numeric: bool,
     active: bool,
-    omit_submit: bool,
-    contextual_action: Option<TextInput>,
+    // Only the host knows if it needs an action in the bottom row.
+    action: Option<(&'static str, TextInput)>,
 }
 
 impl Keyboard {
-    /// A keyboard typing in `layouts` (`Settings::keyboard_layouts`),
-    /// starting with the first.
-    pub fn new(layouts: &[KeyboardLayout]) -> Self {
-        Self { layouts: fix_keyboard_layouts(layouts.iter().copied()), ..Self::default() }
-    }
-
-    /// Adopted text keyboard; existing language/editing behavior is retained.
+    /// A panel with its own actions uses None. Searches supply their submit label.
     pub fn reference(layouts: &[KeyboardLayout], submit: Option<&'static str>) -> Self {
-        Self {
-            reference: true,
-            omit_submit: submit.is_none(),
-            submit: submit.unwrap_or_default(),
-            ..Self::new(layouts)
-        }
+        Self::reference_action(layouts, submit.map(|label| (label, TextInput::Submit)))
     }
 
-    /// Host-defined action in the frozen terminal-key slot. Multiline Return
-    /// is editing input, not Submit; None keeps persistent panel actions alone.
+    /// Multiline editors use Return to insert a newline.
     pub fn reference_action(layouts: &[KeyboardLayout], action: Option<(&'static str, TextInput)>) -> Self {
-        let mut keyboard = Self::reference(layouts, action.as_ref().map(|(label, _)| *label));
-        keyboard.contextual_action = action.map(|(_, input)| input);
-        keyboard
+        Self { layouts: fix_keyboard_layouts(layouts.iter().copied()), action, ..Self::default() }
     }
 
     /// Contextual digits, Backspace and Enter only. Range and submission belong
     /// to the field's owner; this does not navigate or implement pagination.
     pub fn numeric() -> Self {
-        Self { reference: true, numeric: true, ..Self::default() }
+        Self { numeric: true, ..Self::default() }
     }
 
     pub fn state(&self) -> KeyboardState {
@@ -337,7 +292,7 @@ impl Keyboard {
         self.active = false;
     }
 
-    /// The layouts it types in, as `new` fixed them.
+    /// The layouts it types in, in their configured order.
     pub fn layouts(&self) -> &[KeyboardLayout] {
         &self.layouts
     }
@@ -359,56 +314,24 @@ impl Keyboard {
         self.shift_at = None;
     }
 
-    /// Names the submit key (for example "Save"); call before `place`.
-    pub fn set_submit(&mut self, label: &'static str) {
-        self.submit = label;
-    }
-
     pub fn place(&mut self, screen: Rect, t: &Theme) {
         self.screen = screen;
         self.keys.clear();
         self.outside = true;
         self.active = false; // relayout cancels presses; orphan lifts cannot type
         let wide = screen.w > screen.h;
-        let key_h = if self.reference {
-            t.px(if self.numeric {
-                42.0
-            } else if wide {
-                32.0
-            } else {
-                40.0
-            })
+        let (key_h, pad, gap, h) = if self.numeric {
+            (42., 8., 6., 202.)
+        } else if wide {
+            (32., 5., 5., 153.)
         } else {
-            t.target
+            (40., 6., 6., 190.)
         };
-        let pad = if self.reference {
-            t.px(if self.numeric {
-                8.0
-            } else if wide {
-                5.0
-            } else {
-                6.0
-            })
-        } else {
-            t.mm(1.5)
-        };
-        let gap = if self.reference { t.px(if wide && !self.numeric { 5.0 } else { 6.0 }) } else { t.mm(0.65).max(1) };
-        let h = if self.reference {
-            t.px(if self.numeric {
-                202.0
-            } else if wide {
-                153.0
-            } else {
-                190.0
-            })
-        } else {
-            4 * key_h + 5 * gap
-        };
+        let (key_h, pad, gap, h) = (t.px(key_h), t.px(pad), t.px(gap), t.px(h));
         self.rect = Rect::new(screen.x, screen.bottom() - h, screen.w, h);
         let x0 = screen.x + pad;
-        let w_span = screen.w - 2 * pad + gap;
-
-        let mut y = self.rect.y + if self.reference { pad } else { gap };
+        let width = screen.w - 2 * pad;
+        let y = self.rect.y + pad;
         if self.numeric {
             for (i, ch) in "123456789⌫0↵".chars().enumerate() {
                 let (face, style, action) = match ch {
@@ -418,106 +341,11 @@ impl Keyboard {
                     }
                     _ => (KeyFace::Char, KeyStyle::Letter, KeyAction::Char(ch)),
                 };
-                let col = i as i32 % 3;
-                self.add_key(
-                    col,
-                    col + 1,
-                    3,
-                    y + i as i32 / 3 * (key_h + gap),
-                    x0,
-                    w_span,
-                    key_h,
-                    gap,
-                    face,
-                    style,
-                    action,
-                );
+                let row = Rect::new(x0, y + i as i32 / 3 * (key_h + gap), width, key_h);
+                self.keys.push(Key::new(face, style, action, row.column(3, gap, i % 3), gap));
             }
-            return;
-        }
-        if self.reference {
-            self.place_reference_text(x0, y, screen.w - 2 * pad, key_h, gap);
-            return;
-        }
-        if self.symbols {
-            self.add_chars("1234567890", 0, 20, y, x0, w_span, key_h, gap, false);
-            y += key_h + gap;
-            self.add_chars("-_'\".,:;!?", 0, 20, y, x0, w_span, key_h, gap, false);
-            y += key_h + gap;
-            self.add_chars("()/&+@#%=", 0, 20, y, x0, w_span, key_h, gap, false);
-            self.add_key(
-                18,
-                20,
-                20,
-                y,
-                x0,
-                w_span,
-                key_h,
-                gap,
-                KeyFace::Text("⌫"),
-                KeyStyle::Function,
-                KeyAction::Backspace,
-            );
-            y += key_h + gap;
         } else {
-            let (total_half, row1, row2, row2_offset, row3, side_span) = self.layout().rows();
-            let row1_offset = (total_half - row1.chars().count() as i32 * 2) / 2;
-            self.add_chars(row1, row1_offset, total_half, y, x0, w_span, key_h, gap, true);
-            y += key_h + gap;
-            self.add_chars(row2, row2_offset, total_half, y, x0, w_span, key_h, gap, true);
-            y += key_h + gap;
-            self.add_key(
-                0,
-                side_span,
-                total_half,
-                y,
-                x0,
-                w_span,
-                key_h,
-                gap,
-                KeyFace::Text("⇧"),
-                KeyStyle::Function,
-                KeyAction::Shift,
-            );
-            self.add_chars(row3, side_span, total_half, y, x0, w_span, key_h, gap, true);
-            self.add_key(
-                total_half - side_span,
-                total_half,
-                total_half,
-                y,
-                x0,
-                w_span,
-                key_h,
-                gap,
-                KeyFace::Text("⌫"),
-                KeyStyle::Function,
-                KeyAction::Backspace,
-            );
-            y += key_h + gap;
-        }
-
-        // Shared bottom row, always 10 units (20 half-units) wide:
-        // 123/ABC (1.5) · Globe (1) · Space (4) · ← (1) · → (1) · Search/Save (1.5)
-        // Without Globe, Space takes its slot (5).
-        let sym_label = if self.symbols { "ABC" } else { "123" };
-        let lang_label = self.layout().name();
-        let submit_label = if self.submit.is_empty() { "Search" } else { self.submit };
-        let mut bottom = vec![(0, 3, KeyFace::Text(sym_label), KeyStyle::Function, KeyAction::Symbols)];
-        if self.has_globe() {
-            bottom.push((3, 5, KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
-        }
-        let space_start = if self.has_globe() { 5 } else { 3 };
-        let space_end = if self.omit_submit { 16 } else { 13 };
-        bottom.extend([
-            (space_start, space_end, KeyFace::Text(lang_label), KeyStyle::Space, KeyAction::Char(' ')),
-            (space_end, space_end + 2, KeyFace::Text("←"), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
-            (space_end + 2, space_end + 4, KeyFace::Text("→"), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
-        ]);
-        if !self.omit_submit {
-            bottom.push((17, 20, KeyFace::Text(submit_label), KeyStyle::Primary, KeyAction::Input(TextInput::Submit)));
-        }
-        for (u0, u1, face, style, action) in bottom {
-            self.add_key(u0, u1, 20, y, x0, w_span, key_h, gap, face, style, action);
+            self.place_reference_text(x0, y, width, key_h, gap);
         }
     }
 
@@ -583,7 +411,7 @@ impl Keyboard {
         if self.has_globe() {
             bottom.push((frac(0.09), KeyFace::Icon(Icon::Globe), KeyStyle::Function, KeyAction::Language));
         }
-        let submit_w = if self.omit_submit { 0 } else { frac(0.19) + gap };
+        let submit_w = if self.action.is_some() { frac(0.19) + gap } else { 0 };
         let space_w =
             width - bottom.iter().map(|(w, _, _, _)| w + gap).sum::<i32>() - 2 * (frac(0.09) + gap) - submit_w;
         bottom.extend([
@@ -591,17 +419,9 @@ impl Keyboard {
             (frac(0.09), KeyFace::Icon(Icon::KeyboardLeft), KeyStyle::Function, KeyAction::Input(TextInput::Left)),
             (frac(0.09), KeyFace::Icon(Icon::KeyboardRight), KeyStyle::Function, KeyAction::Input(TextInput::Right)),
         ]);
-        if !self.omit_submit {
-            bottom.push((
-                frac(0.19),
-                KeyFace::Text(if self.submit.is_empty() { "Search" } else { self.submit }),
-                if matches!(&self.contextual_action, Some(TextInput::Insert(s)) if s == "\n") {
-                    KeyStyle::Function
-                } else {
-                    KeyStyle::Primary
-                },
-                KeyAction::Input(self.contextual_action.clone().unwrap_or(TextInput::Submit)),
-            ));
+        if let Some((label, input)) = &self.action {
+            let style = if matches!(input, TextInput::Submit) { KeyStyle::Primary } else { KeyStyle::Function };
+            bottom.push((frac(0.19), KeyFace::Text(label), style, KeyAction::Input(input.clone())));
         }
         let mut left = x;
         for (w, face, style, action) in bottom {
@@ -631,9 +451,6 @@ impl Keyboard {
 
     /// Adopted hosts report a real key-label conflict, never clip/shrink it.
     pub fn fit_conflict(&self, text: &mut crate::gfx::TextRenderer, t: &Theme) -> Option<String> {
-        if !self.reference {
-            return None;
-        }
         for key in &self.keys {
             let label = match key.face {
                 KeyFace::Text(label) => label.to_owned(),
@@ -646,46 +463,6 @@ impl Keyboard {
             }
         }
         None
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn add_chars(
-        &mut self,
-        chars: &str,
-        u_start: i32,
-        total_half: i32,
-        y: i32,
-        x0: i32,
-        w_span: i32,
-        key_h: i32,
-        gap: i32,
-        is_letter: bool,
-    ) {
-        for (i, ch) in chars.chars().enumerate() {
-            let action = if is_letter { KeyAction::Letter(ch) } else { KeyAction::Char(ch) };
-            let u0 = u_start + i as i32 * 2;
-            self.add_key(u0, u0 + 2, total_half, y, x0, w_span, key_h, gap, KeyFace::Char, KeyStyle::Letter, action);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn add_key(
-        &mut self,
-        u0: i32,
-        u1: i32,
-        total_half: i32,
-        y: i32,
-        x0: i32,
-        w_span: i32,
-        key_h: i32,
-        gap: i32,
-        face: KeyFace,
-        style: KeyStyle,
-        action: KeyAction,
-    ) {
-        let left = x0 + (u0 * w_span + total_half / 2) / total_half;
-        let right = x0 + (u1 * w_span + total_half / 2) / total_half - gap;
-        self.keys.push(Key::new(face, style, action, Rect::new(left, y, right - left, key_h), gap));
     }
 
     /// The area the keyboard covers (when visible).
@@ -742,8 +519,7 @@ impl Keyboard {
         }
         if self.outside {
             // Adopted trays share the panel rule: both ends must be outside.
-            return matches!(g, Gesture::Tap(p) if !self.reference || !self.rect.contains(*p))
-                .then_some(TextInput::Dismiss);
+            return matches!(g, Gesture::Tap(p) if !self.rect.contains(*p)).then_some(TextInput::Dismiss);
         }
         let mut fired = None;
         for key in &mut self.keys {
@@ -819,10 +595,10 @@ impl Keyboard {
         if !self.visible {
             return;
         }
-        cx.fill(self.rect, if self.reference { crate::ui::theme::ROW } else { PAPER });
+        cx.fill(self.rect, crate::ui::theme::ROW);
         cx.hline(self.rect.y, self.rect.x, self.rect.right(), cx.theme.hairline, LINE);
         for key in &self.keys {
-            key.draw(cx, self.shift, self.reference, self.numeric);
+            key.draw(cx, self.shift, self.numeric);
         }
     }
 }
@@ -848,6 +624,8 @@ mod tests {
         match key.face {
             KeyFace::Text(s) => Some(s.into()),
             KeyFace::Char => key.char(k.shift).map(String::from),
+            KeyFace::Icon(Icon::KeyboardShift) => Some("⇧".into()),
+            KeyFace::Icon(Icon::KeyboardBackspace) => Some("⌫".into()),
             KeyFace::Icon(_) => None,
         }
     }
@@ -867,7 +645,7 @@ mod tests {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
         use KeyboardLayout::{Da, En, Ru};
-        let mut k = Keyboard::new(&[Ru, En, Da]);
+        let mut k = Keyboard::reference(&[Ru, En, Da], Some("Search"));
         k.place(Rect::new(0, 0, 1272, 1696), &t);
 
         assert_eq!(tap_label(&mut k, "q", &t, t0), Some(TextInput::Insert("q".into())));
@@ -899,9 +677,9 @@ mod tests {
 
         // Submit label and custom submit label.
         assert_eq!(tap_label(&mut k, "Search", &t, t0), Some(TextInput::Submit));
-        k.set_submit("Save");
-        k.place(k.screen, &t);
-        assert_eq!(tap_label(&mut k, "Save", &t, t0), Some(TextInput::Submit));
+        let mut lookup = Keyboard::reference(&[En], Some("Look up"));
+        lookup.place(k.screen, &t);
+        assert_eq!(tap_label(&mut lookup, "Look up", &t, t0), Some(TextInput::Submit));
 
         // Tap outside dismisses.
         let p = Point::new(500, 100);
@@ -913,7 +691,7 @@ mod tests {
     fn shift_once_caps_lock_and_resets() {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
-        let mut k = Keyboard::new(&KeyboardLayout::ALL);
+        let mut k = Keyboard::reference(&KeyboardLayout::ALL, None);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
 
         // Slow second tap (> 400 ms) turns Shift off instead of locking.
@@ -954,7 +732,7 @@ mod tests {
     fn shift_gives_one_character_capitals_only() {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
-        let mut k = Keyboard::new(&[KeyboardLayout::De]);
+        let mut k = Keyboard::reference(&[KeyboardLayout::De], None);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
         tap_label(&mut k, "⇧", &t, t0);
         let labels = |k: &Keyboard| k.keys.iter().filter_map(|key| shown(k, key)).collect::<Vec<_>>();
@@ -974,12 +752,12 @@ mod tests {
         let t = Theme::for_dpi(300);
         let t0 = Instant::now();
         let has_globe = |k: &Keyboard| k.keys.iter().any(|key| key.action == KeyAction::Language);
-        let mut k = Keyboard::new(&crate::store::Settings::default().keyboard_layouts);
+        let mut k = Keyboard::reference(&crate::store::Settings::default().keyboard_layouts, None);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
         assert!(!has_globe(&k), "English alone by default");
         assert_eq!(tap_label(&mut k, "English", &t, t0), Some(TextInput::Insert(" ".into())));
 
-        let mut k = Keyboard::new(&[KeyboardLayout::Da, KeyboardLayout::En]);
+        let mut k = Keyboard::reference(&[KeyboardLayout::Da, KeyboardLayout::En], None);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
         assert!(has_globe(&k));
         let mut seen = Vec::new();
@@ -1008,11 +786,12 @@ mod tests {
         let sets: Vec<&[KeyboardLayout]> =
             std::iter::once(&KeyboardLayout::ALL[..]).chain(alone.iter().map(|l| &l[..])).collect();
         for (w, h, dpi) in [(1272, 1696, 300), (600, 800, 167), (1696, 1272, 300), (800, 600, 167)] {
-            let t = Theme::for_dpi(dpi);
+            let t =
+                Theme::for_dpi(dpi).with_reference(crate::ui::layout::ReferenceViewport::new(Rect::new(0, 0, w, h)));
             for (layouts, language, symbols) in
                 sets.iter().flat_map(|&set| (0..set.len()).map(move |i| (set, i, false)).chain([(set, 0, true)]))
             {
-                let mut k = Keyboard::new(layouts);
+                let mut k = Keyboard::reference(layouts, None);
                 k.language = language;
                 k.symbols = symbols;
                 k.place(Rect::new(0, 0, w, h), &t);
@@ -1022,15 +801,15 @@ mod tests {
                 // The bottom row still spans the keyboard, Space filling Globe's slot.
                 let bottom: Vec<_> = k.keys.iter().filter(|key| key.rect.y == k.keys.last().unwrap().rect.y).collect();
                 let span = bottom.last().unwrap().rect.right() - bottom[0].rect.x;
-                let gaps = t.mm(0.65).max(1) * (bottom.len() as i32 - 1);
+                let gaps = t.px(if w > h { 5. } else { 6. }) * (bottom.len() as i32 - 1);
                 let widths: i32 = bottom.iter().map(|key| key.rect.w).sum();
                 assert!((span - gaps - widths).abs() <= 1, "{w}x{h} {layouts:?}: bottom row has a hole");
                 assert!(k.rect.y > t.top_bar + 2 * t.target + t.mm(10.0), "{w}x{h} {language:?} sym={symbols}");
                 let rows: BTreeSet<i32> = k.keys.iter().map(|key| key.rect.y).collect();
                 assert_eq!(rows.len(), 4, "{w}x{h} {language:?} sym={symbols} should have 4 rows");
                 for (i, key) in k.keys.iter().enumerate() {
-                    assert_eq!(key.rect.h, t.target, "{w}x{h}: 9 mm key height");
-                    assert!(key.rect.w >= t.mm(6.5), "{w}x{h} {language:?}: width {} < 6.5 mm", key.rect.w);
+                    assert_eq!(key.rect.h, t.px(if w > h { 32. } else { 40. }));
+                    assert!(key.hit.w >= (7. * t.dpi / 25.4).ceil() as i32, "{w}x{h} {language:?} {:?}", key.hit);
                     assert!(!matches!(key.face, KeyFace::Text("Clear" | "Hide")), "Clear and Hide are removed");
                     for other in &k.keys[i + 1..] {
                         assert!(key.rect.intersect(&other.rect).is_none());
@@ -1084,7 +863,7 @@ mod tests {
 
         assert_eq!(fix_keyboard_layouts([He, Ar, En, Ar]), [En, Ar, He]);
 
-        let mut k = Keyboard::new(&[He, En, Ar]);
+        let mut k = Keyboard::reference(&[He, En, Ar], None);
         k.place(Rect::new(0, 0, 1272, 1696), &t);
 
         // Starts in English, then Globe cycles En -> Ar -> He -> En.
@@ -1133,6 +912,102 @@ mod panel_input_tests {
     use super::*;
     use crate::geom::Point;
     use crate::ui::layout::ReferenceViewport;
+    #[test]
+    fn odd_gap_edges_belong_to_exactly_one_letter() {
+        let screen = Rect::new(0, 0, 758, 1024);
+        let t = Theme::for_dpi(212).with_reference(ReferenceViewport::new(screen));
+        for layout in [KeyboardLayout::Ru, KeyboardLayout::Uk, KeyboardLayout::Ar] {
+            let mut k = Keyboard::reference(&[layout], None);
+            k.place(screen, &t);
+            let letters: Vec<_> = k
+                .keys
+                .iter()
+                .filter_map(|key| match key.action {
+                    KeyAction::Letter(c) => Some((key.hit, c)),
+                    _ => None,
+                })
+                .collect();
+            for pair in letters.windows(2) {
+                if pair[0].0.y == pair[1].0.y {
+                    assert_eq!(pair[0].0.right(), pair[1].0.x);
+                }
+            }
+            for (r, c) in letters {
+                let p = r.center();
+                for at in [
+                    Point::new(r.x, p.y),
+                    Point::new(r.right() - 1, p.y),
+                    Point::new(p.x, r.y),
+                    Point::new(p.x, r.bottom() - 1),
+                ] {
+                    k.on_gesture(&Gesture::Down(at), &t);
+                    assert_eq!(k.on_gesture(&Gesture::Tap(at), &t), Some(TextInput::Insert(c.to_string())));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn physical_targets_and_actions_survive_dense_rows_and_language_changes() {
+        let mut text = crate::gfx::TextRenderer::new();
+        for (w, h, dpi) in [
+            (600, 800, 167),
+            (758, 1024, 212),
+            (1072, 1448, 300),
+            (1236, 1648, 300),
+            (1264, 1680, 300),
+            (1272, 1696, 300),
+            (1860, 2480, 300),
+        ] {
+            for (w, h) in [(w, h), (h, w)] {
+                let screen = Rect::new(0, 0, w, h);
+                let t = Theme::for_dpi(dpi).with_reference(ReferenceViewport::new(screen));
+                let minimum = (7. * t.dpi / 25.4).ceil() as i32;
+                let check = |k: &Keyboard, submits: usize| {
+                    assert_eq!(
+                        k.keys.iter().filter(|key| key.action == KeyAction::Input(TextInput::Submit)).count(),
+                        submits
+                    );
+                    for (i, key) in k.keys.iter().enumerate() {
+                        let hit = key.hit;
+                        assert!(k.rect.contains_rect(&hit) && hit.contains_rect(&key.rect));
+                        assert!(
+                            hit.w.min(hit.h) >= minimum,
+                            "{w}x{h} {:?} {:?} {hit:?}, need {minimum}",
+                            k.layout(),
+                            key.action
+                        );
+                        assert!(k.keys[i + 1..].iter().all(|other| hit.intersect(&other.hit).is_none()));
+                    }
+                };
+                for action in [None, Some("Search"), Some("Look up")] {
+                    let mut k = Keyboard::reference(&KeyboardLayout::ALL, action);
+                    for language in 0..KeyboardLayout::ALL.len() {
+                        k.language = language;
+                        for symbols in [false, true] {
+                            k.set_symbols(symbols);
+                            k.place(screen, &t);
+                            check(&k, usize::from(action.is_some()));
+                            assert_eq!(k.fit_conflict(&mut text, &t), None, "{w}x{h} {:?}", k.layout());
+                        }
+                    }
+                }
+                let mut digits = Keyboard::numeric();
+                digits.place(screen, &t);
+                check(&digits, 1);
+                let p = digits
+                    .keys
+                    .iter()
+                    .find(|key| key.action == KeyAction::Input(TextInput::Submit))
+                    .unwrap()
+                    .rect
+                    .center();
+                digits.on_gesture(&Gesture::Down(p), &t);
+                assert_eq!(digits.on_gesture(&Gesture::Tap(p), &t), Some(TextInput::Submit));
+            }
+        }
+    }
+
     #[test]
     fn adopted_keyboards_fit_dense_grids_and_relayout_cancels_key_ownership() {
         for (w, h, dpi) in [
