@@ -1397,7 +1397,8 @@ mod tests {
 
     #[test]
     fn from_koreader_shows_with_koreader_and_waits_for_the_chosen_folders() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir()?;
+        // Match the canonical book path when macOS exposes TMPDIR through /var.
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         let t = Theme::for_dpi(300);
         let store = Store::at(dir.path().join("data"));
         let without = SetupScreen::build(&t, SCREEN, store.clone(), Waker::new(|| {}), None, false);

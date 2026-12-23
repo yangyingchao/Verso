@@ -530,7 +530,8 @@ mod tests {
     /// the book open under Settings.
     #[test]
     fn koreader_import_leaves_out_the_open_book() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir()?;
+        // Match the canonical book path when macOS exposes TMPDIR through /var.
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         let store = Store::at(dir.path().join("data"));
         let lib = dir.path().join("lib");
         let mut books: Vec<_> = (0..2)
