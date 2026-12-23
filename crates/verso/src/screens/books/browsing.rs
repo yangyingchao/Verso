@@ -331,34 +331,26 @@ impl Books {
         if !self.browsing.empty_paths.is_empty() {
             for (i, cell) in self.browsing.empty_grid.cells() {
                 let r = if self.screen.w > self.screen.h { cell.inset_xy(0, t.px(1.)) } else { cell };
-                if self.browsing.empty_grid.pressed() == Some(i)
-                    || self.selected_caption(&Target::Folder(self.browsing.empty_paths[i].clone()))
-                {
+                let path = &self.browsing.empty_paths[i];
+                let mark = self.selecting() && !self.folder_protected(path);
+                let selected = mark && self.selected_caption(&Target::Folder(path.clone()));
+                if self.browsing.empty_grid.pressed() == Some(i) || selected {
                     cx.fill(r, crate::ui::theme::ROW);
                 }
                 cx.canvas.stroke_rounded_rect(r, t.px_f32(3.), t.px_f32(1.), DIVIDER);
                 cx.icon(Icon::Folder, Rect::new(r.x + t.px(6.), r.y, t.px(14.), r.h), t.px(14.), INK);
-                let path = &self.browsing.empty_paths[i];
-                let mark = self.selection.as_ref().is_some_and(|s| !s.carrying) && !self.folder_protected(path);
-                if mark {
-                    let r = Rect::new(r.right() - t.px(23.), r.y + (r.h - t.px(17.)) / 2, t.px(17.), t.px(17.));
-                    let selected = self.selection.as_ref().unwrap().items.contains(&Target::Folder(path.clone()));
-                    let c = r.center();
-                    cx.canvas.fill_circle(
-                        c.x as f32,
-                        c.y as f32,
-                        r.w as f32 / 2.,
-                        if selected { INK_FILL } else { PAPER },
-                    );
-                    cx.canvas.stroke_circle(c.x as f32, c.y as f32, r.w as f32 / 2., t.px_f32(1.), INK);
-                    if selected {
-                        cx.icon(Icon::Check, r.inset(t.px(3.)), t.px(11.), PAPER);
-                    }
-                }
+                let text_right = if mark {
+                    let badge = selection::row_badge_rect(r, t);
+                    selection::draw_checkbox(cx, badge, selected);
+                    badge.x - t.px(3.)
+                } else {
+                    r.right() - t.px(6.)
+                };
+                let text_left = r.x + t.px(25.);
                 cx.line(
                     &collections::name(path),
                     t.small.weight(Weight::Medium),
-                    Rect::new(r.x + t.px(25.), r.y, r.w - t.px(if mark { 51. } else { 31. }), r.h),
+                    Rect::new(text_left, r.y, (text_right - text_left).max(0), r.h),
                     HAlign::Left,
                 );
             }

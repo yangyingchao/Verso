@@ -140,8 +140,17 @@ fn main_and_shelf_latch_initial_pane_axis_and_boundaries_with_real_controls() ->
         b.start_selection(Target::Book("hybrid-0".into()), cx);
         let target = b.browsing.empty_grid.cells()[0].1.center();
         tap(&mut b, target, cx);
-        assert!(b.selection.is_some());
         assert_eq!(b.navigation.folder, Some("/books".into()));
+        let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
+        b.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+        let pixel = |x: i32, y: i32| canvas.gray_data()[(y * screen.w + x) as usize];
+        let cells = b.browsing.empty_grid.cells();
+        let checked = selection::row_badge_rect(cells[0].1, &t);
+        let clear = selection::row_badge_rect(cells[1].1, &t);
+        assert_eq!(pixel(checked.x, checked.y), PAPER, "rounded corner");
+        assert_eq!(pixel(checked.x + t.mm(0.4), checked.y + t.mm(0.4)), INK_FILL, "square shoulder");
+        assert_eq!(pixel(clear.center().x, clear.center().y), PAPER);
+        assert_eq!(pixel(clear.center().x, clear.y + 2), INK);
         b.end_selection(cx);
     });
     draw(&mut b, &t, screen);

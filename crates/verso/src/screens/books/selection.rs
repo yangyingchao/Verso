@@ -9,6 +9,24 @@ pub(super) fn badge_rect(front: Rect, t: &Theme) -> Rect {
     Rect::new(front.right() - size - inset, front.y + inset, size, size)
 }
 
+pub(super) fn row_badge_rect(cell: Rect, t: &Theme) -> Rect {
+    let size = t.mm(4.4);
+    Rect::new(cell.right() - size - t.mm(1.5), cell.center().y - size / 2, size, size)
+}
+
+pub(super) fn draw_checkbox(cx: &mut DrawCx, badge: Rect, selected: bool) {
+    let t = cx.theme;
+    let radius = t.mm(0.85) as f32;
+    let halo = 2 * t.border;
+    cx.canvas.fill_rounded_rect(badge.inset(-halo), radius + halo as f32, PAPER);
+    if selected {
+        cx.canvas.fill_rounded_rect(badge, radius, INK_FILL);
+        cx.icon(Icon::Check, badge, t.mm(3.), PAPER);
+    } else {
+        cx.canvas.stroke_rounded_rect(badge, radius, t.border as f32, INK);
+    }
+}
+
 pub(super) struct Selection {
     pub(super) items: HashSet<Target>,
     count: Rect,
@@ -210,22 +228,8 @@ impl Books {
             }
             return;
         }
-        let t = cx.theme;
-        let badge = if self.list() {
-            let size = t.mm(4.4);
-            Rect::new(cell.right() - size - t.mm(1.5), cell.center().y - size / 2, size, size)
-        } else {
-            badge_rect(front, t)
-        };
-        let radius = t.mm(0.85) as f32;
-        let halo = 2 * t.border;
-        cx.canvas.fill_rounded_rect(badge.inset(-halo), radius + halo as f32, PAPER);
-        if selection.items.contains(&target) {
-            cx.canvas.fill_rounded_rect(badge, radius, INK_FILL);
-            cx.icon(Icon::Check, badge, t.mm(3.), PAPER);
-        } else {
-            cx.canvas.stroke_rounded_rect(badge, radius, t.border as f32, INK);
-        }
+        let badge = if self.list() { row_badge_rect(cell, cx.theme) } else { badge_rect(front, cx.theme) };
+        draw_checkbox(cx, badge, selection.items.contains(&target));
     }
     pub(super) fn selection_controls(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {
         let paste_enabled = self.paste_reason().is_none();
