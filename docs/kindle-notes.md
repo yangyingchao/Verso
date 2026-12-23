@@ -124,13 +124,18 @@ behaviour on other models is **(to verify)**.
 
 ## 4. Launcher and Amazon UI coexistence
 
-Verso Redesign can read an explicitly configured shared book folder at
-`/mnt/us/documents/epub`. Web Transfer Books can upload and explicitly delete
-books in configured writable folders; shared-source sidecars and unrelated files
-are preserved. Native Library management remains read-only there. Positions,
-annotations and caches remain in `verso-redesign/data` and
-the fork cache. Close every reader before offline progress copies or changing
-shared books, and never run stock Verso/KOReader concurrently with the fork.
+Redesign uses `/mnt/us/verso-redesign` and the Library entry
+`/mnt/us/documents/Verso Redesign.sh`. Keep the original installation intact.
+The upstream hardware notes below include original Verso paths. Use the
+[fork identity](../crates/verso-update/src/identity.rs) for Redesign paths.
+
+The native Library can manage books in selected writable directories.
+Selecting `/mnt/us/documents` includes `documents/epub` and its siblings.
+File Transfer checks the current selection and file identity. Use **Books**
+for indexed deletion. **Files** protects managed sources, other readers'
+sidecars and live records. Reading positions and annotations stay in the
+fork's own data directory. Close all readers before offline copies. Run one
+reader at a time.
 
 [verso.sh](../dist/kindle/verso/verso.sh) runs alongside Amazon's framework
 rather than stopping it:

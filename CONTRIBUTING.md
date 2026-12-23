@@ -1,4 +1,4 @@
-# Contributing to Verso
+# Contributing to Verso Redesign
 
 Thanks for your interest in Verso. This guide covers building the simulator and
 Kindle binaries, running checks, our testing and verification approach and
@@ -59,15 +59,17 @@ device PATH reset. Linux remains the authority for cases that inspect live
 | `scripts/test-launcher.sh` | Power-loss and rollback test suite for `verso.sh` using fake Kindle commands. |
 | `scripts/build-wordforms.sh` | Build `target/wordforms/ru.vwf` from OpenCorpora and run its quality check. |
 | `scripts/build-ssh.sh` | Build static ARM `dropbear` and `sftp-server` for the Kindle. |
-| `scripts/deploy.sh [--no-run]` | Build, stage, copy to a Kindle reachable as `ssh kindle` and run via `verso.sh`. |
+| `scripts/deploy.sh [--no-run]` | Disabled in this fork, including with `--no-run`. |
 | `scripts/gen-fbink-bindings.sh` | Regenerate `crates/fbink-sys/src/bindings.rs` after updating FBInk. |
 
 Aliases (`sim`, `kindle-build`) live in `.cargo/config.toml`.
 
 ### Using the simulator
 
-Copy any test EPUBs into the gitignored `testbooks/` folder (or pass
-`VERSO_BOOKS=/path/to/books`).
+Use the [sample book and temporary data directory](README.md#run-the-desktop-simulator)
+or set `VERSO_BOOKS` to a folder containing copies. Use a separate temporary
+directory outside the checkout for state. The storage guard reserves path
+components named `verso` for the original app, including on desktop.
 
 - **Window controls:** left mouse acts as touch; `Q`/`Esc` quits; `S` simulates
   sleep/wake; `V` toggles refresh-mode tinting (red `Fast`, blue `Ui`, green
@@ -87,25 +89,41 @@ Copy any test EPUBs into the gitignored `testbooks/` folder (or pass
   `VERSO_SIM_SCALE`, `VERSO_SIM_KALEIDO=1`, `VERSO_UPDATE_URL`,
   `VERSO_UPDATE_KEY` (simulator-only minisign `.pub`), `VERSO_LAUNCHER_PROTOCOL=2`.
 
-### Testing on a Kindle
+### Focused checks
 
-On this development branch, device access and installation require separate owner
-authorization. `scripts/deploy.sh`, including `--no-run`, is gated. First verify
-the local ZIP/KPM artifacts with `scripts/test-package.sh`; stock instructions
-below are upstream context, and do not authorize physical operations.
-
-If you have a jailbroken Kindle with SSH access (either Verso's developer SSH
-toggle or KOReader's SSH server on port 2222), configure a `Host kindle` entry
-in `~/.ssh/config` (using `verso.local` or the Kindle's IP) and run
-`scripts/deploy.sh`. Make sure the Kindle is awake and KOReader is closed
-before launching Verso.
-
-To collect a read-only hardware inventory from an untested Kindle without
-installing Verso:
+From the repository root, run these scenarios against disposable files.
+They exercise native folder management, Books upload and deletion, and the
+visibility and protection of managed files in Files.
 
 ```sh
-ssh kindle sh -s < scripts/collect-diagnostics.sh > kindle-diagnostics.txt
+cargo test --locked -p verso -- \
+  external_library_management_follows_enrollment_and_preserves_other_readers \
+  final_host_configured_documents_and_added_folder_roundtrip_preserves_neighbors \
+  scoped_files_follow_library_changes_without_exposing_siblings_or_mutating_books
 ```
+
+For a Page Layout check, build the desktop app as above and use Python 3 with
+Pillow installed. Use a fresh temporary directory for each set of outputs.
+
+```sh
+out="$(mktemp -d)"
+out="$(cd "$out" && pwd -P)"
+python3 scripts/verify-ppw5-b4-shared.py --binary target/debug/verso --out "$out"
+```
+
+The check compares the full portrait page against
+`scripts/fixtures/page-layout-portrait.png` and checks the three landscape
+selections and a numeric change. Inspect differences before replacing a
+fixture. Keep generated images, state and receipts outside version control.
+Other historical capture scripts may depend on a separate design checkout
+or an earlier UI. The commands above work from the native checkout alone.
+
+### Testing on a Kindle
+
+Device access and installation need explicit authorization. The launcher
+admits specific executable builds. Preserve those checks and use disposable
+books for operations that change files. See the [fork storage notes](README.md#where-the-files-go)
+before testing. Upstream deployment instructions and packages target the original app.
 
 ---
 

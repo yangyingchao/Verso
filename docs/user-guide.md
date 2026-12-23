@@ -1,5 +1,11 @@
 # Verso User Guide
 
+> **Redesign preview.** This guide includes upstream features and device
+> instructions. Use the [Redesign README](../README.md) for the fork's
+> status, build and storage paths. Original Verso packages, paths under
+> `/mnt/us/verso/` and the installation and removal steps in section 1
+> belong to the original app. Network updates are disabled in this fork.
+
 Verso is a fast, modern e-reader for jailbroken Kindles. This guide covers
 installing it, reading, organising your library, looking words up,
 transferring books over Wi-Fi, importing from KOReader, updating and
@@ -188,11 +194,16 @@ are disabled. Choosing a child of a watched folder asks you to confirm **Replace
 naming both paths and the books that will leave Library listings. Other watched
 folders stay unchanged. Adding a parent of watched folders is blocked.
 
+**Library grid** lets you choose **Larger covers**, **Auto** or **More books**.
 The same page controls the Empty folders shelf, series badges, Solid or Dotted
 progress, progress by book length, the Home recent-books shelf and Home progress
 information. Show empty folders starts Off when no preference was saved.
-**Rescan Library** checks the filesystem; the top-bar Refresh action redraws the
-E-Ink screen.
+Use **Rescan library** in the Library menu to check the filesystem.
+
+In Redesign, you can create folders and manage books inside watched folders
+when the device allows writes. Selecting `documents` includes its `epub`
+subfolder. Moving or deleting a book changes the shared file. To try these
+actions safely, choose a separate folder containing copies.
 
 If a library folder is renamed, moved or deleted, for example from a
 computer, Verso can no longer find it. When that leaves your library empty,
@@ -1028,8 +1039,8 @@ when it's on). Transfer stops when you tap **Done**, when the Kindle sleeps,
 when you exit to connect over USB, or after 10 minutes without activity.
 
 - **Books:** drag and drop EPUB, FB2, PDF, CBZ, CBT, Markdown or text files
-  into any folder, or make a new one with **+ New folder**. The library folder with the
-  most books is chosen for you to start with. A plain FB2 or a text file can
+  into a writable Library folder, or make a new one with **+ New folder**.
+  The library folder with the most books is chosen for you to start with. A plain FB2 or a text file can
   be at most 64 MB, and a text file the Library would hide (see **Text files**
   above) is refused with the reason. You can also search books
   (accents don't matter), download them or delete them. Uploading the same name
@@ -1051,9 +1062,9 @@ when you exit to connect over USB, or after 10 minutes without activity.
   editing those records offline; Restart after a raw write cannot protect them
   from active reading and statistics writers.
   Files refuses replacing, moving or deleting Library-managed sources, their
-  associated reading sidecars, and folders containing them. Use Library management
-  for those operations. Ordinary unrelated files and dictionary resources remain
-  available. A folder used by an upload cannot be moved or deleted until that
+  associated reading sidecars, and folders containing them. Use **Books** to
+  delete an indexed book or the on-device Library to move it. Ordinary
+  unrelated files and dictionary resources remain available. A folder used by an upload cannot be moved or deleted until that
   upload finishes or Transfer stops. Changed source identity requires a fresh
   selection. Deleting an ordinary library folder or a KOReader folder asks you
   to confirm twice.
