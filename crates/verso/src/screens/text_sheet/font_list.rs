@@ -87,6 +87,9 @@ impl FontList {
         close.place(close_rect);
         let back_w = t.mm(28.0).min(close_rect.x - m - t.mm(2.0));
         let back_rect = Rect::new(m, head_y, back_w, head_h);
+        let mut compare =
+            crate::ui::widgets::Button::control("Preview & compare", crate::ui::widgets::ButtonKind::Text);
+        compare.place(Rect::new(back_rect.right(), head_y, screen.w - m - back_rect.right(), head_h), t);
 
         let mut fonts = menu_fonts(fonts, &listing_folders(), language, current);
         // An installed Inter is the default row already.
@@ -116,6 +119,7 @@ impl FontList {
             mode,
             first,
             loading: false,
+            compare,
             back_rect,
             back_press: Press::default(),
             close,
@@ -203,6 +207,8 @@ impl FontList {
         cx.line("Font", t.heading.gray(back_fg), title_rect, HAlign::Left);
         if self.mode == Mode::Sheet {
             self.close.draw(cx);
+        } else if self.can_compare() {
+            self.compare.draw_with_style(cx, t.small);
         }
     }
     /// The text of the `k`th row on a page, clear of the check or chevron.
@@ -227,7 +233,12 @@ impl FontList {
     }
     #[allow(clippy::type_complexity)]
     pub fn visual_state(&self) -> (bool, bool, (usize, usize, bool, bool, bool), (usize, Option<usize>, bool)) {
-        (self.back_press.is_down(), self.close.is_pressed(), self.pager.visual_state(), self.list.visual_state())
+        (
+            self.back_press.is_down() || self.compare.is_pressed(),
+            self.close.is_pressed(),
+            self.pager.visual_state(),
+            self.list.visual_state(),
+        )
     }
 
     pub fn on_key(&mut self, key: crate::platform::KeyAction) -> bool {
@@ -236,6 +247,16 @@ impl FontList {
         true
     }
 
+    fn can_compare(&self) -> bool {
+        self.mode == Mode::Embedded && !self.loading && self.fonts.iter().any(|f| f.name != "Publisher font")
+    }
+    #[cfg(test)]
+    pub(crate) fn compare_rect(&self) -> Rect {
+        self.compare.hit_rect()
+    }
+    pub(crate) fn inventory(&self) -> &[FontFace] {
+        &self.fonts
+    }
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<FontEvent> {
         if self.sheet.on_gesture(g) {
             return Some(if self.mode == Mode::Embedded { FontEvent::Back } else { FontEvent::Close });
@@ -245,6 +266,9 @@ impl FontList {
         }
         if matches!(self.back_press.on_gesture(g, self.back_rect), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
             return Some(FontEvent::Back);
+        }
+        if self.can_compare() && self.compare.on_gesture(g) {
+            return Some(FontEvent::Compare);
         }
         if self.waiting() {
             return None;

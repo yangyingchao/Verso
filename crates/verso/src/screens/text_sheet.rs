@@ -20,6 +20,7 @@ mod controls;
 mod font_list;
 mod layout;
 mod menu;
+pub(crate) mod preview;
 mod reader;
 pub use reader::Resume as ReaderResume;
 mod sheet;
@@ -146,6 +147,7 @@ pub struct FontList {
     mode: Mode,
     first: FirstFont,
     loading: bool,
+    compare: crate::ui::widgets::Button,
     back_rect: Rect,
     back_press: Press,
     close: IconButton,
@@ -157,6 +159,7 @@ pub struct FontList {
     area: Rect,
 }
 pub enum FontEvent {
+    Compare,
     /// `← Font`: return to `TextSheet`.
     Back,
     /// `×` or tap outside: close straight to the book.

@@ -101,6 +101,7 @@ pub enum Weight {
     Regular,
     Medium,
     SemiBold,
+    Bold,
     Navigation,
 }
 
@@ -110,6 +111,7 @@ impl Weight {
             Self::Regular => fontdb::Weight::NORMAL,
             Self::Medium => fontdb::Weight::MEDIUM,
             Self::SemiBold => fontdb::Weight::SEMIBOLD,
+            Self::Bold => fontdb::Weight::BOLD,
             Self::Navigation => fontdb::Weight(650),
         }
     }
@@ -136,11 +138,12 @@ pub struct TextStyle {
     pub leading: f32,
     /// OpenType tabular figures for numeric UI values, not prose or book settings.
     pub tabular: bool,
+    pub italic: bool,
 }
 
 impl TextStyle {
     pub const fn new(size: f32, weight: Weight, family: Family) -> Self {
-        Self { size, weight, family, gray: 0, tracking: 0.0, leading: 1.25, tabular: false }
+        Self { size, weight, family, gray: 0, tracking: 0.0, leading: 1.25, tabular: false, italic: false }
     }
 
     pub const fn gray(self, gray: u8) -> Self {
@@ -197,6 +200,7 @@ struct Params {
     tracking: u32,
     leading: u32,
     tabular: bool,
+    italic: bool,
     width: Option<u32>,
     /// 0 = no limit.
     max_lines: usize,
@@ -212,6 +216,7 @@ impl Params {
             tracking: style.tracking.to_bits(),
             leading: style.leading.to_bits(),
             tabular: style.tabular,
+            italic: style.italic,
             width: width.map(|w| w.to_bits()),
             max_lines,
             align,
@@ -430,6 +435,50 @@ impl TextRenderer {
         let id = self.families.books.len();
         self.families.books.push(name.into());
         Family::Book(id as u16)
+    }
+
+    /// Prepare sibling files on opening a comparison or changing a family.
+    pub fn prepare_comparison(&mut self, name: &str, path: Option<&Path>) -> bool {
+        if !self.families.books.iter().any(|f| f == name) {
+            if self.book_family(name, path) == Family::Serif {
+                return false;
+            }
+            if let Some(file) = path {
+                self.load_ui_siblings(file, name);
+            }
+        }
+        self.fonts.db().faces().any(|f| f.families.iter().any(|(n, _)| n == name))
+    }
+
+    /// Report the actual glyph sources used for this sample, including substitution.
+    pub fn preview_warning(&mut self, value: &str, style: TextStyle, width: i32) -> Option<&'static str> {
+        let key = self.ensure_layout(value, style, Some(width as f32), 0, HAlign::Left);
+        let family = self.families.name(style.family);
+        let mut fallback = false;
+        let mut substituted = false;
+        for run in self.layouts[&key].buffer.layout_runs() {
+            for glyph in run.glyphs {
+                if glyph.glyph_id == 0 {
+                    return Some("Missing characters");
+                }
+                if let Some(face) = self.fonts.db().face(glyph.font_id) {
+                    if !face.families.iter().any(|(name, _)| name == family) {
+                        fallback = true;
+                    } else if style.italic != (face.style != fontdb::Style::Normal)
+                        || (style.weight == Weight::Bold) != (face.weight.0 >= 700)
+                    {
+                        substituted = true;
+                    }
+                }
+            }
+        }
+        if fallback {
+            Some("Fallback font used")
+        } else if substituted {
+            Some("Substitute style")
+        } else {
+            None
+        }
     }
 
     /// Draws `Family::Sans` in the font `name` from `file` instead of
@@ -1005,6 +1054,7 @@ impl TextRenderer {
         }
         let weight = self.families.weight(style.family, style.weight);
         let mut attrs = Attrs::new()
+            .style(if style.italic { fontdb::Style::Italic } else { fontdb::Style::Normal })
             .family(CtFamily::Name(self.families.name(style.family)))
             .weight(weight)
             .font_features(style.font_features());
@@ -1297,6 +1347,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn comparison_shapes_real_italic_and_reports_missing_characters() {
+        let mut text = TextRenderer::new();
+        assert!(text.prepare_comparison("Literata", None));
+        let style = STYLE.family(text.book_family("Literata", None)).weight(Weight::Regular);
+        for italic in [false, true, false] {
+            let style = TextStyle { italic, ..style };
+            let value = "office · Tiếng Việt";
+            assert_eq!(text.preview_warning(value, style, 600), None);
+            let key = text.ensure_layout(value, style, Some(600.), 2, HAlign::Left);
+            let glyph = &text.layouts[&key].buffer.layout_runs().next().unwrap().glyphs[0];
+            assert_eq!(text.fonts.db().face(glyph.font_id).unwrap().style == fontdb::Style::Italic, italic);
+        }
+        assert_eq!(text.preview_warning("\u{10ffff}", style, 600), Some("Missing characters"));
     }
 
     #[test]

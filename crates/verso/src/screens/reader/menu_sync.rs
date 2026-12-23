@@ -150,6 +150,7 @@ impl Reader {
             self.metadata.publisher_fonts,
             &self.book_language(),
             MoreFonts::new(&self.store.updates().offers()),
+            self.store.settings().keyboard_layouts,
         )));
     }
     /// A PDF's Page view sheet, in place of the text sheet.

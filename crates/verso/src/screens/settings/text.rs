@@ -8,6 +8,7 @@ use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, TextRenderer, TextStyle, Weight};
 use crate::platform::KeyAction;
 use crate::screens::downloads::DownloadsScreen;
+use crate::screens::text_sheet::preview::{Outcome, Preview};
 use crate::screens::text_sheet::{FirstFont, FontEvent, FontList, MoreFonts, TextEvent, TextSheet};
 use crate::screens::{Action, EventCx, RelayoutState, Screen};
 use crate::store::Settings;
@@ -33,6 +34,7 @@ pub(super) struct TextScreen {
     top: crate::screens::navigation::Header,
     typography: Typography,
     sheet: TextSheet,
+    preview: Option<Box<Preview>>,
     font_list: Option<FontList>,
     fonts: Vec<FontFace>,
     fonts_pending: bool,
@@ -56,6 +58,7 @@ impl TextScreen {
             top,
             typography,
             sheet,
+            preview: None,
             font_list: None,
             fonts,
             fonts_pending,
@@ -181,6 +184,11 @@ impl Screen for TextScreen {
     }
 
     fn draw(&mut self, cx: &mut DrawCx) {
+        if self.sleep_failure.is_none()
+            && let Some(p) = &mut self.preview
+        {
+            return p.draw(cx);
+        }
         let t = cx.theme;
         cx.fill(self.screen, PAPER);
         self.top.draw(cx);
@@ -218,7 +226,20 @@ impl Screen for TextScreen {
         }
     }
 
+    fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
+        if let Some(p) = &mut self.preview {
+            p.input(input);
+            cx.redraw();
+            return true;
+        }
+        false
+    }
     fn on_key(&mut self, key: KeyAction, cx: &mut EventCx) -> Action {
+        if let Some(p) = &mut self.preview {
+            p.key(key);
+            cx.redraw();
+            return Action::None;
+        }
         if let Some(fonts) = &mut self.font_list
             && fonts.on_key(key)
         {
@@ -246,6 +267,25 @@ impl Screen for TextScreen {
             }
             return Action::None;
         }
+        if let Some(p) = &mut self.preview {
+            cx.redraw();
+            let Some(outcome) = p.gesture(&g) else {
+                return Action::None;
+            };
+            self.preview = None;
+            match outcome {
+                Outcome::Back => {}
+                Outcome::Close => return Action::CloseSettings,
+                Outcome::Use(name) => {
+                    self.font_list = None;
+                    if name != self.typography.font {
+                        self.typography.font = name;
+                        self.flush_save(Some(cx));
+                    }
+                }
+            }
+            return Action::None;
+        }
         if let Some(fonts) = &mut self.font_list {
             let before = fonts.visual_state();
             let event = fonts.on_gesture(&g);
@@ -253,6 +293,15 @@ impl Screen for TextScreen {
                 cx.redraw();
             }
             match event {
+                Some(FontEvent::Compare) => {
+                    self.preview = Preview::new(
+                        cx.theme,
+                        self.screen,
+                        fonts.inventory(),
+                        &self.typography,
+                        &self.env.store.settings().keyboard_layouts,
+                    );
+                }
                 Some(FontEvent::Back | FontEvent::Close) => self.font_list = None,
                 Some(FontEvent::Chosen(name)) => {
                     self.typography.font = name;
@@ -449,6 +498,16 @@ mod tests {
         with_cx(&t, PW, &mut redraw, |cx| s.on_background(cx));
         assert!(!s.busy());
         draw(&mut s, &t, PW);
+
+        let compare = s.font_list.as_ref().unwrap().compare_rect();
+        let before = store.settings_saves();
+        tap(&mut s, &t, PW, compare);
+        assert!(s.preview.is_some());
+        draw(&mut s, &t, PW);
+        let arrow = Rect::new(60, 60, 16, 16);
+        tap(&mut s, &t, PW, arrow);
+        assert!(s.preview.is_none() && s.font_list.is_some());
+        assert_eq!(store.settings_saves(), before);
 
         // Row 0 is "Publisher font", row 1 is "Bookerly".
         let pub_row = s.font_list.as_ref().unwrap().row_rect(0);

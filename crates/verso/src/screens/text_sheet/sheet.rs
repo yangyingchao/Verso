@@ -12,10 +12,12 @@ impl TextSheet {
         publisher: bool,
         language: &str,
         more: Option<MoreFonts>,
+        layouts: Vec<crate::ui::widgets::KeyboardLayout>,
     ) -> Self {
         let mut sheet = Self::new(base, screen, typography);
-        sheet.reader =
-            Some(Box::new(reader::ReaderText::new(base, screen, typography, fonts, publisher, language, more)));
+        let mut reader = Box::new(reader::ReaderText::new(base, screen, typography, fonts, publisher, language, more));
+        reader.layouts = layouts;
+        sheet.reader = Some(reader);
         sheet
     }
     pub fn reader_state(&self) -> Option<ReaderResume> {

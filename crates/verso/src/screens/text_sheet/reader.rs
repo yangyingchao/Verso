@@ -15,6 +15,7 @@ use crate::ui::widgets::{Button, ButtonKind, Segment};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resume {
+    comparison: Option<preview::Draft>,
     tab: usize,
     selected: Option<usize>,
     picker: bool,
@@ -29,6 +30,9 @@ pub(super) struct ReaderText {
     shell: Sheet,
     tab: usize,
     selected: Option<usize>,
+    compare: Button,
+    preview: Option<Box<preview::Preview>>,
+    pub(super) layouts: Vec<crate::ui::widgets::KeyboardLayout>,
     font: Button,
     font_label: Rect,
     toggles: [ToggleCell; 2],
@@ -197,7 +201,16 @@ impl ReaderText {
             at(if wide { 162.0 } else { 234.0 }, 1.0, 110.0, 36.0),
             at(if wide { 162.0 } else { 234.0 }, 1.0, 110.0, 36.0),
         );
+        let mut compare = Button::control("Preview & compare", ButtonKind::Text);
+        let end = if more.is_some() { more_button.hit_rect().x } else { panel.right() - t.px(10.) };
+        let x = (end - t.px(146.)).max(panel.x + t.px(58.));
+        compare.place(Rect::new(x, panel.y + t.px(1.), end - x, t.px(36.)), &t);
+        compare.content_padding(t.px(2.));
+        compare.enabled = filtered.iter().any(|f| f.name != "Publisher font");
         let mut host = Self {
+            compare,
+            preview: None,
+            layouts: Vec::new(),
             theme: t,
             screen,
             shell,
@@ -282,6 +295,7 @@ impl ReaderText {
     }
     pub(super) fn state(&self) -> Resume {
         Resume {
+            comparison: self.preview.as_ref().map(|p| p.state()),
             tab: self.tab,
             selected: self.selected,
             picker: self.picker,
@@ -294,6 +308,12 @@ impl ReaderText {
         self.tab = state.tab;
         self.selected = state.selected;
         self.picker = state.picker;
+        if let Some(draft) = &state.comparison {
+            self.preview = preview::Preview::new(&self.theme, self.screen, &self.fonts, typography, &self.layouts);
+            if let Some(p) = &mut self.preview {
+                p.restore(draft);
+            }
+        }
         self.tabs.selected = self.tab;
         self.place_shell();
         if state.members == self.fonts.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
@@ -350,7 +370,7 @@ impl ReaderText {
         self.picker
     }
     pub(super) fn top(&self) -> i32 {
-        self.shell.rect().y
+        if self.preview.is_some() { self.screen.y } else { self.shell.rect().y }
     }
     pub(super) fn visual_state(&self) -> (u64, bool, Option<Step>, crate::ui::widgets::pager::universal::VisualState) {
         (
@@ -384,6 +404,11 @@ impl ReaderText {
         None
     }
     pub(super) fn input(&mut self, input: &TextInput) -> (bool, Option<TextEvent>) {
+        if let Some(p) = &mut self.preview {
+            p.input(input);
+            self.revision += 1;
+            return (true, None);
+        }
         if !self.picker {
             return (false, None);
         }
@@ -391,6 +416,11 @@ impl ReaderText {
         (true, self.intent(intent))
     }
     pub(super) fn on_key(&mut self, key: KeyAction) -> bool {
+        if let Some(p) = &mut self.preview {
+            p.key(key);
+            self.revision += 1;
+            return true;
+        }
         if !self.picker {
             return false;
         }
@@ -434,6 +464,24 @@ impl ReaderText {
         serde_json::json!({"picker":self.picker,"page":self.navigation.displayed,"pages":self.navigation.bounds.total(),"body":[self.font_rows.body_rect().x,self.font_rows.body_rect().y,self.font_rows.body_rect().w,self.font_rows.body_rect().h]})
     }
     pub(super) fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
+        if let Some(p) = &mut self.preview {
+            self.revision += 1;
+            match p.gesture(g)? {
+                preview::Outcome::Back => self.preview = None,
+                preview::Outcome::Close => return Some(TextEvent::Close),
+                preview::Outcome::Use(name) => {
+                    self.preview = None;
+                    self.picker = false;
+                    self.place_shell();
+                    if name != t.font {
+                        t.font = name;
+                        self.sync(t);
+                        return Some(TextEvent::Changed);
+                    }
+                }
+            }
+            return None;
+        }
         if self.picker
             && let Some(intent) = self.pager.on_gesture(g, &self.navigation, self.screen, &self.theme)
         {
@@ -462,6 +510,7 @@ impl ReaderText {
                 self.font_rows
                     .visible()
                     .map(|(_, r)| r)
+                    .chain([self.compare.hit_rect()])
                     .chain(self.more.is_some().then(|| self.more_button.hit_rect()))
                     .find(|r| r.contains(*p))
             } else {
@@ -493,6 +542,11 @@ impl ReaderText {
         let g = cancel.as_ref().unwrap_or(g);
         self.revision += 1;
         if self.picker {
+            if self.compare.on_gesture(g) {
+                self.preview = preview::Preview::new(&self.theme, self.screen, &self.fonts, t, &self.layouts);
+                self.swipe.cancel();
+                return None;
+            }
             if self.more.is_some() && self.more_button.on_gesture(g) {
                 return Some(TextEvent::More);
             }
@@ -638,6 +692,9 @@ impl ReaderText {
         }
     }
     pub(super) fn draw(&mut self, cx: &mut DrawCx, typography: &Typography) {
+        if let Some(p) = &mut self.preview {
+            return p.draw(cx);
+        }
         self.check_fit(cx.text);
         let mut hints = Vec::new();
         {
@@ -752,6 +809,7 @@ impl ReaderText {
             head,
             HAlign::Left,
         );
+        self.compare.draw_with_style(cx, theme.text(TypeRole::Secondary));
         if self.more.is_some() {
             self.more_button.draw_with_style(cx, theme.text(TypeRole::Secondary));
         }
@@ -851,6 +909,26 @@ mod tests {
             .map(|i| FontFace { name: if i == 20 { "Literata".into() } else { format!("Family {i:02}") }, file: None })
             .collect::<Vec<_>>();
         ReaderText::new(&Theme::for_dpi(300), screen, t, &fonts, false, "en", None)
+    }
+    #[test]
+    fn comparison_survives_rotation_and_back_keeps_the_book_unchanged() {
+        let mut t = Typography::default();
+        let original = t.clone();
+        let mut r = host(Rect::new(0, 0, 1236, 1648), &t);
+        let font = r.font.hit_rect().center();
+        tap(&mut r, font, &mut t);
+        let compare = r.compare.hit_rect().center();
+        tap(&mut r, compare, &mut t);
+        draw(&mut r, &t);
+        let state = r.state();
+        assert!(state.comparison.is_some());
+        let mut wide = host(Rect::new(0, 0, 1648, 1236), &t);
+        wide.restore(&state, &t);
+        draw(&mut wide, &t);
+        assert_eq!(wide.state().comparison, state.comparison);
+        tap(&mut wide, Point::new(90, 70), &mut t);
+        assert!(wide.preview.is_none() && wide.picker);
+        assert_eq!(t, original);
     }
     #[test]
     fn font_body_swipes_preserve_typography_and_block_header_and_outside() {
