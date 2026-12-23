@@ -329,6 +329,12 @@ impl Books {
         let id = self.home_view.continue_id.as_deref()?;
         self.full_book(id).or_else(|| self.book(id))
     }
+    /// Home stores short summaries. Only enrich a visible tile from a
+    /// matching published record, without preparing the browsing index.
+    pub(super) fn shelf_book<'a>(&'a self, shown: &'a Book) -> &'a Book {
+        self.full_book_for(shown).unwrap_or(shown)
+    }
+
     pub(super) fn home_covers(&self, t: &Theme) -> Vec<CoverSpec> {
         if !self.is_home() {
             return Vec::new();
@@ -408,9 +414,9 @@ impl Books {
             cx.hline(y, self.grid.rect().x, self.grid.rect().right(), t.hairline, DIVIDER);
         }
         for (i, cell) in self.grid.cells() {
-            let book = self.books[i].clone();
+            let book = &self.books[i];
             let cover = self.cover_rect(cell, t);
-            draw_cover_fit(cx, &book, cover, Fit::Cover, &self.store, &mut self.thumbnails);
+            draw_cover_fit(cx, book, cover, Fit::Cover, &self.store, &mut self.thumbnails);
             if self.grid.pressed() == Some(i) {
                 cx.canvas.stroke_rounded_rect(cover, 0., t.hairline as f32, INK);
             }
@@ -420,18 +426,16 @@ impl Books {
             if self.home.books.iter().any(|e| e.book.id == book.id && e.status.finished && !e.status.rereading) {
                 draw_finished_badge(cx, cover);
             }
-            let y = cover.bottom() + t.px(5.);
-            cx.line(
-                &book.metadata.title,
-                t.text(TypeRole::Body).size(t.px_f32(10.)).weight(Weight::SemiBold),
-                Rect::new(cell.x, y, cell.w, t.px(13.)),
-                HAlign::Left,
-            );
-            cx.line(
-                &book.metadata.authors,
+            let book = self.shelf_book(book);
+            let y = cover.bottom() + t.px(2.);
+            let heading = t.text(TypeRole::Body).size(t.px_f32(10.)).weight(Weight::SemiBold);
+            super::captions::Caption::for_line(book, cx.text, heading, cell.w).draw(
+                cx,
+                Rect::new(cell.x, y, cell.w, cell.bottom() - y),
+                &super::captions::title(book),
+                heading,
                 t.text(TypeRole::Metadata).size(t.px_f32(9.)),
-                Rect::new(cell.x, y + t.px(15.), cell.w, t.px(12.)),
-                HAlign::Left,
+                false,
             );
             cx.hint(cover, RefreshMode::Ui);
         }

@@ -548,8 +548,26 @@ fn featured_full_metadata_hydrates_from_snapshot_without_loading_browsing() -> a
     let mut books =
         Books::with_library(&t, screen, Rc::new(Worker::stub()), store.clone(), Some(LibraryWorker::stub()));
     assert_eq!(books.featured_book().unwrap().metadata.title.chars().count(), 512);
+    let tile = &books.books[0];
+    let source = index.books.iter_mut().find(|b| b.id == tile.id).unwrap();
+    source.metadata.series = "North".into();
+    source.metadata_pending = false;
+    assert!(books.shelf_book(tile).metadata.series.is_empty());
     with_cx(&t, screen, |cx| books.receive(Snapshot { index: index.clone(), ..Default::default() }, cx));
     assert_eq!(books.featured_book().unwrap().metadata, index.books[0].metadata);
+    assert_eq!(books.shelf_book(&books.books[0]).metadata.series, "North");
+    assert!(books.books[0].metadata.series.is_empty(), "the summary remains unchanged");
+    for change in 0..3 {
+        let mut next = index.clone();
+        let record = next.books.iter_mut().find(|b| b.id == books.books[0].id).unwrap();
+        match change {
+            0 => record.metadata_pending = true,
+            1 => record.available = false,
+            _ => record.path = "/books/other.epub".into(),
+        }
+        with_cx(&t, screen, |cx| books.receive(Snapshot { index: next, ..Default::default() }, cx));
+        assert!(books.shelf_book(&books.books[0]).metadata.series.is_empty());
+    }
     assert!(!books.browsing_ready && books.index.books.is_empty());
     drop(books);
     std::fs::remove_dir_all(root)?;

@@ -349,8 +349,9 @@ impl Screen for Books {
                     draw_pinned_badge(cx, cover);
                 }
                 let badge = self.series_badges && !self.is_home() && (self.selection.is_none() || self.carrying());
-                if let Some(number) = library::series_badge(book).filter(|_| badge) {
-                    draw_number_badge(cx, cover, &number);
+                let number = library::series_badge(book).filter(|_| badge);
+                if let Some(number) = &number {
+                    draw_number_badge(cx, cover, number);
                 }
                 let title_style = if finished || did_not_finish {
                     t.small.weight(Weight::SemiBold).gray(FINISHED_TITLE)
@@ -369,22 +370,23 @@ impl Screen for Books {
                     progress::draw(cx, bar, book.metadata.length, fill, self.progress, false);
                 }
                 let y = cover.bottom() + t.px(3.);
-                let title_h = t.px(if self.search.is_some() { 24. } else { 12. });
+                let height = (cell.bottom() - y).min(t.px(if self.search.is_some() { 36. } else { 30. }));
+                let area = Rect::new(cell.x, y, cell.w, height);
                 if self.selected_caption(&Target::Book(book.id.clone())) {
-                    cx.fill(Rect::new(cell.x, y, cell.w, title_h + t.px(12.)), crate::ui::theme::ROW);
+                    cx.fill(area, crate::ui::theme::ROW);
                 }
-                if self.search.is_some() {
-                    cx.paragraph(
-                        &book.metadata.title,
-                        title_style.leading(1.2),
-                        Rect::new(cell.x, y, cell.w, title_h),
-                        HAlign::Left,
-                    );
-                } else {
-                    cx.line(&book.metadata.title, title_style, Rect::new(cell.x, y, cell.w, title_h), HAlign::Left);
+                let mut caption = super::captions::Caption::for_line(book, cx.text, title_style, cell.w);
+                if number.is_some() {
+                    caption = caption.with_badge();
                 }
-                let authors = Rect::new(cell.x, y + title_h + t.px(1.), cell.w, t.px(11.));
-                cx.line(&book.metadata.authors, t.caption.gray(INK2), authors, HAlign::Left);
+                caption.draw(
+                    cx,
+                    area,
+                    &super::captions::title(book),
+                    title_style,
+                    t.caption.gray(INK2),
+                    self.search.is_some(),
+                );
                 if !self.is_home() && self.selection.is_some() {
                     self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
                 }

@@ -58,6 +58,7 @@ use verso_update::check::Offer;
 mod actions;
 mod browse;
 pub(crate) mod browsing;
+mod captions;
 mod cover_draw;
 mod details;
 mod folder_tile;

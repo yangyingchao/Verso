@@ -12,6 +12,7 @@ pub(super) struct Identity {
     title: String,
     subtitle: String,
     author: String,
+    series: String,
     title_style: TextStyle,
     subtitle_style: TextStyle,
     author_style: TextStyle,
@@ -41,7 +42,7 @@ impl Identity {
             display.title.to_owned()
         };
         let subtitle = display.subtitle.unwrap_or_default().to_owned();
-        let author = book.metadata.authors.trim().to_owned();
+
         let subtitle_style = TextStyle::new(
             t.px_f32(if details || !landscape && !solo {
                 14.
@@ -72,9 +73,11 @@ impl Identity {
                 measured.min((subtitle_style.line_height() * max_lines as f32).ceil() as i32)
             }
         };
-        let author_h = if author.is_empty() { 0 } else { author_style.line_height().ceil() as i32 };
+        let mut caption = super::captions::Caption::new(book, &title);
+        let has_credit = !caption.author.is_empty() || (!details && caption.has_series());
+        let author_h = if has_credit { author_style.line_height().ceil() as i32 } else { 0 };
         let subtitle_gap = if subtitle_h > 0 { t.px(2.) } else { 0 };
-        let extra = subtitle_gap + subtitle_h + if author_h > 0 { t.px(3.) + author_h } else { 0 };
+        let mut extra = subtitle_gap + subtitle_h + if author_h > 0 { t.px(3.) + author_h } else { 0 };
         let mut title_style = t.text(TypeRole::BookTitle);
         let mut title_h = 0;
         for size in (18..=if landscape { 25 } else { 28 }).rev() {
@@ -84,8 +87,21 @@ impl Identity {
                 break;
             }
         }
+        let (author, series) = if details {
+            (caption.author.into_owned(), String::new())
+        } else if caption.has_both() && title_h + extra + author_h <= room {
+            let author = std::mem::take(&mut caption.author).into_owned();
+            let series = caption.byline(text, author_style, width, true);
+            if !series.is_empty() {
+                extra += author_h;
+            }
+            (author, series)
+        } else {
+            (caption.byline(text, author_style, width, true), String::new())
+        };
         Self {
             title,
+            series,
             subtitle,
             author,
             title_style,
@@ -121,6 +137,14 @@ impl Identity {
                 Rect::new(area.x, y + cx.theme.px(3.), area.w, self.author_h),
                 align,
             );
+            if !self.series.is_empty() {
+                cx.line(
+                    &self.series,
+                    self.author_style,
+                    Rect::new(area.x, y + cx.theme.px(3.) + self.author_h, area.w, self.author_h),
+                    align,
+                );
+            }
         }
     }
 }

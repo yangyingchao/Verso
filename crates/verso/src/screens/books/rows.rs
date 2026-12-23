@@ -9,7 +9,7 @@ use super::text::{counted, folder_subtitle, path_tail};
 use super::{Books, Target};
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, Weight};
-use crate::library::{self, Book, collections};
+use crate::library::{Book, collections};
 use crate::platform::RefreshMode;
 use crate::store::LibraryView;
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
@@ -70,31 +70,6 @@ pub(super) fn library_grid(
     );
     let _ = one_line;
     grid
-}
-
-/// Author, series and number in a book row's second line:
-/// `Brandon Sanderson · Mistborn · Book 3`.
-fn byline(book: &Book) -> String {
-    let m = &book.metadata;
-    let authors = m.authors.trim();
-    let series = m.series.trim();
-    if series.is_empty() {
-        return authors.to_owned();
-    }
-    let mut parts: Vec<String> = Vec::with_capacity(3);
-    if !authors.is_empty() {
-        parts.push(crate::gfx::isolate_bidi(authors).into_owned());
-    }
-    let number = library::series_number(&m.series_index);
-    if !number.is_empty() || !parts.is_empty() {
-        parts.push(crate::gfx::isolate_bidi(series).into_owned());
-    } else {
-        parts.push(series.to_owned());
-    }
-    if !number.is_empty() {
-        parts.push(format!("Book {number}"));
-    }
-    parts.join(" · ")
 }
 
 /// The strip a book row keeps clear at its right for the widest status, so
@@ -243,8 +218,11 @@ impl Books {
             .size(t.px_f32(if landscape || self.search.is_some() { 13. } else { 14. }))
             .weight(Weight::Medium)
             .gray(fg);
-        cx.line(&book.metadata.title, title_style, title, HAlign::Left);
-        cx.line(&byline(book), t.small.gray(sub), meta, HAlign::Left);
+        cx.line(&super::captions::title(book), title_style, title, HAlign::Left);
+        let style = t.small.gray(sub);
+        let byline = super::captions::Caption::for_line(book, cx.text, title_style, title.w)
+            .byline(cx.text, style, meta.w, false);
+        cx.line(&byline, style, meta, HAlign::Left);
         if let Some(fill) = Fill::of(state, self.progress) {
             let bar = Rect::new(line.x, line.center().y, t.px(82.).min((r.w - status - t.px(8.)).max(0)), t.px(2.));
             progress::draw(cx, bar, book.metadata.length, fill, self.progress, pressed);
@@ -316,6 +294,15 @@ mod tests {
 
     #[test]
     fn bylines_join_author_series_and_number() {
+        let mut text = crate::gfx::TextRenderer::new();
+        let mut byline = |book: &Book| {
+            super::super::captions::Caption::new(book, &book.metadata.title).byline(
+                &mut text,
+                Theme::for_dpi(167).small,
+                900,
+                false,
+            )
+        };
         let mut book = crate::library::selection_tests::book(0);
         let m = &mut book.metadata;
         (m.authors, m.series, m.series_index) = ("Brandon Sanderson".into(), "Mistborn".into(), "3".into());
