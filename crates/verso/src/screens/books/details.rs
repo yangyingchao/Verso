@@ -124,7 +124,8 @@ impl BookDetails {
         let measure = |text: &mut crate::gfx::TextRenderer, value: &str| {
             text.measure(value, style, Some(value_w as f32)).1.ceil() as i32 + t.px(18.)
         };
-        let rows = self.metadata_rows();
+        let mut rows = self.metadata_rows();
+        rows.extend(identity.overflow());
         let all_h: i32 = rows.iter().map(|(_, val)| measure(text, val)).sum();
         let room = if all_h <= self.table.h { self.table.h } else { self.table.h - t.px(44.) };
         self.rows = vec![Vec::new()];

@@ -193,10 +193,20 @@ impl BooksTab {
         }
         self.pages.draw(screen, cx);
     }
+    fn series(&self, b: &BookLine) -> Option<String> {
+        self.metadata
+            .books
+            .get(&b.id)
+            .filter(|book| book.available && !book.metadata_pending && book.metadata.title.trim() == b.title.trim())
+            .and_then(|book| book.metadata.series_label())
+    }
     fn row_metadata(&self, b: &BookLine) -> Vec<String> {
         let mut lines = Vec::new();
         if !b.authors.is_empty() {
             lines.push(b.authors.clone());
+        }
+        if let Some(series) = self.series(b) {
+            lines.push(series);
         }
         if self.filter == Filter::Finished {
             lines.push(match b.finished_dates.last() {
@@ -235,11 +245,21 @@ impl BooksTab {
         let left = Rect::new(r.x + t.px(44.), r.y + t.px(8.), r.w - t.px(44.) - t.px(110.), r.h - t.px(16.));
         let style = serif(t, 14., Weight::Medium).leading(19. / 14.);
         let height = (cx.text.measure(title(b), style, Some(left.w as f32)).1.ceil() as i32).min(t.px(38.));
-        cx.text.draw_lines(cx.canvas, title(b), style, Rect { h: height, ..left }, HAlign::Left, 2);
+        crate::screens::books::captions::Field::fit(cx.text, title(b).to_owned(), style, left.w, height).draw(
+            cx,
+            left,
+            HAlign::Left,
+        );
         let mut y = left.y + height;
         for meta in self.row_metadata(b) {
             let mh = t.px(12.).min((left.bottom() - y).max(0));
-            cx.line(&meta, sans(t, 10., Weight::Regular).gray(INK2), Rect::new(left.x, y, left.w, mh), HAlign::Left);
+            let style = crate::screens::books::captions::fit_inline(
+                cx.text,
+                &meta,
+                sans(t, 10., Weight::Regular).gray(INK2),
+                left.w,
+            );
+            cx.line(&meta, style, Rect::new(left.x, y, left.w, mh), HAlign::Left);
             y += mh;
         }
         let right = Rect::new(r.right() - t.px(108.), r.center().y - t.px(20.), t.px(108.), t.px(40.));
@@ -281,11 +301,15 @@ impl BooksTab {
         } else {
             cx.text.measure(&identity.1, subtitle_style, Some(identity_w as f32)).1.ceil() as i32 + t.px(2.)
         };
-        let author_h = if b.authors.is_empty() {
+        let author = match self.series(b) {
+            Some(series) if b.authors.is_empty() => series,
+            Some(series) => format!("{}\n{series}", b.authors),
+            None => b.authors.clone(),
+        };
+        let author_h = if author.is_empty() {
             0
         } else {
-            cx.text.measure(&b.authors, sans(t, 11., Weight::Regular), Some(identity_w as f32)).1.ceil() as i32
-                + t.px(5.)
+            cx.text.measure(&author, sans(t, 11., Weight::Regular), Some(identity_w as f32)).1.ceil() as i32 + t.px(5.)
         };
         let mut title_h = 0;
         for size in (18..=if wide { 25 } else { 28 }).rev() {
@@ -308,7 +332,7 @@ impl BooksTab {
         if author_h > 0 {
             cx.text.draw_scrolled(
                 cx.canvas,
-                &b.authors,
+                &author,
                 sans(t, 11., Weight::Regular).gray(INK2),
                 self.identity_rect,
                 y + t.px(5.),

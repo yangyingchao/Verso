@@ -11,7 +11,7 @@ fn list_search_download_and_delete_parity_with_book_menu() {
     let tmp = tempfile::NamedTempFile::new().unwrap();
     fixture(
         tmp.path(),
-        r#"<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Война и мир</dc:title><dc:creator>Лев Толстой</dc:creator><meta name="calibre:series" content="Epopee"/></metadata></package>"#,
+        r#"<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Война и мир</dc:title><dc:creator>Лев Толстой</dc:creator><meta name="calibre:series" content="Epopee"/><meta name="calibre:series_index" content="02.50"/></metadata></package>"#,
         &[],
     )
     .unwrap();
@@ -84,6 +84,7 @@ fn list_search_download_and_delete_parity_with_book_menu() {
         assert_eq!(filtered["books"].as_array().unwrap().len(), 1, "{q}");
         assert_eq!(filtered["books"][0]["id"], id2);
         assert_eq!(filtered["books"][0]["series"], "Epopee");
+        assert_eq!(filtered["books"][0]["series_label"], "Epopee · Book 2.5");
     }
 
     // Download streams the exact EPUB bytes with safe download headers.

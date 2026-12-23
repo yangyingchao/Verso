@@ -1510,18 +1510,17 @@ impl App {
         let bounds = self.canvas.bounds();
         let w = bounds.w - 2 * t.mm(12.0);
         let (title_style, authors_style) = (t.title, t.body.gray(INK2));
-        let mut height = |s: &str, style| self.text.measure(s, style, Some(w as f32)).1.ceil() as i32;
-        let title_h = height(title, title_style);
+        use crate::screens::books::captions::Field;
         let gap = if authors.is_empty() { 0 } else { t.mm(4.0) };
-        let authors_h = if authors.is_empty() { 0 } else { height(authors, authors_style) };
-        let top = bounds.y + (bounds.h - title_h - gap - authors_h).max(0) / 2;
-        let x = bounds.x + (bounds.w - w) / 2;
+        let room = bounds.h - 2 * t.mm(8.) - gap;
+        let by = Field::fit(&mut self.text, authors.to_owned(), authors_style, w, room / 3);
+        let heading = Field::fit(&mut self.text, title.to_owned(), title_style, w, room - by.h);
+        let top = bounds.y + (bounds.h - heading.h - gap - by.h) / 2;
+        let r = Rect::new(bounds.x + (bounds.w - w) / 2, top, w, heading.h);
         let mut hints = Vec::new();
         let mut cx = DrawCx::new(&mut self.canvas, &mut self.text, &mut self.icons, t, &mut hints);
-        cx.paragraph(title, title_style, Rect::new(x, top, w, title_h), HAlign::Center);
-        if !authors.is_empty() {
-            cx.paragraph(authors, authors_style, Rect::new(x, top + title_h + gap, w, authors_h), HAlign::Center);
-        }
+        heading.draw(&mut cx, r, HAlign::Center);
+        by.draw(&mut cx, Rect { y: r.bottom() + gap, ..r }, HAlign::Center);
     }
 
     /// Keeps the reading for the next frame, and redraws only when something

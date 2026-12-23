@@ -231,11 +231,19 @@ impl Books {
             .size(t.px_f32(if landscape || self.search.is_some() { 13. } else { 14. }))
             .weight(Weight::Medium)
             .gray(fg);
-        cx.line(&super::captions::title(book), title_style, title, HAlign::Left);
+        let name = super::captions::title(book);
+        let title_style = super::captions::fit_inline(cx.text, &name, title_style, title.w);
+        let caption = super::captions::Caption::for_line(book, cx.text, title_style, title.w);
         let style = t.small.gray(sub);
-        let byline = super::captions::Caption::for_line(book, cx.text, title_style, title.w)
-            .byline(cx.text, style, meta.w, false);
-        cx.line(&byline, style, meta, HAlign::Left);
+        let full = caption.full_byline();
+        let fits = cx.text.width(&full, style) <= meta.w as f32;
+        if fits && cx.text.width(&name, title_style) <= title.w as f32 {
+            cx.line(&name, title_style, title, HAlign::Left);
+            cx.line(&full, style, meta, HAlign::Left);
+        } else {
+            let area = Rect::new(r.x, r.y + t.px(2.), r.w, line.y - r.y - t.px(2.));
+            caption.draw(cx, area, &name, title_style.leading(1.12), style.leading(1.14), Some(HAlign::Left));
+        }
         if let Some(fill) = Fill::of(state, self.progress) {
             let bar = Rect::new(line.x, line.center().y, t.px(82.).min((r.w - status - t.px(8.)).max(0)), t.px(2.));
             progress::draw(cx, bar, book.metadata.length, fill, self.progress, pressed);

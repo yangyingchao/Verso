@@ -433,14 +433,14 @@ pub(super) fn session_row(cx: &mut DrawCx, r: Rect, title: &str, sub: &str, secs
     let title_h =
         cx.text.measure(title, serif(t, 14., Weight::Medium).leading(19. / 14.), Some(r.w as f32)).1.ceil() as i32;
     let title_h = title_h.min(t.px(38.));
-    cx.text.draw_lines(
-        cx.canvas,
-        title,
+    crate::screens::books::captions::Field::fit(
+        cx.text,
+        title.to_owned(),
         serif(t, 14., Weight::Medium).leading(19. / 14.),
-        Rect::new(r.x, r.y + t.px(8.), r.w, title_h),
-        HAlign::Left,
-        2,
-    );
+        r.w,
+        title_h,
+    )
+    .draw(cx, Rect::new(r.x, r.y + t.px(8.), r.w, title_h), HAlign::Left);
     let meta = Rect::new(r.x, r.y + t.px(12.) + title_h, r.w, t.px(16.));
     let trailing = format!("{} · {}", duration(secs), pages(pages_n));
     let width = cx.text.width(&trailing, sans(t, 11., Weight::Regular)).ceil() as i32;

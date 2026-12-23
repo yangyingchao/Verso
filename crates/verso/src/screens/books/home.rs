@@ -416,14 +416,21 @@ impl Books {
         for (i, cell) in self.grid.cells() {
             let book = &self.books[i];
             let cover = self.cover_rect(cell, t);
-            draw_cover_fit(cx, book, cover, Fit::Cover, &self.store, &mut self.thumbnails);
+            let entry = self.home.books.iter().find(|e| e.book.id == book.id);
+            let badges = super::cover_draw::Badges {
+                top: entry.is_some_and(|e| e.is_pinned()),
+                bottom: entry.is_some_and(|e| e.status.finished && !e.status.rereading),
+            };
+            let pinned = badges.top;
+            let finished = badges.bottom;
+            super::cover_draw::draw_cover(cx, book, cover, &self.store, &mut self.thumbnails, badges);
             if self.grid.pressed() == Some(i) {
                 cx.canvas.stroke_rounded_rect(cover, 0., t.hairline as f32, INK);
             }
-            if self.home.books.iter().any(|e| e.book.id == book.id && e.is_pinned()) {
+            if pinned {
                 draw_pinned_badge(cx, cover);
             }
-            if self.home.books.iter().any(|e| e.book.id == book.id && e.status.finished && !e.status.rereading) {
+            if finished {
                 draw_finished_badge(cx, cover);
             }
             let book = self.shelf_book(book);
@@ -433,9 +440,9 @@ impl Books {
                 cx,
                 Rect::new(cell.x, y, cell.w, cell.bottom() - y),
                 &super::captions::title(book),
-                heading,
-                t.text(TypeRole::Metadata).size(t.px_f32(9.)),
-                false,
+                heading.leading(1.12),
+                t.text(TypeRole::Metadata).size(t.px_f32(9.)).leading(1.12),
+                None,
             );
             cx.hint(cover, RefreshMode::Ui);
         }

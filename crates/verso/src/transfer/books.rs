@@ -1088,6 +1088,7 @@ fn book_json(
         "title": book.metadata.title,
         "author": book.metadata.authors,
         "series": book.metadata.series,
+        "series_label": book.metadata.series_label(),
         "filename": filename,
         "folder": folder.to_string_lossy(),
         "group": group,

@@ -343,7 +343,12 @@ impl Screen for Books {
                 let selecting = self.selecting();
                 let badge = self.series_badges && !selecting;
                 let number = library::series_badge(book).filter(|_| badge);
-                draw_cover(cx, book, cover, &self.store, &mut self.thumbnails, number.is_some() || selecting);
+                let state = self.states.get(&book.id);
+                let badges = cover_draw::Badges {
+                    top: number.is_some() || selecting,
+                    bottom: !selecting && state.is_some_and(|s| s.done() || s.rereading || s.did_not_finish),
+                };
+                draw_cover(cx, book, cover, &self.store, &mut self.thumbnails, badges);
                 if self.grid.pressed() == Some(i) {
                     cx.canvas.stroke_rounded_rect(cover, 0.0, (2 * t.border) as f32, INK);
                     cx.hint(cover, RefreshMode::Fast);
@@ -352,7 +357,6 @@ impl Screen for Books {
                 }
                 // While selecting, the cover takes the default grayscale mode; a
                 // Ui hint would override the fast tick box drawn over its corner.
-                let state = self.states.get(&book.id);
                 let home_entry =
                     self.is_home().then(|| self.home.books.iter().find(|e| e.book.id == book.id)).flatten();
                 let finished = state.map_or_else(|| home_entry.is_some_and(|e| e.status.finished), |s| s.done());
@@ -383,7 +387,7 @@ impl Screen for Books {
                     progress::draw(cx, bar, book.metadata.length, fill, self.progress, false);
                 }
                 let y = cover.bottom() + t.px(3.);
-                let height = (cell.bottom() - y).min(t.px(if self.search.is_some() { 36. } else { 30. }));
+                let height = (cell.bottom() - y).min(t.px(64.));
                 let area = Rect::new(cell.x, y, cell.w, height);
                 if self.selected_caption(&Target::Book(book.id.clone())) {
                     cx.fill(area, crate::ui::theme::ROW);
@@ -396,9 +400,9 @@ impl Screen for Books {
                     cx,
                     area,
                     &super::captions::title(book),
-                    title_style,
-                    t.caption.gray(INK2),
-                    self.search.is_some(),
+                    title_style.leading(1.12),
+                    t.caption.gray(INK2).leading(1.12),
+                    None,
                 );
                 if !self.is_home() && self.selection.is_some() {
                     self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);

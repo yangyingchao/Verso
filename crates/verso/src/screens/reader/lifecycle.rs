@@ -312,20 +312,15 @@ impl Reader {
                     y = 54. + ch + 24.;
                 }
             }
-            c.paragraph(
-                &title,
-                t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(22.)),
-                v.rect(x, y, w, 58.),
-                if wide { HAlign::Left } else { HAlign::Center },
-            );
-            if !self.metadata.authors.is_empty() {
-                c.line(
-                    &self.metadata.authors,
-                    t.text(TypeRole::Body).size(t.px_f32(13.)).gray(SECONDARY),
-                    v.rect(x, y + 64., w, 22.),
-                    if wide { HAlign::Left } else { HAlign::Center },
-                );
-            }
+            use crate::screens::books::captions::{Caption, title as display_title};
+            let book = self.finished_current();
+            let area = v.rect(x, y, w, 102.);
+            let heading = t.text(TypeRole::Heading).family(crate::gfx::Family::Serif).size(t.px_f32(22.)).leading(1.18);
+            let meta = t.text(TypeRole::Body).size(t.px_f32(13.)).gray(SECONDARY);
+            let name = display_title(&book);
+            let caption = Caption::for_line(&book, c.text, heading, area.w);
+            let align = if wide { HAlign::Left } else { HAlign::Center };
+            caption.draw(&mut c, area, &name, heading, meta, Some(align));
             self.opening_dots.draw_styled(
                 &mut c,
                 "Opening book",

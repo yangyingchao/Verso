@@ -1,5 +1,6 @@
 //! Measured V5.4.2 identity shared by Home and read-only Book Details.
 //! The projection borrows source metadata; fit-down never rewrites a title.
+use super::captions::{Caption, Credits, Field};
 use super::*;
 use crate::ui::theme::TypeRole;
 
@@ -9,17 +10,11 @@ pub(super) enum Context {
 }
 
 pub(super) struct Identity {
-    title: String,
-    subtitle: String,
-    author: String,
-    series: String,
-    title_style: TextStyle,
-    subtitle_style: TextStyle,
-    author_style: TextStyle,
-    title_h: i32,
-    subtitle_h: i32,
-    author_h: i32,
+    title: Field,
+    subtitle: Field,
+    credits: Credits,
     subtitle_gap: i32,
+    credit_gap: i32,
     pub height: i32,
 }
 impl Identity {
@@ -62,89 +57,53 @@ impl Identity {
             18. / 14.
         });
         let author_style = t.text(TypeRole::Metadata).size(t.px_f32(11.)).leading(15. / 11.);
-        let subtitle_h = if subtitle.is_empty() {
-            0
-        } else {
-            let max_lines = if !details && !landscape && !solo { 4 } else { 2 };
-            let measured = text.measure(&subtitle, subtitle_style, Some(width as f32)).1.ceil() as i32;
-            if details {
-                measured
+        let mut caption = Caption::new(book, &title);
+        if details {
+            caption = caption.without_series();
+        }
+        let credit_gap = if caption.count() > 0 { t.px(3.) } else { 0 };
+        let credit_room = caption.count() * author_style.line_height() as i32;
+        let subtitle_gap = if subtitle.is_empty() { 0 } else { t.px(2.) };
+        let space = room - credit_gap - subtitle_gap;
+        let min_title = t.text(TypeRole::BookTitle).size(t.px_f32(18.)).line_height() as i32;
+        let subtitle = Field::fit(
+            text,
+            subtitle,
+            subtitle_style,
+            width,
+            (space - credit_room - min_title).min(if details {
+                room
             } else {
-                measured.min((subtitle_style.line_height() * max_lines as f32).ceil() as i32)
-            }
-        };
-        let mut caption = super::captions::Caption::new(book, &title);
-        let has_credit = !caption.author.is_empty() || (!details && caption.has_series());
-        let author_h = if has_credit { author_style.line_height().ceil() as i32 } else { 0 };
-        let subtitle_gap = if subtitle_h > 0 { t.px(2.) } else { 0 };
-        let mut extra = subtitle_gap + subtitle_h + if author_h > 0 { t.px(3.) + author_h } else { 0 };
+                subtitle_style.line_height() as i32 * if !landscape && !solo { 4 } else { 2 }
+            }),
+        );
+        let title_room = space - subtitle.h - credit_room;
         let mut title_style = t.text(TypeRole::BookTitle);
-        let mut title_h = 0;
         for size in (18..=if landscape { 25 } else { 28 }).rev() {
             title_style = title_style.size(t.px_f32(size as f32));
-            title_h = text.measure(&title, title_style, Some(width as f32)).1.ceil() as i32;
-            if title_h + extra <= room {
+            let title_h = text.measure(&title, title_style, Some(width as f32)).1.ceil() as i32;
+            if title_h <= title_room {
                 break;
             }
         }
-        let (author, series) = if details {
-            (caption.author.into_owned(), String::new())
-        } else if caption.has_both() && title_h + extra + author_h <= room {
-            let author = std::mem::take(&mut caption.author).into_owned();
-            let series = caption.byline(text, author_style, width, true);
-            if !series.is_empty() {
-                extra += author_h;
-            }
-            (author, series)
-        } else {
-            (caption.byline(text, author_style, width, true), String::new())
-        };
-        Self {
-            title,
-            series,
-            subtitle,
-            author,
-            title_style,
-            subtitle_style,
-            author_style,
-            title_h,
-            subtitle_h,
-            author_h,
-            subtitle_gap,
-            height: title_h + extra,
+        let title = Field::fit(text, title, title_style, width, title_room.max(min_title).min(space));
+        if title.clipped && !details {
+            caption = Caption::new(book, "");
         }
+        let credits = caption.credits(text, author_style, width, space - title.h - subtitle.h);
+        let height = title.h + subtitle.h + subtitle_gap + credit_gap + credits.height();
+        Self { title, subtitle, credits, subtitle_gap, credit_gap, height }
+    }
+    pub fn overflow(&self) -> impl Iterator<Item = (String, String)> {
+        [("Title", &self.title), ("Subtitle", &self.subtitle), ("Author", &self.credits.author)]
+            .into_iter()
+            .filter(|(_, f)| f.clipped)
+            .map(|(key, f)| (key.to_owned(), f.value.clone()))
     }
     pub fn draw(&self, cx: &mut DrawCx, area: Rect, align: HAlign) {
-        cx.paragraph(&self.title, self.title_style, Rect { h: self.title_h, ..area }, align);
-        let mut y = area.y + self.title_h;
-        if self.subtitle_h > 0 {
-            y += self.subtitle_gap;
-            let lines = (self.subtitle_h as f32 / self.subtitle_style.line_height()).round().max(1.) as usize;
-            cx.text.draw_lines(
-                cx.canvas,
-                &self.subtitle,
-                self.subtitle_style,
-                Rect::new(area.x, y, area.w, self.subtitle_h),
-                align,
-                lines,
-            );
-            y += self.subtitle_h;
-        }
-        if self.author_h > 0 {
-            cx.line(
-                &self.author,
-                self.author_style,
-                Rect::new(area.x, y + cx.theme.px(3.), area.w, self.author_h),
-                align,
-            );
-            if !self.series.is_empty() {
-                cx.line(
-                    &self.series,
-                    self.author_style,
-                    Rect::new(area.x, y + cx.theme.px(3.) + self.author_h, area.w, self.author_h),
-                    align,
-                );
-            }
-        }
+        self.title.draw(cx, area, align);
+        let y = area.y + self.title.h + self.subtitle_gap;
+        self.subtitle.draw(cx, Rect { y, ..area }, align);
+        self.credits.draw(cx, Rect { y: y + self.subtitle.h + self.credit_gap, ..area }, align);
     }
 }

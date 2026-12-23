@@ -6,12 +6,12 @@ use crate::ui::widget::DrawCx;
 use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 
-pub(super) fn title(book: &Book) -> Cow<'_, str> {
+pub(crate) fn title(book: &Book) -> Cow<'_, str> {
     let title = book.metadata.title.trim();
     if title.is_empty() { book.path.file_stem().unwrap_or_default().to_string_lossy() } else { Cow::Borrowed(title) }
 }
 
-fn authors(book: &Book) -> Cow<'_, str> {
+pub(super) fn authors(book: &Book) -> Cow<'_, str> {
     let m = &book.metadata;
     let names = m.authors.trim();
     if !names.is_empty() || m.creators.is_empty() {
@@ -20,20 +20,20 @@ fn authors(book: &Book) -> Cow<'_, str> {
     Cow::Owned(m.creators.iter().map(|c| c.name.trim()).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", "))
 }
 
-pub(super) struct Caption<'a> {
+pub(crate) struct Caption<'a> {
     pub(super) author: Cow<'a, str>,
     series: &'a str,
     number: String,
 }
 
 impl<'a> Caption<'a> {
-    pub(super) fn for_line(book: &'a Book, text: &mut TextRenderer, style: TextStyle, width: i32) -> Self {
+    pub(crate) fn for_line(book: &'a Book, text: &mut TextRenderer, style: TextStyle, width: i32) -> Self {
         let title = &book.metadata.title;
         let visible = if title.contains('(') && text.width(title, style) <= width as f32 { title.as_str() } else { "" };
         Self::new(book, visible)
     }
 
-    pub(super) fn new(book: &'a Book, visible_title: &str) -> Self {
+    pub(crate) fn new(book: &'a Book, visible_title: &str) -> Self {
         let m = &book.metadata;
         let mut series = m.series.trim();
         let mut number = if series.is_empty() { String::new() } else { series_number(&m.series_index) };
@@ -49,6 +49,12 @@ impl<'a> Caption<'a> {
             number.clear();
         }
         Self { author: authors(book), series, number }
+    }
+
+    pub(super) fn without_series(mut self) -> Self {
+        self.series = "";
+        self.number.clear();
+        self
     }
 
     pub(super) fn with_badge(mut self) -> Self {
@@ -96,45 +102,146 @@ impl<'a> Caption<'a> {
         format!("{}{separator}{}{suffix}", isolate_bidi(&author), isolate_bidi(&series))
     }
 
-    pub(super) fn draw(
-        mut self,
+    pub(super) fn full_byline(&self) -> String {
+        if self.series.is_empty() {
+            return self.author.to_string();
+        }
+        let mut result = String::new();
+        if !self.author.is_empty() {
+            result.push_str(&isolate_bidi(&self.author));
+            result.push_str(" · ");
+        }
+        result.push_str(&isolate_bidi(self.series));
+        if !self.number.is_empty() {
+            result.push_str(" · Book ");
+            result.push_str(&isolate_bidi(&self.number));
+        }
+        result
+    }
+    fn series_text(&self) -> String {
+        if self.number.is_empty() {
+            self.series.to_owned()
+        } else {
+            format!("{}\u{a0}·\u{a0}{}", isolate_bidi(self.series), isolate_bidi(&self.number))
+        }
+    }
+
+    // Reserve one line per present credit before growing the title.
+    pub(crate) fn count(&self) -> i32 {
+        i32::from(self.has_series()) + i32::from(!self.author.is_empty())
+    }
+
+    pub(crate) fn credits(mut self, text: &mut TextRenderer, style: TextStyle, width: i32, room: i32) -> Credits {
+        let line = style.line_height() as i32;
+        if self.has_both() && room + 1 < line * 2 {
+            let style = fit_inline(text, &format!("{} · {}", self.author, self.series_text()), style, width);
+            let value = self.byline(text, style, width, true);
+            return Credits {
+                author: Field::single(value, style, room),
+                series: Field::single(String::new(), style, 0),
+            };
+        }
+        let author_room = room - if self.has_series() { line } else { 0 };
+        let author = Field::fit(text, std::mem::take(&mut self.author).into_owned(), style, width, author_room);
+        let remaining = room - author.h;
+        let mut series = Field::fit(text, self.series_text(), style, width, remaining);
+        if series.clipped && !self.number.is_empty() {
+            // Refit the last visible line with its volume reserved.
+            let start = if series.lines > 1 {
+                text.line_starts(self.series, series.style, width).get(series.lines - 1).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let prefix = &self.series[..start];
+            self.series = &self.series[start..];
+            let tail = self.byline(text, series.style, width, true);
+            series.value = if prefix.is_empty() { tail } else { format!("{}\n{tail}", prefix.trim_end()) };
+        }
+        Credits { author, series }
+    }
+
+    // Grid captions start on the same baseline. Other hosts can centre the whole block.
+    pub(crate) fn draw(
+        self,
         cx: &mut DrawCx,
         area: Rect,
         title: &str,
         heading: TextStyle,
         meta: TextStyle,
-        search: bool,
+        centered: Option<HAlign>,
     ) {
-        let t = cx.theme;
-        let three_lines = area.h >= t.px(27.);
-        let split = self.has_both() && three_lines;
-        let heading_h = if search && !split {
-            t.px(24.).min(area.h * 2 / 3)
-        } else if three_lines {
-            (area.h + 2) / 3
-        } else {
-            area.h / 2
-        };
-        let first = Rect { h: heading_h, ..area };
-        if search && !split {
-            cx.paragraph(title, heading.leading(1.2), first, HAlign::Left);
-        } else {
-            cx.line(title, heading, first, HAlign::Left);
+        let natural = heading.line_height() + self.count() as f32 * meta.line_height();
+        let ratio = (area.h as f32 / natural).clamp(0.88, 1.);
+        let heading = heading.size(heading.size * ratio);
+        let meta = meta.size(meta.size * ratio);
+        let line = meta.line_height() as i32;
+        let reserve = (self.count() * line).min((area.h - heading.line_height() as i32).max(0));
+        let first = Field::fit(cx.text, title.to_owned(), heading, area.w, area.h - reserve);
+        let credits = self.credits(cx.text, meta, area.w, area.h - first.h);
+        let y = if centered.is_some() { area.y + (area.h - first.h - credits.height()) / 2 } else { area.y };
+        let align = centered.unwrap_or(HAlign::Left);
+        first.draw(cx, Rect { y, ..area }, align);
+        credits.draw(cx, Rect { y: y + first.h, ..area }, align);
+    }
+}
+
+pub(crate) fn fit_inline(text: &mut TextRenderer, value: &str, style: TextStyle, width: i32) -> TextStyle {
+    let measured = text.width(value, style);
+    if measured <= width as f32 || measured == 0. {
+        return style;
+    }
+    style.size(style.size * ((width as f32 - 1.) / measured).clamp(0.88, 1.))
+}
+
+/// Fit whole shaped lines, trying one smaller size only if wrapping is insufficient.
+pub(crate) struct Field {
+    pub value: String,
+    pub style: TextStyle,
+    pub lines: usize,
+    pub h: i32,
+    pub clipped: bool,
+}
+impl Field {
+    fn single(value: String, style: TextStyle, room: i32) -> Self {
+        let h = if value.is_empty() { 0 } else { room.clamp(0, style.line_height() as i32) };
+        Self { value, style, lines: 1, h, clipped: false }
+    }
+
+    pub fn fit(text: &mut TextRenderer, value: String, mut style: TextStyle, width: i32, room: i32) -> Self {
+        if value.is_empty() || room <= 0 {
+            let mut field = Self::single(value, style, room);
+            field.clipped = !field.value.is_empty();
+            return field;
         }
-        let mut rest = Rect { y: first.bottom(), h: area.h - first.h, ..area };
-        if three_lines && (!search || split) {
-            let row = Rect { h: rest.h / 2, ..rest };
-            if split {
-                cx.line(&self.author, meta, row, HAlign::Left);
-                self.author = Cow::Borrowed("");
-                rest.y += row.h;
-                rest.h -= row.h;
-            } else {
-                rest = row;
-            }
+        let measure = |text: &mut TextRenderer, style| text.measure(&value, style, Some(width as f32)).1.ceil() as i32;
+        let mut need = measure(text, style);
+        if need > room {
+            style = style.size((style.size * 0.88).max(12_f32.min(style.size)));
+            need = measure(text, style);
         }
-        let line = self.byline(cx.text, meta, rest.w, true);
-        cx.line(&line, meta, rest, HAlign::Left);
+        let line = style.line_height().max(1.) as i32;
+        let lines = (room.min(need) / line).max(1) as usize;
+        let h = (lines as i32 * line).min(room);
+        Self { value, style, lines, h, clipped: need > h }
+    }
+
+    pub fn draw(&self, cx: &mut DrawCx, r: Rect, align: HAlign) {
+        if self.h > 0 {
+            cx.text.draw_lines(cx.canvas, &self.value, self.style, Rect { h: self.h, ..r }, align, self.lines);
+        }
+    }
+}
+pub(crate) struct Credits {
+    pub author: Field,
+    pub series: Field,
+}
+impl Credits {
+    pub fn height(&self) -> i32 {
+        self.author.h + self.series.h
+    }
+    pub fn draw(&self, cx: &mut DrawCx, r: Rect, align: HAlign) {
+        self.author.draw(cx, r, align);
+        self.series.draw(cx, Rect { y: r.y + self.author.h, ..r }, align);
     }
 }
 
@@ -186,6 +293,21 @@ mod tests {
         assert_eq!(authors(&b), "An, V., Lê Y");
         b.metadata.authors = "An, V. & Lê Y".into();
         assert_eq!(authors(&b), "An, V. & Lê Y");
+    }
+
+    #[test]
+    fn credits_wrap_before_clipping_and_keep_a_fractional_volume() {
+        let mut b = book(2);
+        b.metadata.authors = "Nguyễn Minh An, Trần Thu Hà".into();
+        b.metadata.series = "Hành trình đến những vùng đất chưa được đặt tên".into();
+        b.metadata.series_index = "02.50".into();
+        let mut text = TextRenderer::new();
+        let style = Theme::for_dpi(167).caption.size(18.).leading(1.3);
+        let fit = Caption::new(&b, "").credits(&mut text, style, 304, 130);
+        assert!(!fit.author.clipped && !fit.series.clipped);
+        assert!(fit.series.lines > 1 && fit.series.value.ends_with("2.5"));
+        let compact = Caption::new(&b, "").credits(&mut text, style, 130, 48);
+        assert!(compact.series.value.ends_with("2.5") && compact.height() <= 48);
     }
 
     #[test]

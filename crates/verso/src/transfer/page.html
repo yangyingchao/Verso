@@ -132,7 +132,7 @@ details.group[open] summary::before { content: "▾"; }
 }
 .book-info { flex: 1 1 16rem; min-width: 0; }
 .book-title { font-weight: 500; word-break: break-word; }
-.book-author { color: var(--ink2); }
+.book-author { display: block; color: var(--ink2); overflow-wrap: anywhere; }
 .book-meta {
   display: flex; align-items: center; gap: .75rem; color: var(--ink2); font-size: .88rem; white-space: nowrap;
 }
@@ -863,6 +863,23 @@ function fold(text) {
     .normalize("NFC");
 }
 
+function bookInfo(book) {
+  const info = document.createElement("div");
+  info.className = "book-info";
+  const title = document.createElement("span");
+  title.className = "book-title";
+  title.textContent = book.title || book.filename;
+  info.appendChild(title);
+  for (const value of [book.author, book.series_label || book.series]) {
+    if (!value) continue;
+    const credit = document.createElement("bdi");
+    credit.className = "book-author";
+    credit.textContent = value;
+    info.appendChild(credit);
+  }
+  return info;
+}
+
 function matchesQuery(book, foldedQuery) {
   return [book.title, book.author, book.series, book.filename, book.group]
     .some((field) => fold(field || "").includes(foldedQuery));
@@ -928,18 +945,7 @@ function renderBooks() {
       const li = document.createElement("li");
       li.className = "book-row";
 
-      const info = document.createElement("div");
-      info.className = "book-info";
-      const title = document.createElement("span");
-      title.className = "book-title";
-      title.textContent = b.title || b.filename;
-      info.appendChild(title);
-      if (b.author) {
-        const author = document.createElement("span");
-        author.className = "book-author";
-        author.textContent = " — " + b.author;
-        info.appendChild(author);
-      }
+      const info = bookInfo(b);
 
       const meta = document.createElement("div");
       meta.className = "book-meta";
@@ -1008,18 +1014,7 @@ function renderHighlights() {
     const li = document.createElement("li");
     li.className = "book-row";
 
-    const info = document.createElement("div");
-    info.className = "book-info";
-    const title = document.createElement("span");
-    title.className = "book-title";
-    title.textContent = b.title || b.filename;
-    info.appendChild(title);
-    if (b.author) {
-      const author = document.createElement("span");
-      author.className = "book-author";
-      author.textContent = " — " + b.author;
-      info.appendChild(author);
-    }
+    const info = bookInfo(b);
 
     const meta = document.createElement("div");
     meta.className = "book-meta";

@@ -117,9 +117,16 @@ pub(super) fn cover_title_style(text: &mut crate::gfx::TextRenderer, title: &str
     style
 }
 
-pub(super) fn draw_cover(cx: &mut DrawCx, book: &Book, rect: Rect, store: &Store, cache: &mut Thumbnails, badge: bool) {
+pub(super) fn draw_cover(
+    cx: &mut DrawCx,
+    book: &Book,
+    rect: Rect,
+    store: &Store,
+    cache: &mut Thumbnails,
+    badges: Badges,
+) {
     let fit = if cache.home { Fit::Cover } else { Fit::Contain };
-    draw_slot(cx, book, rect, fit, store, cache, badge);
+    draw_slot(cx, book, rect, fit, store, cache, badges);
 }
 pub(super) fn draw_cover_fit(
     cx: &mut DrawCx,
@@ -129,10 +136,24 @@ pub(super) fn draw_cover_fit(
     store: &Store,
     cache: &mut Thumbnails,
 ) {
-    draw_slot(cx, book, rect, fit, store, cache, false);
+    draw_slot(cx, book, rect, fit, store, cache, Badges::default());
 }
 
-fn draw_slot(cx: &mut DrawCx, book: &Book, rect: Rect, fit: Fit, store: &Store, cache: &mut Thumbnails, badge: bool) {
+#[derive(Default)]
+pub(super) struct Badges {
+    pub top: bool,
+    pub bottom: bool,
+}
+
+fn draw_slot(
+    cx: &mut DrawCx,
+    book: &Book,
+    rect: Rect,
+    fit: Fit,
+    store: &Store,
+    cache: &mut Thumbnails,
+    badges: Badges,
+) {
     if let Some(cover) = cache.load(store, book, rect.w, rect.h, fit) {
         cover.blit(cx.canvas, rect);
         cx.canvas.stroke_rounded_rect(rect, 0.0, cover_outline(cx.theme) as f32, INK);
@@ -141,15 +162,22 @@ fn draw_slot(cx: &mut DrawCx, book: &Book, rect: Rect, fit: Fit, store: &Store, 
     let t = cx.theme;
     cx.canvas.stroke_rounded_rect(rect, t.radius, t.border as f32, INK);
     let inset = t.mm(2.0).min(rect.w / 12);
-    let top = if badge { (t.mm(5.) + 2 * t.border).max(rect.h / 8) } else { rect.h / 8 };
-    let title = Rect::new(rect.x + inset, rect.y + top, rect.w - 2 * inset, rect.h * 3 / 5 - (top - rect.h / 8));
-    let style = cover_title_style(cx.text, &book.metadata.title, title.w, t);
-    cx.paragraph(&book.metadata.title, style, title, HAlign::Center);
-    cx.hline(rect.y + rect.h * 3 / 4, rect.x + rect.w * 2 / 5, rect.x + rect.w * 3 / 5, t.hairline, INK);
-    cx.line(
-        &book.metadata.authors,
-        t.caption.gray(INK2),
-        Rect::new(rect.x + inset, rect.bottom() - rect.h / 6, rect.w - 2 * inset, rect.h / 8),
-        HAlign::Center,
-    );
+    let top = if badges.top { (t.mm(5.4) + 2 * t.border).max(rect.h / 10) } else { rect.h / 10 };
+    let bottom = if badges.bottom { t.px(24.).max(t.mm(5.)) } else { rect.h / 18 };
+    let inner = Rect::new(rect.x + inset, rect.y + top, rect.w - 2 * inset, rect.h - top - bottom);
+    let title = super::captions::title(book);
+    let author = super::captions::authors(book);
+    let gap = t.mm(1.).min(inner.h / 10);
+    let style = cover_title_style(cx.text, &title, inner.w, t).leading(1.18);
+    let author_style = t.caption.gray(INK2).leading(1.2);
+    let author_room =
+        (inner.h - style.line_height() as i32 - 2 * gap).min((inner.h / 3).max(author_style.line_height() as i32));
+    let by = super::captions::Field::fit(cx.text, author.into_owned(), author_style, inner.w, author_room);
+    let room = inner.h - by.h - if by.h > 0 { 2 * gap } else { 0 };
+    let heading = super::captions::Field::fit(cx.text, title.into_owned(), style, inner.w, room);
+    heading.draw(cx, Rect { y: inner.y + (room - heading.h) / 2, ..inner }, HAlign::Center);
+    if by.h > 0 {
+        cx.hline(inner.y + room + gap, rect.x + rect.w * 2 / 5, rect.x + rect.w * 3 / 5, t.hairline, INK);
+        by.draw(cx, Rect { y: inner.bottom() - by.h, ..inner }, HAlign::Center);
+    }
 }

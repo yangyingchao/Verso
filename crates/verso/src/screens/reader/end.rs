@@ -4,6 +4,7 @@
 use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, TextRenderer, TextStyle, Weight};
 use crate::library::{Book, collections::LibraryDestination, covers::CoverImage, finished, worker::FinishedReply};
+use crate::screens::books::captions::{self, Caption};
 use crate::ui::gesture::Gesture;
 use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{INK, PAPER, RULE, SECONDARY, Theme, TypeRole};
@@ -36,7 +37,6 @@ pub(super) struct EndSheet {
     cards: Vec<Button>,
     shortcuts: Vec<(LibraryDestination, Button)>,
     summary: Rect,
-    titles: Vec<Rect>,
     read_next: Rect,
     message: Rect,
     footer: Rect,
@@ -87,7 +87,6 @@ impl EndSheet {
             home: Button::control("Home", ButtonKind::Primary),
             shortcuts,
             summary: Rect::default(),
-            titles: Vec::new(),
             read_next: Rect::default(),
             message: Rect::default(),
             footer: Rect::default(),
@@ -113,17 +112,34 @@ impl EndSheet {
         let height = text.as_deref_mut().map_or(t.px(20.), |text| {
             text.measure(&self.current.metadata.title, self.title_style(true), Some(title_w as f32)).1.ceil() as i32
         });
-        let metadata = if self.current.metadata.authors.is_empty() && self.number(&self.current).is_none() {
-            0
+        let metadata = Caption::new(&self.current, "").count() * t.px(15.);
+        // A landscape pair shares the remaining height with the summary.
+        let stacked = wide && self.books.len() == 2;
+        let summary_h = (height + metadata).clamp(t.px(60.), t.px(if stacked { 66. } else { 112. }));
+        let card_h = if wide {
+            t.px(if stacked { 54. } else { 74. })
         } else {
-            t.px(19.)
+            // Narrow portrait cards can wrap both credits. Keep short books compact.
+            let width = if self.books.len() == 1 { content } else { (content - t.px(12.)) / 2 } - t.px(44.);
+            let mut height = t.px(54.);
+            if let Some(text) = text.as_deref_mut() {
+                for book in &self.books {
+                    let title =
+                        text.measure(&captions::title(book), self.title_style(false), Some(width as f32)).1.ceil()
+                            as i32;
+                    let credits = Caption::new(book, "").credits(
+                        text,
+                        t.caption.size(t.px_f32(11.)).leading(1.24),
+                        width,
+                        t.px(56.),
+                    );
+                    height = height.max(title.min(t.px(32.)) + credits.height());
+                }
+            }
+            height
         };
-        let summary_h = t.px(60.).max(height + metadata);
-        let cards_h = if self.books.is_empty() {
-            0
-        } else {
-            t.px(22. + if wide { self.books.len() as f32 * 54. + (self.books.len() - 1) as f32 * 8. } else { 54. })
-        };
+        let cards_h =
+            if self.books.is_empty() { 0 } else { t.px(22.) + if stacked { card_h * 2 + t.px(8.) } else { card_h } };
         let message_h = if self.books.is_empty() {
             let message = if self.all_finished {
                 "You've finished every book in your library!"
@@ -148,8 +164,6 @@ impl EndSheet {
             + message_h
             + shortcut_h
             + t.px(52.);
-        // Genuine oversized metadata is clipped to the screen and exposed in the
-        // native capture; font size and the footer never shrink to conceal it.
         let sheet = Sheet::docked(desired.min(self.screen.h), self.screen, ReferenceViewport::new(self.screen), true)
             .expect("bounded Finished shell");
         if sheet.rect() != self.sheet.rect() {
@@ -158,18 +172,16 @@ impl EndSheet {
         let p = self.sheet.rect();
         self.summary = Rect::new(p.x + t.px(16.), p.y + t.px(42.), content, summary_h);
         self.read_next = Rect::new(self.summary.x, self.summary.bottom() + t.px(8.), content, t.px(16.));
-        self.titles.clear();
         let count = self.cards.len();
         for (i, b) in self.cards.iter_mut().enumerate() {
             let w = if wide || count == 1 { content } else { (content - t.px(12.)) / 2 };
             let r = Rect::new(
                 self.summary.x + if wide { 0 } else { i as i32 * (w + t.px(12.)) },
-                self.read_next.bottom() + t.px(6.) + if wide { i as i32 * t.px(62.) } else { 0 },
+                self.read_next.bottom() + t.px(6.) + if wide { i as i32 * (card_h + t.px(8.)) } else { 0 },
                 w,
-                t.px(54.),
+                card_h,
             );
             b.place(r, t);
-            self.titles.push(Rect::new(r.x + t.px(44.), r.y, r.w - t.px(44.), t.px(32.)));
         }
         self.message = Rect::new(self.summary.x, self.summary.bottom() + t.px(8.) + cards_h, content, message_h);
         self.footer = Rect::new(p.x, p.bottom() - t.px(52.), p.w, t.px(52.));
@@ -192,19 +204,22 @@ impl EndSheet {
         .then(|| finished::index(book))
         .flatten()
     }
-    fn secondary(&self, cx: &mut DrawCx, book: &Book, r: Rect, completed: bool) {
-        let style =
-            self.theme.text(TypeRole::Body).size(self.theme.px_f32(if completed { 12. } else { 11. })).gray(SECONDARY);
-        let author = &book.metadata.authors;
-        let suffix = self
-            .number(book)
-            .map(|i| format!("{}Book {i}", if author.is_empty() { "" } else { " · " }))
-            .unwrap_or_default();
-        let sw = cx.text.width(&suffix, style).ceil() as i32;
-        let aw = cx.text.width(author, style).ceil() as i32;
-        let used = aw.min((r.w - sw).max(0));
-        cx.line(author, style, Rect { w: used, ..r }, HAlign::Left);
-        cx.line(&suffix, style, Rect { x: r.x + used, w: sw, ..r }, HAlign::Left);
+    fn draw_identity(&self, cx: &mut DrawCx, book: &Book, area: Rect, completed: bool) {
+        let meta = self
+            .theme
+            .text(TypeRole::Body)
+            .size(self.theme.px_f32(if completed { 12. } else { 11. }))
+            .leading(1.21)
+            .gray(SECONDARY);
+        let heading = self.title_style(completed);
+        Caption::for_line(book, cx.text, heading, area.w).draw(
+            cx,
+            area,
+            &captions::title(book),
+            heading,
+            meta,
+            (completed || self.screen.w > self.screen.h || self.books.len() == 1).then_some(HAlign::Left),
+        );
     }
     fn draw_cover(&self, cx: &mut DrawCx, book: &Book, image: Option<&CoverImage>, r: Rect) {
         if let Some(image) = image {
@@ -297,17 +312,7 @@ impl EndSheet {
             Rect { w: t.px(40.), h: t.px(60.), ..self.summary },
         );
         let r = Rect::new(self.summary.x + t.px(52.), self.summary.y, self.summary.w - t.px(52.), self.summary.h);
-        let height =
-            c.text.measure(&self.current.metadata.title, self.title_style(true), Some(r.w as f32)).1.ceil() as i32;
-        let block_h = height
-            + if self.current.metadata.authors.is_empty() && self.number(&self.current).is_none() {
-                0
-            } else {
-                t.px(19.)
-            };
-        let y = r.y + (r.h - block_h).max(0) / 2;
-        c.paragraph(&self.current.metadata.title, self.title_style(true), Rect { y, h: height, ..r }, HAlign::Left);
-        self.secondary(&mut c, &self.current, Rect { y: y + height + t.px(4.), h: t.px(15.), ..r }, true);
+        self.draw_identity(&mut c, &self.current, r, true);
         if !self.books.is_empty() {
             c.line(
                 if self.incomplete { "Read next · Partial results" } else { "Read next" },
@@ -321,20 +326,19 @@ impl EndSheet {
                 if card.is_pressed() {
                     c.fill(r, crate::ui::theme::ROW);
                 }
-                self.draw_cover(&mut c, book, self.covers.get(i).and_then(Option::as_ref), Rect { w: t.px(36.), ..r });
-                let title = self.titles[i];
-                let h = (c.text.measure(&book.metadata.title, self.title_style(false), Some(title.w as f32)).1.ceil()
-                    as i32)
-                    .min(t.px(32.));
-                c.text.draw_lines(
-                    c.canvas,
-                    &book.metadata.title,
-                    self.title_style(false),
-                    Rect { h, ..title },
-                    HAlign::Left,
-                    2,
-                );
-                self.secondary(&mut c, book, Rect { y: title.y + h + t.px(2.), h: t.px(14.), ..title }, false);
+                let cover = Rect {
+                    w: t.px(36.),
+                    h: t.px(54.),
+                    y: if self.screen.w <= self.screen.h && self.books.len() == 2 {
+                        r.y
+                    } else {
+                        r.center().y - t.px(27.)
+                    },
+                    ..r
+                };
+                self.draw_cover(&mut c, book, self.covers.get(i).and_then(Option::as_ref), cover);
+                let area = Rect { x: r.x + t.px(44.), w: r.w - t.px(44.), ..r };
+                self.draw_identity(&mut c, book, area, false);
             }
         }
         if self.message.h > 0 {
@@ -434,6 +438,7 @@ mod tests {
                 let mut text = TextRenderer::new();
                 let mut icons = crate::gfx::IconRenderer::default();
                 s.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &s.theme.clone(), &mut vec![]));
+                assert!(s.cards.iter().all(|card|card.rect().bottom()<=s.shortcuts.first().map_or(s.footer.y,|(_,b)|b.rect().y)));
                 assert_eq!(s.cards.len(), count);
                 assert_eq!(s.shortcuts.len(), if count == 0 { 0 } else { 3 });
                 assert_eq!(s.number(&current), if count == 0 { None } else { Some(1) });
