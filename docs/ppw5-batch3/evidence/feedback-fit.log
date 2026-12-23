@@ -1,8 +1,0 @@
-   Compiling verso v0.4.0 (/Users/thienel/hhnthienn/dev/linhtinh/verso-project/Verso/crates/verso)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.71s
-     Running unittests src/main.rs (target/debug/build/verso/f78bd01a7f4dbe9e/out/verso-f78bd01a7f4dbe9e)
-
-running 1 test
-test screens::setup::tests::supported_fonts_fit_setup_actions_and_turning_guidance_in_both_orientations ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2031 filtered out; finished in 0.04s

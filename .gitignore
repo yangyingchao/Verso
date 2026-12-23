@@ -10,3 +10,8 @@
 /.ignore
 /.zed/
 __pycache__/
+
+# Local tools and device captures. Keep reusable fixtures in scripts/fixtures.
+/.gitnexusignore
+/kindle-diagnostics.txt
+/docs/ppw5-*/**/evidence/

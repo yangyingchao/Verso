@@ -1,9 +1,0 @@
-{
-  "canonical_ids": 166,
-  "unique_ids": 166,
-  "immutable_feedback_records": 292,
-  "unchanged_design_files": {
-    "src/catalog.ts": "973179315eb353b9d12614720f6f6b06b1526dd99df1b5d291e7efef7b3a8385",
-    "artifacts/i4f/ledger-index.json": "420ac237d6e0e1ae21031773296e32ea5df3cb8663c2ff49a02b836ca6574e88"
-  }
-}

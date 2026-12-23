@@ -1,9 +1,0 @@
-TMPDIR=/private/tmp cargo test --locked -p verso screens::reader::page_layout::tests -- --test-threads=1
-TMPDIR=/private/tmp cargo clippy --locked -p verso --all-targets -- -D warnings
-TMPDIR=/private/tmp cargo build --locked -p verso
-cargo fmt --all -- --check
-python3 -m py_compile scripts/verify-ppw5-b4-margins.py scripts/compare-ppw5-b4-margins.py
-python3 scripts/verify-ppw5-b4-margins.py --phase before --binary /private/tmp/ppw5-b4-margins-baseline
-python3.14 scripts/verify-ppw5-b4-margins.py --phase after --binary /private/tmp/ppw5-b4-margins-candidate
-python3.14 scripts/compare-ppw5-b4-margins.py
-git diff --check

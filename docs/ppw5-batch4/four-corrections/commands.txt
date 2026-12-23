@@ -1,9 +1,0 @@
-TMPDIR=/private/tmp cargo test --locked -p verso -- --test-threads=1 screens::books::tests::batch4 screens::books::tests::home screens::books::tests::browsing screens::reader::page_layout::tests screens::top_drawer::tests::placing screens::top_drawer::tests::tiles screens::settings::display::tests screens::settings::layout::tests screens::settings::screen::tests::b3 screens::settings::screen::tests::batch2 screens::settings::shell::batch2_tests ui::widgets::popup_menu::batch2_tests ui::widgets::popup_menu::batch4_tests screens::settings::interface::tests::correction folder_browser_arrows frozen_editor_returns_newlines transfer_reentry_reuses_existing_session_owner grouped_transfer_required_save_failure
-TMPDIR=/private/tmp cargo clippy --locked -p verso --all-targets -- -D warnings
-TMPDIR=/private/tmp cargo build --locked -p verso
-cargo fmt --all -- --check
-python3 -m py_compile scripts/verify-ppw5-b4-four.py scripts/compare-ppw5-b4-four.py
-git diff --check
-python3 scripts/verify-ppw5-b4-four.py --phase before --binary /private/tmp/ppw5-b4-four-baseline
-python3 scripts/verify-ppw5-b4-four.py --phase after --binary /private/tmp/ppw5-b4-four-candidate
-python3.14 scripts/compare-ppw5-b4-four.py --frames docs/ppw5-batch4/four-corrections/evidence

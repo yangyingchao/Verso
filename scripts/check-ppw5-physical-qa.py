@@ -1,6 +1,6 @@
 from pathlib import Path
 import json,struct
-out=Path('docs/ppw5-physical-qa/evidence')
+out=Path(__file__).resolve().parents[1] / 'target/ppw5-qa/evidence'
 def state(name,phase='after'):return json.loads((out/phase/(name+'.state.json')).read_text())
 def inside(r,w,h):return min(r)>=0 and r[0]+r[2]<=w and r[1]+r[3]<=h
 def overlaps(a,b):return a[0]<b[0]+b[2]and a[0]+a[2]>b[0]and a[1]<b[1]+b[3]and a[1]+a[3]>b[1]

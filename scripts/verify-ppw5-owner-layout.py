@@ -2,7 +2,7 @@
 """Native PW5 captures for the bounded owner layout corrections."""
 import hashlib,json,pathlib,shutil,subprocess
 import sim
-out=pathlib.Path('docs/ppw5-physical-qa/layout-corrections/evidence/after')
+out=sim.ROOT / 'target/ppw5-qa/layout/after'
 out.mkdir(parents=True,exist_ok=True)
 work=pathlib.Path('/private/tmp/ppw5-owner-layout')
 root=work/'storage';books=root/'documents'

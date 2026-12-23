@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 import sys,json,pathlib,hashlib,subprocess
 import sim
-phase=sys.argv[1];out=pathlib.Path(sys.argv[2]if len(sys.argv)>2 else 'docs/ppw5-physical-qa/layout-corrections/packing')/phase;out.mkdir(parents=True,exist_ok=True)
+phase = sys.argv[1]
+base = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else sim.ROOT / 'target/ppw5-qa/packing'
+out = base / phase
+out.mkdir(parents=True, exist_ok=True)
 work=pathlib.Path('/private/tmp/ppw5-packing');records=[]
 for n in [1,8]:
  roots=[work/f'Library {i}'for i in range(n)]

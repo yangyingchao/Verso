@@ -1,8 +1,0 @@
-{
-  "case1_pixel_identical": true,
-  "bounds_uniform_and_nonoverlapping": true,
-  "minimum_native_target_px": 151,
-  "row_height_design_cap_px": 64,
-  "host_binary_sha256": "7527cadd25136066ea962999e4c7c6899ab554a5fb0c8ce2ae481b402e239ac4",
-  "parent": "304142af791b17bbdff882cc85f3dd687ff8480c"
-}

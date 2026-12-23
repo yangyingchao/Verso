@@ -9,7 +9,7 @@ p.add_argument('--only',default='')
 a=p.parse_args()
 only=a.only.split(',')if a.only else []
 sim.VERSO=a.binary.resolve()
-out=pathlib.Path('docs/ppw5-physical-qa/evidence')/a.phase
+out=sim.ROOT / 'target/ppw5-qa/evidence' / a.phase
 out.mkdir(parents=True,exist_ok=True)
 root=pathlib.Path('/private/tmp/verso-physical-qa/storage')
 books=root/'documents'

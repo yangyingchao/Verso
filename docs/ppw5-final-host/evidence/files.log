@@ -1,6 +1,0 @@
-
-running 2 tests
-test transfer::files::tests::managed_sources_sidecars_aliases_and_ancestors_are_refused_before_publication ... ok
-test transfer::files::tests::streamed_overwrite_cannot_inherit_replaced_target_or_lose_active_parent ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 2048 filtered out; finished in 0.19s

@@ -51,7 +51,7 @@ def crop(name, rect):
     x,y,w,h=rect
     return Image.open(out/(name+'.png')).convert('L').crop((x,y,x+w,y+h)).tobytes()
 cases={r['name']:r['state'] for r in records}
-reference=pathlib.Path('docs/ppw5-batch4/final-margins/evidence/after/default-side-portrait.png')
+reference=sim.ROOT / 'scripts/fixtures/page-layout-portrait.png'
 assert Image.open(reference).tobytes()==Image.open(out/'default-side-portrait.png').tobytes()
 checks['portrait_full_frame_pixel_identical_to_accepted_baseline']=True
 geometries=[cases[f'default-{c}-landscape']['margin_guide'] for c in ['top','bottom','side']]

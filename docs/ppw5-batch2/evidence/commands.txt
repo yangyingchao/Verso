@@ -1,8 +1,0 @@
-TMPDIR=/private/tmp cargo test --locked -p verso -- ui::widgets::pager ui::widgets::popup_menu ui::widgets::sheet ui::widgets::segmented ui::widgets::list screens::settings::shell screens::settings::screen screens::settings::layout screens::settings::interface screens::settings::library_management screens::reader::page_layout screens::reader::annotations::tests::finalized_notes_geometry screens::reader::annotations::tests::restored_picker screens::reader::annotations::tests::frozen_editor_returns screens::books::tests::fits screens::books::tests::home screens::books::tests::browsing screens::folders --nocapture
-cargo clippy --locked -p verso --all-targets -- -D warnings
-cargo build --locked -p verso
-cargo fmt --all --check
-git diff --check
-python3.14 scripts/verify-ppw5-batch2.py --phase before --binary /private/tmp/verso-ppw5-batch2-baseline
-python3.14 scripts/verify-ppw5-batch2.py --phase after
-python3.14 scripts/verify-ppw5-batch2.py --phase after --arrows-only

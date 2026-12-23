@@ -1,7 +1,0 @@
-
-running 3 tests
-test platform::storage::admission::format_tests::opaque_authority_blocks_legacy_admission_and_preserves_retry ... ok
-test screens::books::tests::lifecycle::weak_library_open_close_and_readd_keep_authority_with_pending_results ... ok
-test store::authority::physical_tests::reader_refuses_same_stamp_replacement_before_first_presented_write ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 2047 filtered out; finished in 0.81s

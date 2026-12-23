@@ -1,7 +1,0 @@
-TMPDIR=/private/tmp cargo test --locked -p verso screens::reader::page_layout::tests -- --test-threads=1
-TMPDIR=/private/tmp cargo clippy --locked -p verso --all-targets -- -D warnings
-TMPDIR=/private/tmp cargo build --locked -p verso
-cargo fmt --all -- --check
-python3 -m py_compile scripts/verify-ppw5-b4-shared.py
-python3.14 scripts/verify-ppw5-b4-shared.py --binary /private/tmp/ppw5-b4-shared-candidate
-git diff --check
