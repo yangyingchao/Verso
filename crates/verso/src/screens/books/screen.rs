@@ -309,14 +309,14 @@ impl Screen for Books {
                     let tile = folder_tile::Tile {
                         mode: self.folder_preview,
                         books: &picks,
-                        count: folder.count,
+                        count: (!self.selecting()).then_some(folder.count),
                         r,
                         cell,
                         name: &name,
                         subtitle: folder_subtitle(folder),
                         pressed,
                         // Like book covers: no Ui hint while selecting, so the
-                        // fast circular badge keeps its own mode.
+                        // checkbox keeps its own mode.
                         ui_hint: !pressed && self.selection.is_none(),
                     };
                     let front = folder_tile::draw_tile(cx, tile, &self.store, &mut self.thumbnails);
@@ -340,9 +340,10 @@ impl Screen for Books {
                 let cover = self.cover_rect(cell, t);
                 let cx = &mut cx.with_theme(&tile);
                 let t = cx.theme;
-                let badge = self.series_badges && (self.selection.is_none() || self.carrying());
+                let selecting = self.selecting();
+                let badge = self.series_badges && !selecting;
                 let number = library::series_badge(book).filter(|_| badge);
-                draw_cover(cx, book, cover, &self.store, &mut self.thumbnails, number.is_some());
+                draw_cover(cx, book, cover, &self.store, &mut self.thumbnails, number.is_some() || selecting);
                 if self.grid.pressed() == Some(i) {
                     cx.canvas.stroke_rounded_rect(cover, 0.0, (2 * t.border) as f32, INK);
                     cx.hint(cover, RefreshMode::Fast);
@@ -356,7 +357,9 @@ impl Screen for Books {
                     self.is_home().then(|| self.home.books.iter().find(|e| e.book.id == book.id)).flatten();
                 let finished = state.map_or_else(|| home_entry.is_some_and(|e| e.status.finished), |s| s.done());
                 let did_not_finish = state.is_some_and(|s| s.did_not_finish);
-                cover_draw::draw_library_state(cx, cover, state);
+                if !selecting {
+                    cover_draw::draw_library_state(cx, cover, state);
+                }
                 if home_entry.is_some_and(|e| e.is_pinned()) {
                     draw_pinned_badge(cx, cover);
                 }

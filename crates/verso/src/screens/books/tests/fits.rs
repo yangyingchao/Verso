@@ -148,7 +148,7 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
     let inset = t.mm(1.0);
     let badge_h = t.mm(4.0);
     // Right edge of the top-right number badge interior (away from any digit stroke center).
-    let sample = (cover0.right() - inset - 2, cover0.y + inset + badge_h / 2);
+    let sample = (cover0.right() - inset - t.border - 3, cover0.y + inset + badge_h / 2);
     let draw_px = |books: &mut Books| {
         let (mut canvas, mut text, mut icons) = renderers(1272, 1696);
         canvas.fill(PAPER);
@@ -156,11 +156,11 @@ fn number_badges_follow_the_setting_and_multiselect_and_search_header_expands() 
         canvas.gray_data()[sample.1 as usize * 1272 + sample.0 as usize]
     };
 
-    assert_eq!(draw_px(&mut books), INK_FILL, "number badge draws in Title sort");
+    assert_eq!(draw_px(&mut books), PAPER, "paper number badge draws in Title sort");
     let first_id = books.books[0].id.clone();
     let second_id = books.books[1].id.clone();
     with_cx(&t, screen, |cx| books.start_selection(Target::Book(first_id), cx));
-    assert_eq!(draw_px(&mut books), 0xcc, "number badge hides during multi-select");
+    assert_eq!(draw_px(&mut books), INK_FILL, "selected checkbox replaces number badge during multi-select");
     // Carrying hides the selection tick and shows the number badge again.
     let _ = second_id;
     books.selection.as_mut().unwrap().carrying = true;
@@ -404,6 +404,14 @@ fn library_book_tiles_dimensions_outlines_and_progress_bars() -> anyhow::Result<
     assert_eq!(px(c3.right() - 10, c3.bottom() + 2), crate::ui::theme::INK3, "re-reading remaining track");
     let (bx, by) = badge(c3);
     assert_eq!(px(bx, by), INK_FILL, "rereading uses a contrast-backed state badge with its real partial progress");
+    with_cx(&t, screen, |cx| books.start_selection(Target::Book(books.books[1].id.clone()), cx));
+    canvas.fill(PAPER);
+    books.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+    for cover in [c1, c3] {
+        let (x, y) = badge(cover);
+        assert_eq!(canvas.gray_data()[(y * 1272 + x) as usize], 0xcc, "selection hides both reading badges");
+    }
+    with_cx(&t, screen, |cx| books.end_selection(cx));
     // Dotted by length: dots start below the outline's gap, and the
     // unread book (length unknown) shows its full-width track.
     books.progress = progress::Look { style: ProgressStyle::Dotted, by_length: true };

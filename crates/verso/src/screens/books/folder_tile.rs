@@ -101,7 +101,7 @@ pub(super) fn covers(mode: FolderPreview, books: usize, r: Rect, t: &Theme) -> V
 pub(super) struct Tile<'a> {
     pub mode: FolderPreview,
     pub books: &'a [&'a Book],
-    pub count: usize,
+    pub count: Option<usize>,
     /// The preview or icon area, above the name.
     pub r: Rect,
     pub cell: Rect,
@@ -147,7 +147,7 @@ pub(super) fn draw_tile(cx: &mut DrawCx, tile: Tile, store: &Store, cache: &mut 
 }
 
 /// Drawn preview geometry: `bounds` for the refresh hint, `front` for the
-/// top-left selection badge (matching the cover that holds the count badge).
+/// top-right selection badge (matching the cover that holds the count badge).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Drawn {
     pub bounds: Rect,
@@ -161,7 +161,7 @@ pub(super) fn draw(
     cx: &mut DrawCx,
     mode: FolderPreview,
     books: &[&Book],
-    count: usize,
+    count: Option<usize>,
     r: Rect,
     store: &Store,
     cache: &mut Thumbnails,
@@ -191,7 +191,9 @@ pub(super) fn draw(
         let right = tab.right() as f32;
         cx.canvas.fill_polygon(&[(x, bottom), (x, y), (right, y), (right + slope, bottom)], INK);
     }
-    draw_badge(cx, count, layout.front);
+    if let Some(count) = count {
+        draw_badge(cx, count, layout.front);
+    }
     Some(Drawn { bounds: layout.bounds, front: layout.front })
 }
 
@@ -349,7 +351,7 @@ mod tests {
             &mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()),
             FolderPreview::Stack,
             &[&b],
-            1,
+            Some(1),
             r,
             &store,
             &mut cache,

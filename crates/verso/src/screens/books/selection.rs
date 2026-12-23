@@ -2,12 +2,11 @@
 use super::*;
 use crate::ui::theme::{INK_FILL, PAPER};
 
-/// Circular selection badge (`52 × 52` at 300 dpi, `12 px` inset) anchored to
-/// the top-left of `front` (book cover, folder front cover, or Icon tile).
+/// The checkbox is visual only. The entire cell remains the tap target.
 pub(super) fn badge_rect(front: Rect, t: &Theme) -> Rect {
     let size = t.mm(4.4);
     let inset = t.mm(1.0);
-    Rect::new(front.x + inset, front.y + inset, size, size)
+    Rect::new(front.right() - size - inset, front.y + inset, size, size)
 }
 
 pub(super) struct Selection {
@@ -192,6 +191,9 @@ impl Books {
             selection.items.insert(target);
         }
     }
+    pub(super) fn selecting(&self) -> bool {
+        self.selection.as_ref().is_some_and(|s| !s.carrying)
+    }
     /// The caption surface follows the existing selection identity, never carry or protected items.
     pub(super) fn selected_caption(&self, target: &Target) -> bool {
         self.selection.as_ref().is_some_and(|s| !s.carrying && s.items.contains(target))
@@ -209,15 +211,20 @@ impl Books {
             return;
         }
         let t = cx.theme;
-        let badge = badge_rect(front, t);
-        let r = badge.w as f32 / 2.0;
-        let (cx_f, cy_f) = (badge.x as f32 + r, badge.y as f32 + r);
-        if selection.items.contains(&target) {
-            cx.canvas.fill_circle(cx_f, cy_f, r, INK_FILL);
-            cx.icon(Icon::Check, badge, t.mm(2.5), PAPER);
+        let badge = if self.list() {
+            let size = t.mm(4.4);
+            Rect::new(cell.right() - size - t.mm(1.5), cell.center().y - size / 2, size, size)
         } else {
-            cx.canvas.fill_circle(cx_f, cy_f, r, PAPER);
-            cx.canvas.stroke_circle(cx_f, cy_f, r, t.border as f32, INK);
+            badge_rect(front, t)
+        };
+        let radius = t.mm(0.85) as f32;
+        let halo = 2 * t.border;
+        cx.canvas.fill_rounded_rect(badge.inset(-halo), radius + halo as f32, PAPER);
+        if selection.items.contains(&target) {
+            cx.canvas.fill_rounded_rect(badge, radius, INK_FILL);
+            cx.icon(Icon::Check, badge, t.mm(3.), PAPER);
+        } else {
+            cx.canvas.stroke_rounded_rect(badge, radius, t.border as f32, INK);
         }
     }
     pub(super) fn selection_controls(&mut self, g: &Gesture, cx: &mut EventCx) -> bool {

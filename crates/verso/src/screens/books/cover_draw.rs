@@ -64,23 +64,19 @@ pub(super) fn draw_pinned_badge(cx: &mut DrawCx, cover: Rect) {
     cx.icon(Icon::Pin, badge, t.mm(2.4), PAPER);
 }
 
-/// A series number in a rounded ink label at the cover's top-right, clear
+/// A series number in a bordered paper label at the cover's top-right, clear
 /// of the finished badge (bottom-right) and hidden during multi-select.
 pub(super) fn draw_number_badge(cx: &mut DrawCx, cover: Rect, number: &str) {
     let t = cx.theme;
-    let style = t.caption.weight(Weight::SemiBold).gray(PAPER);
+    let style = t.caption.weight(Weight::SemiBold).tabular_numbers().gray(INK);
     let h = t.mm(4.0);
     let w = (cx.text.width(number, style).ceil() as i32 + t.mm(2.0)).max(h).min(cover.w - 2 * t.mm(1.0));
     let inset = t.mm(1.0);
     let badge = Rect::new(cover.right() - inset - w, cover.y + inset, w, h);
-    let ring = 2 * t.border;
-    let r = h as f32 / 2.0;
-    cx.canvas.fill_rounded_rect(
-        Rect::new(badge.x - ring, badge.y - ring, badge.w + 2 * ring, badge.h + 2 * ring),
-        r + ring as f32,
-        PAPER,
-    );
-    cx.canvas.fill_rounded_rect(badge, r, INK_FILL);
+    let radius = t.mm(0.8) as f32;
+    let halo = 2 * t.border;
+    cx.canvas.fill_rounded_rect(badge.inset(-halo), radius + halo as f32, PAPER);
+    cx.canvas.stroke_rounded_rect(badge, radius, cover_outline(t) as f32, INK);
     cx.line(number, style, badge, HAlign::Center);
 }
 

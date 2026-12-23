@@ -16,9 +16,6 @@ use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Grid;
 
-/// Selection tick inset in the retained management row presentation.
-const PAD_MM: f32 = 1.5;
-
 /// Library and Search's grid of `count` items in `area`: cover tiles, or
 /// rows of one height for the view in List. Shared by `refresh` and Home's
 /// off-thread warm-up, so a warmed page is the page `refresh` shows.
@@ -111,7 +108,7 @@ impl Books {
     }
 
     /// Item `i` as a row in `cell`: a hairline below, inverted while pressed,
-    /// the selection tick at the left. `status` is `status_width`, measured
+    /// the selection tick at the right. `status` is `status_width`, measured
     /// once per draw.
     pub(super) fn draw_row(&self, cx: &mut DrawCx, i: usize, cell: Rect, status: i32) {
         let t = cx.theme;
@@ -125,10 +122,9 @@ impl Books {
             (INK, INK2)
         };
         let left = cell.x;
-        let selectable = self.selection.as_ref().is_some_and(|s| !s.carrying)
-            && self.folders.get(i).is_none_or(|p| !self.folder_protected(p));
+        let selectable = self.selecting() && self.folders.get(i).is_none_or(|p| !self.folder_protected(p));
         let inner =
-            Rect::new(left, cell.y, (cell.right() - left - if selectable { t.px(24.) } else { 0 }).max(0), cell.h);
+            Rect::new(left, cell.y, (cell.right() - left - if selectable { t.mm(7.4) } else { 0 }).max(0), cell.h);
         let target = self
             .folders
             .get(i)
@@ -161,15 +157,7 @@ impl Books {
             return;
         };
         let Some(target) = target else { return };
-        // The tick's badge sits in the row's left, centred on it.
-        let size = t.mm(4.4);
-        let front = Rect::new(
-            cell.right() - size - t.mm(PAD_MM) - t.mm(1.0),
-            cell.center().y - size / 2 - t.mm(1.0),
-            size,
-            size,
-        );
-        self.draw_tick(cx, target, cell, front);
+        self.draw_tick(cx, target, cell, cell);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -251,6 +239,9 @@ impl Books {
         if let Some(fill) = Fill::of(state, self.progress) {
             let bar = Rect::new(line.x, line.center().y, t.px(82.).min((r.w - status - t.px(8.)).max(0)), t.px(2.));
             progress::draw(cx, bar, book.metadata.length, fill, self.progress, pressed);
+        }
+        if self.selecting() {
+            return;
         }
         let label = if state.is_some_and(|s| s.done()) {
             "Finished".into()

@@ -408,7 +408,7 @@ impl Books {
         let tile = folder_tile::Tile {
             mode: self.folder_preview,
             books: &picks,
-            count,
+            count: (!self.selecting()).then_some(count),
             r,
             cell,
             name: &name,

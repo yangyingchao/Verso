@@ -144,8 +144,8 @@ fn selection_ticks_refresh_in_grayscale_without_covering_the_cover() -> anyhow::
     let cover1 = books.cover_rect(cell1, &t);
     let badge0 = selection::badge_rect(cover0, &t);
     let badge1 = selection::badge_rect(cover1, &t);
-    assert_eq!((badge0.w, badge0.h), (52, 52), "52 × 52 px circular badge at 300 dpi");
-    assert_eq!((badge0.x - cover0.x, badge0.y - cover0.y), (12, 12), "12 px inset from cover top-left");
+    assert_eq!((badge0.w, badge0.h), (52, 52), "52 × 52 px checkbox at 300 dpi");
+    assert_eq!((cover0.right() - badge0.right(), badge0.y - cover0.y), (12, 12), "12 px inset from cover top-right");
     let mut draw = |books: &mut Books| {
         let mut hints = Vec::new();
         canvas.fill(PAPER);
@@ -159,13 +159,13 @@ fn selection_ticks_refresh_in_grayscale_without_covering_the_cover() -> anyhow::
     // a Fast badge would stay black and white for the whole selection.
     assert_eq!(draw(&mut books), (None, None));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
-    // Selected badge: solid INK_FILL circle with white checkmark inside.
+    // Selected badge: solid INK_FILL square with white checkmark inside.
     assert_eq!(px(badge0.x + 12, badge0.y + 12), INK_FILL, "selected badge fills solid INK");
     let check_white = (badge0.y + 10..badge0.bottom() - 10)
         .flat_map(|y| (badge0.x + 10..badge0.right() - 10).map(move |x| px(x, y)))
         .any(|g| g > 200);
     assert!(check_white, "selected badge draws a white checkmark");
-    // Unselected badge: white interior with 4 px INK ring.
+    // Unselected badge: white interior with 4 px INK border.
     assert_eq!(px(badge1.center().x, badge1.center().y), PAPER, "unselected badge has white interior");
     assert_eq!(px(badge1.center().x, badge1.y + 2), INK, "unselected badge has 4 px INK border");
     drop(books);
