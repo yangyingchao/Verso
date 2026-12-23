@@ -21,6 +21,10 @@ impl Reader {
     pub(super) fn notes_numbering(&self) -> PageNumbering<'_> {
         PageNumbering { map: &self.page_map, mode: self.settings.page_numbers(), hidden: Hidden::none() }
     }
+    /// Menu and Contents follow the visible page even while another page is pending.
+    fn menu_page(&self) -> usize {
+        self.last_presented.as_ref().map_or(self.target, |p| p.number)
+    }
     pub(super) fn open_contents(&mut self, theme: &Theme) {
         let hide_notes = (self.section_exclusions && self.bars.text.as_ref().is_some_and(|t| t.has_non_linear_flows))
             .then(|| self.effective_hide_notes());
@@ -36,7 +40,7 @@ impl Reader {
             self.screen,
             &self.toc,
             self.page_numbering(),
-            self.last_presented.as_ref().map_or(self.target, |p| p.number),
+            self.menu_page(),
             self.pages,
             self.bars.pages_stale,
             hide_notes,
@@ -108,17 +112,11 @@ impl Reader {
         self.overlay = Overlay::Menu(Box::new(ReaderMenu::new(
             theme,
             self.screen,
-            self.last_presented.as_ref().map_or(self.target, |p| p.number),
+            self.menu_page(),
             self.pages,
             self.kind(),
             self.is_rtl(),
         )));
-        if let Overlay::Menu(menu) = &mut self.overlay {
-            menu.set_capabilities(
-                self.pdf.is_none() || self.metadata.searchable,
-                !self.toc.is_empty() || self.contents_pending || self.contents_failed,
-            );
-        }
         self.sync_menu_navigation(Instant::now());
     }
     pub(super) fn sync_overlay_rtl(&mut self) {

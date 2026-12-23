@@ -125,34 +125,7 @@ impl ReaderMenu {
         let mut next = IconButton::control(Icon::ReaderNextChapter);
         next.size = Some(t.px(15.0));
         next.place(scrub(width - 40.0, 32.0));
-        let actions_top = progress.bounds().bottom();
-        let definitions = [
-            (MenuEvent::Contents, Some(Icon::ReaderContents), "Contents"),
-            (MenuEvent::Notes, Some(Icon::ReaderNotes), "Notes"),
-            (
-                MenuEvent::Text,
-                (kind != BookKind::Text).then_some(Icon::ReaderView),
-                if kind == BookKind::Text { "Text" } else { "View" },
-            ),
-            (MenuEvent::Layout, Some(Icon::ReaderLayout), "Layout"),
-        ];
-        let visible: Vec<_> = definitions
-            .into_iter()
-            .filter(|(event, _, _)| {
-                kind != BookKind::Comic || !matches!(event, MenuEvent::Search | MenuEvent::Contents)
-            })
-            .collect();
-        let allocation = Rect::new(panel.x, actions_top, panel.w, panel.bottom() - actions_top);
-        let slots = if wide {
-            allocation.rows(visible.len(), 0)
-        } else {
-            allocation.inset_xy(t.px(8.0), 0).columns(visible.len(), 0)
-        };
-        let tools = visible
-            .into_iter()
-            .zip(slots)
-            .map(|((event, icon, label), rect)| Tool { event, icon, label, rect, press: Press::default() })
-            .collect();
+        let tools = Self::toolbar(&t, panel, progress.bounds().bottom(), wide, kind, true);
         Self {
             theme: t,
             shell,
@@ -177,43 +150,43 @@ impl ReaderMenu {
             nav: Navigation::default(),
         }
     }
-    #[cfg(any(test, feature = "desktop"))]
-    pub fn navigation_rects(&self) -> [Rect; 3] {
-        self.test_navigation_rects()
+    fn toolbar(t: &Theme, panel: Rect, top: i32, wide: bool, kind: BookKind, contents: bool) -> Vec<Tool> {
+        let definitions = [
+            (MenuEvent::Contents, Some(Icon::ReaderContents), "Contents"),
+            (MenuEvent::Notes, Some(Icon::ReaderNotes), "Notes"),
+            (
+                MenuEvent::Text,
+                (kind != BookKind::Text).then_some(Icon::ReaderView),
+                if kind == BookKind::Text { "Text" } else { "View" },
+            ),
+            (MenuEvent::Layout, Some(Icon::ReaderLayout), "Layout"),
+        ];
+        // Contents is the only optional toolbar item. Search lives in the header.
+        let visible = if contents && kind != BookKind::Comic { &definitions[..] } else { &definitions[1..] };
+        let area = Rect::new(panel.x, top, panel.w, panel.bottom() - top);
+        let slots =
+            if wide { area.rows(visible.len(), 0) } else { area.inset_xy(t.px(8.0), 0).columns(visible.len(), 0) };
+        visible
+            .iter()
+            .zip(slots)
+            .map(|(&(event, icon, label), rect)| Tool { event, icon, label, rect, press: Press::default() })
+            .collect()
     }
     /// Remove unsupported document actions and reallocate the same toolbar.
     pub fn set_capabilities(&mut self, search: bool, contents: bool) {
         if self.capabilities == [search, contents] || self.progress.is_dragging() {
             return;
         }
-        let fresh = Self::compose(
+        self.tools = Self::toolbar(
             &self.theme,
-            self.screen,
-            self.progress.value as usize,
-            self.progress.max as usize + 1,
+            self.shell.rect(),
+            self.progress.bounds().bottom(),
+            self.wide,
             self.kind,
-            self.rtl,
-            self.book_mode,
+            contents,
         );
-        self.tools = fresh.tools;
         self.capabilities = [search, contents];
         self.heading.w = self.bookmark.rect().x - self.heading.x - if search { self.theme.px(32.) } else { 0 };
-        self.tools.retain(|tool| match tool.event {
-            MenuEvent::Search => search,
-            MenuEvent::Contents => contents,
-            _ => true,
-        });
-        let top = self.progress.bounds().bottom();
-        let panel = self.shell.rect();
-        let area = Rect::new(panel.x, top, panel.w, panel.bottom() - top);
-        let slots = if self.wide {
-            area.rows(self.tools.len(), 0)
-        } else {
-            area.inset_xy(self.theme.px(8.), 0).columns(self.tools.len(), 0)
-        };
-        for (tool, rect) in self.tools.iter_mut().zip(slots) {
-            tool.rect = rect;
-        }
     }
     #[cfg(feature = "desktop")]
     pub fn capture_header(&self) -> serde_json::Value {
@@ -552,6 +525,31 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn contents_availability_reflows_only_the_toolbar() {
+        let theme = Theme::for_dpi(300);
+        for (w, h) in [(1236, 1648), (1648, 1236)] {
+            let screen = Rect::new(0, 0, w, h);
+            let mut menu = ReaderMenu::new(&theme, screen, 7, 50, BookKind::Pdf, false);
+            let original = menu.button_rects();
+            let navigation = |m: &ReaderMenu| (m.prev.rect(), m.progress.bounds(), m.next.rect(), m.progress.value);
+            let initial = navigation(&menu);
+            menu.set_capabilities(true, false);
+            let comic = ReaderMenu::new(&theme, screen, 7, 50, BookKind::Comic, false);
+            assert_eq!(menu.button_rects(), comic.button_rects());
+            assert_eq!(navigation(&menu), initial);
+            for (rect, action) in
+                menu.button_rects().into_iter().zip([MenuEvent::Notes, MenuEvent::Text, MenuEvent::Layout])
+            {
+                assert_eq!(tap(&mut menu, rect.center()), Some(action));
+            }
+            menu.set_capabilities(true, true);
+            assert_eq!(menu.button_rects(), original);
+            assert_eq!(navigation(&menu), initial);
+            assert_eq!(tap(&mut menu, original[0].center()), Some(MenuEvent::Contents));
+        }
+    }
+
     #[test]
     fn composition_and_actions_fit_each_profile_without_physical_resizing() {
         for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300), (1860, 2480, 300)] {
