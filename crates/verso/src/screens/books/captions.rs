@@ -20,8 +20,25 @@ pub(super) fn authors(book: &Book) -> Cow<'_, str> {
     Cow::Owned(m.creators.iter().map(|c| c.name.trim()).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", "))
 }
 
+/// Home and Library use different fonts and cover gaps. Both reserve the
+/// same line spacing below a cover, omitting the volume only if shown above.
+pub(super) fn draw_tile(
+    cx: &mut DrawCx,
+    book: &Book,
+    area: Rect,
+    heading: TextStyle,
+    meta: TextStyle,
+    number_badge: bool,
+) {
+    let mut caption = Caption::for_line(book, cx.text, heading, area.w);
+    if number_badge {
+        caption = caption.with_badge();
+    }
+    caption.draw(cx, area, &title(book), heading.leading(1.12), meta.leading(1.12), None);
+}
+
 pub(crate) struct Caption<'a> {
-    pub(super) author: Cow<'a, str>,
+    author: Cow<'a, str>,
     series: &'a str,
     number: String,
 }
@@ -57,32 +74,26 @@ impl<'a> Caption<'a> {
         self
     }
 
-    pub(super) fn with_badge(mut self) -> Self {
+    fn with_badge(mut self) -> Self {
         self.number.clear();
         self
     }
 
-    pub(super) fn has_series(&self) -> bool {
+    fn has_series(&self) -> bool {
         !self.series.is_empty()
     }
 
-    pub(super) fn has_both(&self) -> bool {
+    fn has_both(&self) -> bool {
         !self.series.is_empty() && !self.author.is_empty()
     }
 
     /// On a single line, shorten the two names independently so the volume
     /// stays attached to the series. A visible badge already carries it.
-    pub(super) fn byline(&self, text: &mut TextRenderer, style: TextStyle, width: i32, compact: bool) -> String {
+    fn compact_byline(&self, text: &mut TextRenderer, style: TextStyle, width: i32) -> String {
         if self.series.is_empty() {
             return self.author.to_string();
         }
-        let suffix = if self.number.is_empty() {
-            String::new()
-        } else if compact {
-            format!(" · {}", isolate_bidi(&self.number))
-        } else {
-            format!(" · Book {}", isolate_bidi(&self.number))
-        };
+        let suffix = if self.number.is_empty() { String::new() } else { format!(" · {}", isolate_bidi(&self.number)) };
         if self.author.is_empty() && suffix.is_empty() {
             return self.series.to_owned();
         }
@@ -118,6 +129,7 @@ impl<'a> Caption<'a> {
         }
         result
     }
+
     fn series_text(&self) -> String {
         if self.number.is_empty() {
             self.series.to_owned()
@@ -135,7 +147,7 @@ impl<'a> Caption<'a> {
         let line = style.line_height() as i32;
         if self.has_both() && room + 1 < line * 2 {
             let style = fit_inline(text, &format!("{} · {}", self.author, self.series_text()), style, width);
-            let value = self.byline(text, style, width, true);
+            let value = self.compact_byline(text, style, width);
             return Credits {
                 author: Field::single(value, style, room),
                 series: Field::single(String::new(), style, 0),
@@ -154,7 +166,7 @@ impl<'a> Caption<'a> {
             };
             let prefix = &self.series[..start];
             self.series = &self.series[start..];
-            let tail = self.byline(text, series.style, width, true);
+            let tail = self.compact_byline(text, series.style, width);
             series.value = if prefix.is_empty() { tail } else { format!("{}\n{tail}", prefix.trim_end()) };
         }
         Credits { author, series }
@@ -274,11 +286,22 @@ mod tests {
         let style = Theme::for_dpi(167).caption;
         assert!(!Caption::for_line(&b, &mut text, style, 500).has_series());
         let clipped = Caption::for_line(&b, &mut text, style, 110);
-        assert_eq!(clipped.byline(&mut text, style, 110, true), "River · 2.5");
-        assert_eq!(clipped.with_badge().byline(&mut text, style, 110, true), "River");
+        assert_eq!(clipped.compact_byline(&mut text, style, 110), "River · 2.5");
+        assert_eq!(clipped.with_badge().compact_byline(&mut text, style, 110), "River");
         b.metadata.series_index = "III".into();
-        assert_eq!(Caption::new(&b, &b.metadata.title).byline(&mut text, style, 110, true), "River · III");
+        assert_eq!(Caption::new(&b, &b.metadata.title).compact_byline(&mut text, style, 110), "River · III");
         assert_eq!(title(&b), "Glass (River, Book 2.5) (2026)");
+    }
+
+    #[test]
+    fn compact_series_without_author_or_volume_stands_alone() {
+        let mut b = book(1);
+        b.metadata.authors.clear();
+        b.metadata.series = "الثلاثية".into();
+        b.metadata.series_index.clear();
+        let mut text = TextRenderer::new();
+        let caption = Caption::new(&b, "");
+        assert_eq!(caption.compact_byline(&mut text, Theme::for_dpi(167).small, 900), "الثلاثية");
     }
 
     #[test]
@@ -318,7 +341,7 @@ mod tests {
         b.metadata.series_index = "02.50".into();
         let mut text = TextRenderer::new();
         let style = Theme::for_dpi(167).caption;
-        let line = Caption::new(&b, "").byline(&mut text, style, 195, true);
+        let line = Caption::new(&b, "").compact_byline(&mut text, style, 195);
         assert!(line.starts_with("Ng") && line.ends_with("\u{301}… · 2.5"), "{line}");
         assert!(text.width(&line, style) <= 195.);
     }

@@ -321,8 +321,7 @@ impl Screen for Books {
                 let cx = &mut cx.with_theme(&tile);
                 let t = cx.theme;
                 let selecting = self.selecting();
-                let badge = self.series_badges && !selecting;
-                let number = library::series_badge(book).filter(|_| badge);
+                let number = if self.series_badges && !selecting { library::series_badge(book) } else { None };
                 let state = self.states.get(&book.id);
                 let badges = cover_draw::Badges {
                     top: number.is_some() || selecting,
@@ -361,18 +360,7 @@ impl Screen for Books {
                 let y = cover.bottom() + t.px(3.);
                 let height = (cell.bottom() - y).min(t.px(64.));
                 let area = Rect::new(cell.x, y, cell.w, height);
-                let mut caption = super::captions::Caption::for_line(book, cx.text, title_style, cell.w);
-                if number.is_some() {
-                    caption = caption.with_badge();
-                }
-                caption.draw(
-                    cx,
-                    area,
-                    &super::captions::title(book),
-                    title_style.leading(1.12),
-                    t.caption.gray(INK2).leading(1.12),
-                    None,
-                );
+                super::captions::draw_tile(cx, book, area, title_style, t.caption.gray(INK2), number.is_some());
                 if self.selection.is_some() {
                     self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
                 }

@@ -319,15 +319,7 @@ mod tests {
 
     #[test]
     fn bylines_join_author_series_and_number() {
-        let mut text = crate::gfx::TextRenderer::new();
-        let mut byline = |book: &Book| {
-            super::super::captions::Caption::new(book, &book.metadata.title).byline(
-                &mut text,
-                Theme::for_dpi(167).small,
-                900,
-                false,
-            )
-        };
+        let byline = |book: &Book| super::super::captions::Caption::new(book, &book.metadata.title).full_byline();
         let mut book = crate::library::selection_tests::book(0);
         let m = &mut book.metadata;
         (m.authors, m.series, m.series_index) = ("Brandon Sanderson".into(), "Mistborn".into(), "3".into());
@@ -343,6 +335,6 @@ mod tests {
         assert_eq!(byline(&book), "\u{2068}نجيب محفوظ\u{2069} · \u{2068}الثلاثية\u{2069} · Book 1");
         book.metadata.authors.clear();
         book.metadata.series_index.clear();
-        assert_eq!(byline(&book), "الثلاثية");
+        assert_eq!(byline(&book), "\u{2068}الثلاثية\u{2069}");
     }
 }

@@ -429,13 +429,13 @@ impl Books {
             let book = self.shelf_book(book);
             let y = cover.bottom() + t.px(2.);
             let heading = t.text(TypeRole::Body).size(t.px_f32(10.)).weight(Weight::SemiBold);
-            super::captions::Caption::for_line(book, cx.text, heading, cell.w).draw(
+            super::captions::draw_tile(
                 cx,
+                book,
                 Rect::new(cell.x, y, cell.w, cell.bottom() - y),
-                &super::captions::title(book),
-                heading.leading(1.12),
-                t.text(TypeRole::Metadata).size(t.px_f32(9.)).leading(1.12),
-                None,
+                heading,
+                t.text(TypeRole::Metadata).size(t.px_f32(9.)),
+                false,
             );
             cx.hint(cover, RefreshMode::Ui);
         }
