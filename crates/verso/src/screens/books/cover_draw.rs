@@ -121,8 +121,9 @@ pub(super) fn cover_title_style(text: &mut crate::gfx::TextRenderer, title: &str
     style
 }
 
-pub(super) fn draw_cover(cx: &mut DrawCx, book: &Book, rect: Rect, store: &Store, cache: &mut Thumbnails) {
-    draw_cover_fit(cx, book, rect, if cache.home { Fit::Cover } else { Fit::Contain }, store, cache);
+pub(super) fn draw_cover(cx: &mut DrawCx, book: &Book, rect: Rect, store: &Store, cache: &mut Thumbnails, badge: bool) {
+    let fit = if cache.home { Fit::Cover } else { Fit::Contain };
+    draw_slot(cx, book, rect, fit, store, cache, badge);
 }
 pub(super) fn draw_cover_fit(
     cx: &mut DrawCx,
@@ -132,6 +133,10 @@ pub(super) fn draw_cover_fit(
     store: &Store,
     cache: &mut Thumbnails,
 ) {
+    draw_slot(cx, book, rect, fit, store, cache, false);
+}
+
+fn draw_slot(cx: &mut DrawCx, book: &Book, rect: Rect, fit: Fit, store: &Store, cache: &mut Thumbnails, badge: bool) {
     if let Some(cover) = cache.load(store, book, rect.w, rect.h, fit) {
         cover.blit(cx.canvas, rect);
         cx.canvas.stroke_rounded_rect(rect, 0.0, cover_outline(cx.theme) as f32, INK);
@@ -140,7 +145,8 @@ pub(super) fn draw_cover_fit(
     let t = cx.theme;
     cx.canvas.stroke_rounded_rect(rect, t.radius, t.border as f32, INK);
     let inset = t.mm(2.0).min(rect.w / 12);
-    let title = Rect::new(rect.x + inset, rect.y + rect.h / 8, rect.w - 2 * inset, rect.h * 3 / 5);
+    let top = if badge { (t.mm(5.) + 2 * t.border).max(rect.h / 8) } else { rect.h / 8 };
+    let title = Rect::new(rect.x + inset, rect.y + top, rect.w - 2 * inset, rect.h * 3 / 5 - (top - rect.h / 8));
     let style = cover_title_style(cx.text, &book.metadata.title, title.w, t);
     cx.paragraph(&book.metadata.title, style, title, HAlign::Center);
     cx.hline(rect.y + rect.h * 3 / 4, rect.x + rect.w * 2 / 5, rect.x + rect.w * 3 / 5, t.hairline, INK);

@@ -125,6 +125,13 @@ impl Picker {
             capacity: options.len().max(1),
         }
     }
+    pub fn with_option_labels(mut self, labels: impl IntoIterator<Item = String>) -> Self {
+        for (button, label) in self.rows.iter_mut().zip(labels) {
+            button.label = label;
+        }
+        self
+    }
+
     pub fn with_fit_preview(mut self, fit: bool) -> Self {
         self.fit_preview = fit;
         self

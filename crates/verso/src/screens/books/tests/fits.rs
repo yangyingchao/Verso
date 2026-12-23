@@ -6,28 +6,102 @@ use crate::screens::books::cover_draw::cover_title_style;
 
 #[test]
 fn library_grid_columns_follow_the_screen_size() {
-    let cases = [
-        ((600, 800, 167), (3, 3)),
-        ((800, 600, 167), (6, 2)),
-        ((1072, 1448, 300), (3, 3)),
-        ((1448, 1072, 300), (6, 2)),
-        ((1236, 1648, 300), (4, 3)),
-        ((1272, 1696, 300), (4, 3)),
-        ((1696, 1272, 300), (6, 2)),
-        ((1860, 2480, 300), (6, 4)),
-        ((2480, 1860, 300), (8, 3)),
-    ];
-    for ((w, h, dpi), want) in cases {
-        let t = Theme::for_dpi(dpi);
-        let screen = Rect::new(0, 0, w, h);
-        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-        let grid = Books::browsing_grid_for(screen, 24, LibraryView::Tiles, false, &t);
-        assert_eq!(grid.paging().per_page, if w > h { 10 } else { 12 });
-        assert!(grid.cells().iter().all(|(_, r)| screen.contains_rect(r)));
-        let cover = grid_cover_rect(&grid, grid.cells()[0].1, &t);
-        assert!((cover.w * 3 - cover.h * 2).abs() <= 2);
-        let _ = want;
+    use crate::store::GridDensity;
+    for (short, long, dpi) in [
+        (600, 800, 167),
+        (1072, 1448, 300),
+        (1236, 1648, 300),
+        (1272, 1696, 300),
+        (1264, 1680, 300),
+        (758, 1024, 212),
+        (1860, 2480, 300),
+    ] {
+        for (w, h) in [(short, long), (long, short)] {
+            let screen = Rect::new(0, 0, w, h);
+            let t = Theme::for_dpi(dpi).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+            let want = match (short == 1860, w > h) {
+                (true, true) => (7, 3),
+                (true, false) => (6, 4),
+                (false, true) => (5, 2),
+                (false, false) => (4, 3),
+            };
+            let mut last = 0;
+            for density in GridDensity::ALL {
+                let make = |n| Books::browsing_grid_for(screen, n, LibraryView::Tiles, density, &t);
+                let full = make(0);
+                let cap = full.paging().per_page;
+                if density == GridDensity::Auto {
+                    assert_eq!(full.dimensions(), want, "{screen:?}");
+                }
+                assert!(cap > last);
+                last = cap;
+                for n in [0, 1, cap, cap + 1] {
+                    let mut grid = make(n);
+                    assert_eq!(grid.dimensions(), full.dimensions());
+                    let mut seen = Vec::new();
+                    for page in 0..grid.paging().pages() {
+                        grid.page = page;
+                        for (i, cell) in grid.cells() {
+                            seen.push(i);
+                            assert!(screen.contains_rect(&cell));
+                            crate::ui::fit::check_targets(&t, grid.rect(), &[cell]);
+                            let cover = grid_cover_rect(&grid, cell, &t);
+                            assert!(cover.w >= crate::ui::fit::touch_minimum(&t));
+                            assert!((cover.w * 3 - cover.h * 2).abs() <= 2);
+                            assert!(cover.bottom() + t.px(31.) <= cell.bottom());
+                        }
+                    }
+                    assert_eq!(seen, (0..n).collect::<Vec<_>>());
+                }
+            }
+        }
     }
+}
+
+#[test]
+fn changing_grid_density_keeps_the_visible_book_and_selection() -> anyhow::Result<()> {
+    let (store, root) = collection_fixture("grid-density")?;
+    let t = Theme::for_dpi(300);
+    let screen = Rect::new(0, 0, 1236, 1648);
+    let mut books = browsing_books(&t, screen, Rc::new(Worker::stub()), store.clone());
+    with_cx(&t, screen, |cx| {
+        books.navigate(Some("/books/Fiction/Nested".into()), cx);
+        books.go_to_page(1, cx);
+        let target = books.visible_target().unwrap();
+        books.start_selection(target.clone(), cx);
+        books.toggle_selection(13);
+        let selected = books.selection.as_ref().unwrap().items.clone();
+        for d in crate::store::GridDensity::ALL {
+            let first = books.grid.cells()[0].0;
+            let id = books.grid_book(first).unwrap().id.clone();
+            store.update_settings(|s| s.library_grid = d).unwrap();
+            books.apply_settings_changes(cx);
+            assert_eq!(books.density, d);
+            assert!(books.grid.cells().iter().any(|(i, _)| books.grid_book(*i).unwrap().id == id));
+            assert_eq!(books.selection.as_ref().unwrap().items, selected);
+            assert_eq!(books.navigation.page(), books.grid.page);
+            let mut resume = RelayoutState::default();
+            books.relayout_state(&mut resume);
+            for viewport in [Rect::new(0, 0, 1648, 1236), screen] {
+                let mut rotated = Books::with_library(
+                    &t,
+                    viewport,
+                    Rc::new(Worker::stub()),
+                    store.clone(),
+                    Some(LibraryWorker::stub()),
+                );
+                rotated.reopen_after_relayout(&resume, &t, None);
+                assert_eq!(rotated.density, d);
+                assert_eq!(rotated.selection.as_ref().unwrap().items, selected);
+                assert!(rotated.visible_book_ids().contains(&id), "lost {id} at {viewport:?} in {d:?}");
+                resume = RelayoutState::default();
+                rotated.relayout_state(&mut resume);
+            }
+        }
+    });
+    drop(books);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
 }
 
 #[test]

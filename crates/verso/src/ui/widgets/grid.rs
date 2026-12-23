@@ -50,6 +50,10 @@ impl Grid {
         self.rect
     }
 
+    pub fn dimensions(&self) -> (usize, usize) {
+        (self.cols, self.rows)
+    }
+
     pub fn paging(&self) -> Paging {
         Paging::new(self.count, self.cols * self.rows)
     }

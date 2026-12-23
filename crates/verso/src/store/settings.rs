@@ -114,6 +114,8 @@ pub struct Settings {
     /// Library and Search items as cover tiles or rows of text, chosen in
     /// the sort menu.
     pub library_view: LibraryView,
+    /// Cover density for the Library grid. List and Search keep their own layouts.
+    pub library_grid: GridDensity,
     /// How the progress bars under library books look. Settings → Library →
     /// Progress bars, like the one below.
     pub library_progress_style: ProgressStyle,
@@ -279,6 +281,7 @@ impl Default for Settings {
             series_badges: true,
             stretch_covers: false,
             library_view: LibraryView::default(),
+            library_grid: GridDensity::Auto,
             library_progress_style: ProgressStyle::default(),
             library_progress_by_length: false,
             home_recent_books: true,
@@ -549,6 +552,25 @@ pub enum SleepBackground {
     White,
     Black,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GridDensity {
+    LargerCovers,
+    #[default]
+    Auto,
+    MoreBooks,
+}
+impl GridDensity {
+    pub const ALL: [Self; 3] = [Self::LargerCovers, Self::Auto, Self::MoreBooks];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LargerCovers => "Larger covers",
+            Self::Auto => "Auto",
+            Self::MoreBooks => "More books",
+        }
+    }
+}
+
 /// How Library and Search show books and folders. An unknown value (a newer
 /// build's, after a rollback) reads as Tiles.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -825,12 +847,13 @@ mod tests {
         let path = dir.join("settings.json");
         std::fs::write(
             &path,
-            r#"{"series_badges":"yes","page_flash":7,"developer":true,"library_view":"shelf","library_progress_style":"wavy","text_files":"no","text_files_min_kb":-5}"#,
+            r#"{"series_badges":"yes","page_flash":7,"developer":true,"library_view":"shelf","library_grid":"giant","library_progress_style":"wavy","text_files":"no","text_files_min_kb":-5}"#,
         )?;
         let s = read_settings(&path).unwrap();
         assert_eq!(s.text_files(), TextFiles::default());
         assert_eq!(s.series_badges, Settings::default().series_badges);
         assert_eq!(s.library_view, LibraryView::Tiles);
+        assert_eq!(s.library_grid, GridDensity::Auto);
         assert_eq!(s.library_progress_style, ProgressStyle::Solid);
         assert_eq!(s.page_flash, 7);
         assert!(s.developer);

@@ -11,7 +11,7 @@ use crate::geom::Rect;
 use crate::gfx::{Family, HAlign, Icon, Weight};
 use crate::library::{Book, collections};
 use crate::platform::RefreshMode;
-use crate::store::LibraryView;
+use crate::store::{GridDensity, LibraryView};
 use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Grid;
@@ -27,7 +27,7 @@ pub(super) fn library_grid(
     area: Rect,
     count: usize,
     view: LibraryView,
-    one_line: bool,
+    density: GridDensity,
     t: &Theme,
 ) -> Grid {
     let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
@@ -62,13 +62,38 @@ pub(super) fn library_grid(
         }
     };
     let rows = crate::ui::layout::whole_capacity(area.h, row_h, gap_y);
+    if view == LibraryView::Tiles && rows > 0 {
+        // Keep the existing compact grid as the reference. On physically
+        // larger panels, spend the extra room on whole covers and captions.
+        let auto_cols = cols.max((area.w as f32 / t.mm(24.) as f32).round() as usize);
+        let auto_rows = rows.max((area.h as f32 / t.mm(35.) as f32).round() as usize);
+        let (wanted_cols, wanted_rows) = match density {
+            GridDensity::LargerCovers => {
+                // A single landscape row can use a much wider 2:3 cover.
+                let fewer = if landscape && auto_rows == 2 { 2 } else { 1 };
+                (auto_cols.saturating_sub(fewer), auto_rows.saturating_sub(1))
+            }
+            GridDensity::Auto => (auto_cols, auto_rows),
+            GridDensity::MoreBooks => (auto_cols + 1, auto_rows),
+        };
+        let min_cover = (7. * t.dpi / 25.4).ceil() as i32;
+        let max_cols = crate::ui::layout::whole_capacity(area.w, min_cover + t.px(10.), gap_x);
+        let max_rows = crate::ui::layout::whole_capacity(area.h, (min_cover * 3 + 1) / 2 + t.px(31.), gap_y);
+        let chosen_cols = wanted_cols.clamp(1, max_cols.max(1));
+        let chosen_rows = wanted_rows.clamp(1, max_rows.max(1));
+        if (chosen_cols, chosen_rows) != (cols, rows) {
+            let mut grid = Grid::new(count, chosen_cols, chosen_rows);
+            let gap_y = gap_y.max(t.px(5.));
+            grid.place(area, gap_x, gap_y);
+            return grid;
+        }
+    }
     let mut grid = Grid::new(count, cols, rows.max(1));
     grid.place(
         if rows == 0 { Rect::default() } else { Rect { h: rows as i32 * row_h + (rows as i32 - 1) * gap_y, ..area } },
         gap_x,
         gap_y,
     );
-    let _ = one_line;
     grid
 }
 

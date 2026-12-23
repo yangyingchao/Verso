@@ -115,6 +115,17 @@ impl Books {
                 cx.refresh(self.screen, RefreshMode::Clean);
             }
         }
+        if self.density != settings.library_grid {
+            self.density = settings.library_grid;
+            self.warm_seq = self.warm_seq.wrapping_add(1);
+            if self.is_home() {
+                self.warm_due = true;
+            } else if self.search.is_none() && !self.in_groups() && self.view == LibraryView::Tiles {
+                // refresh restores the first visible target by book ID or folder path.
+                self.refresh(cx.theme);
+                cx.refresh(self.screen, RefreshMode::Clean);
+            }
+        }
         if settings.library_view != self.view {
             self.choices_unsaved = false;
             self.switch_view(settings.library_view, cx.theme);

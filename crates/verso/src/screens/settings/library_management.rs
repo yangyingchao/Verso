@@ -4,6 +4,7 @@ use super::*;
 use crate::gfx::{HAlign, Icon};
 use crate::screens::folders::FolderPicker;
 use crate::screens::{Action, RelayoutState};
+use crate::store::{GridDensity, LibraryView};
 use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{DIVIDER, INK, TypeRole};
 use crate::ui::widgets::pager::{
@@ -19,6 +20,7 @@ enum Control {
     Root(std::path::PathBuf),
     Add,
     Empty,
+    Density,
     Series,
     Style,
     Length,
@@ -33,6 +35,7 @@ impl Control {
             Self::Root(_) => "roots",
             Self::Add => "add",
             Self::Empty => "empty",
+            Self::Density => "library_grid",
             Self::Series => "series",
             Self::Style => "style",
             Self::Length => "length",
@@ -46,7 +49,7 @@ impl Control {
         match self {
             Self::Root(_) | Self::Add => 0,
             Self::TextFiles | Self::ProgressImport => 1,
-            Self::Empty | Self::Series | Self::Style | Self::Length => 2,
+            Self::Empty | Self::Density | Self::Series | Self::Style | Self::Length => 2,
             Self::Recent => 3,
         }
     }
@@ -56,6 +59,7 @@ impl Control {
             Self::Root(p) => p.display().to_string(),
             Self::Add => "Add Library folder".into(),
             Self::Empty => "Show empty folders".into(),
+            Self::Density => "Library grid".into(),
             Self::Series => "Series badges".into(),
             Self::Style => "Progress style".into(),
             Self::Length => "Progress by book length".into(),
@@ -73,6 +77,7 @@ fn controls(store: &Store) -> Vec<Control> {
         Control::TextFiles,
         Control::ProgressImport,
         Control::Empty,
+        Control::Density,
         Control::Series,
         Control::Style,
         Control::Length,
@@ -92,6 +97,7 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
             let label = c.label();
             match c {
                 Control::Empty => model::Row::switch(c.id(), &label, s.show_empty_folders),
+                Control::Density => density_row(s.library_grid),
                 Control::Series => model::Row::switch(c.id(), &label, s.series_badges),
                 Control::Length => model::Row::switch(c.id(), &label, s.library_progress_by_length),
                 Control::Recent => model::Row::switch(c.id(), &label, s.home_recent_books),
@@ -108,7 +114,23 @@ pub(super) fn sections(store: &Store) -> Vec<Section> {
         .collect();
     vec![Section::new(rows)]
 }
+fn density_row(selected: GridDensity) -> model::Row {
+    model::Row::picker(
+        Control::Density.id(),
+        &Control::Density.label(),
+        GridDensity::ALL.into_iter().map(GridDensity::label).collect(),
+        GridDensity::ALL.iter().position(|d| *d == selected),
+    )
+}
+
+fn density_label(density: GridDensity, screen: Rect, t: &Theme) -> String {
+    let grid = crate::screens::books::Books::browsing_grid_for(screen, 0, LibraryView::Tiles, density, t);
+    let (cols, rows) = grid.dimensions();
+    format!("{} · {cols} × {rows}", density.label())
+}
+
 pub(super) struct LibraryManagement {
+    picker: Option<shell::Picker>,
     env: Env,
     screen: Rect,
     header: shell::Header,
@@ -133,6 +155,7 @@ impl LibraryManagement {
     pub(super) fn restore(t: &Theme, screen: Rect, env: Env, page: usize, focus: Option<RowId>) -> Self {
         let reference = shell::theme(t, screen);
         let mut this = Self {
+            picker: None,
             env,
             screen,
             header: shell::Header::new("Library & Home", false, screen, &reference),
@@ -255,18 +278,19 @@ impl Screen for LibraryManagement {
             self.env.store.settings_saves(),
             self.collection.displayed,
             self.collection.expanded,
+            self.picker.is_some(),
             self.collection.bounds.available(),
         ))
     }
 
     fn settings_layer(&self) -> crate::screens::SettingsLayer {
-        crate::screens::SettingsLayer::Page
+        if self.picker.is_some() { crate::screens::SettingsLayer::Blocked } else { crate::screens::SettingsLayer::Page }
     }
     fn name(&self) -> &'static str {
         "Library & Home"
     }
     fn can_auto_turn(&self) -> bool {
-        true
+        self.picker.is_none()
     }
     fn relayout_state(&self, state: &mut RelayoutState) {
         let first = super::pagination::visible_anchor(self.anchor, self.visible_range());
@@ -334,6 +358,11 @@ impl Screen for LibraryManagement {
                         HAlign::Left,
                     );
                 }
+                Control::Density => {
+                    let label = density_label(s.library_grid, self.screen, &t);
+                    cx.line(&button.label, t.body, Rect { w: r.w / 2, ..r }, HAlign::Left);
+                    cx.line(&label, t.body.weight(crate::gfx::Weight::SemiBold), r, HAlign::Right);
+                }
                 Control::Style => {
                     cx.line(&button.label, t.body, Rect { w: r.w - t.px(110.), ..r }, HAlign::Left);
                     let value =
@@ -356,11 +385,14 @@ impl Screen for LibraryManagement {
             cx.text,
         );
         self.pager.draw(&mut cx, &self.collection);
+        if let Some(picker) = &mut self.picker {
+            picker.draw(&mut cx);
+        }
     }
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"screen":self.name(),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls[self.visible_range()].iter().map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
+        serde_json::json!({"screen":self.name(),"picker":self.picker.as_ref().map(|p|p.capture()),"roots":self.roots,"page":self.collection.displayed,"pages":self.collection.bounds.total(),"controls":self.controls[self.visible_range()].iter().map(|(_,b)|serde_json::json!({"label":b.label,"rect":rect(b.rect())})).collect::<Vec<_>>(),"removal":self.remove.iter().map(|(p,b)|serde_json::json!({"path":p,"rect":rect(b.rect()),"enabled":b.enabled})).collect::<Vec<_>>()})
     }
     fn on_text_input(&mut self, input: &crate::platform::TextInput, cx: &mut EventCx) -> bool {
         if !self.collection.expanded {
@@ -384,6 +416,18 @@ impl Screen for LibraryManagement {
     }
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         cx.redraw();
+        if let Some(picker) = &mut self.picker {
+            if let Some(result) = picker.gesture(&g) {
+                self.picker = None;
+                if let Some(i) = result {
+                    let density = GridDensity::ALL[i];
+                    if let Err(e) = self.env.store.update_settings(|s| s.library_grid = density) {
+                        cx.toast(format!("Couldn't save Library preferences: {e:#}"), None);
+                    }
+                }
+            }
+            return Action::None;
+        }
         self.focus = None;
         if let Some(action) = self.header.on_gesture(&g) {
             return action;
@@ -438,6 +482,12 @@ impl Screen for LibraryManagement {
         let control = self.controls.iter_mut().find_map(|(c, b)| b.on_gesture(&g).then(|| c.clone()));
         if let Some(control) = control {
             match control {
+                Control::Density => {
+                    let row = density_row(self.env.store.settings().library_grid);
+                    let labels = GridDensity::ALL.map(|d| density_label(d, self.screen, &t));
+                    self.picker = Some(shell::Picker::new(&row, self.screen, &t).with_option_labels(labels));
+                    return Action::None;
+                }
                 Control::Add => {
                     return Action::Push(Box::new(FolderPicker::new(
                         &t,
@@ -483,6 +533,35 @@ impl Screen for LibraryManagement {
 mod tests {
     use super::*;
     use crate::screens::settings::screen::tests::{env, tap};
+
+    #[test]
+    fn grid_picker_dismisses_without_tap_through_and_saves_only_the_chosen_density() -> anyhow::Result<()> {
+        use crate::screens::settings::screen::tests::draw;
+        for (w, h) in [(600, 800), (800, 600)] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("state");
+            let store = Store::at(path.clone());
+            let t = Theme::for_dpi(167);
+            let screen = Rect::new(0, 0, w, h);
+            let mut page = LibraryManagement::restore(&t, screen, env(&store), 1, Some("library_grid"));
+            let hit = page.controls.iter().find(|(c, _)| matches!(c, Control::Density)).unwrap().1.rect();
+            assert!(!hit.is_empty());
+            tap(&mut page, &t, screen, hit);
+            draw(&mut page, &t, screen);
+            assert!(page.picker.is_some());
+            let (result, _) = tap(&mut page, &t, screen, Rect::new(0, 0, 50, 50));
+            assert!(matches!(result, Action::None) && page.picker.is_none());
+            assert_eq!(store.settings().library_grid, GridDensity::Auto);
+            tap(&mut page, &t, screen, hit);
+            draw(&mut page, &t, screen);
+            let option = page.picker.as_ref().unwrap().option_rect(2);
+            crate::ui::fit::check_targets(&t, screen, &[option]);
+            tap(&mut page, &t, screen, option);
+            assert!(page.picker.is_none());
+            assert_eq!(Store::at(path).settings().library_grid, GridDensity::MoreBooks);
+        }
+        Ok(())
+    }
 
     #[test]
     fn owner_packing_fills_each_page_without_splitting_rows_or_changing_order() -> anyhow::Result<()> {

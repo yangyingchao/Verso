@@ -275,6 +275,14 @@ impl Screen for Books {
                 cx.line(heading, t.heading, self.header, HAlign::Left);
             }
             let row_status = if self.list() { rows::status_width(cx) } else { 0 };
+            // Keep book labels at a readable physical size on larger panels.
+            // Header, folders, Search and List retain their own typography.
+            let mut tile = t.clone();
+            if self.search.is_none() && !self.in_groups() {
+                tile.small.size = tile.small.size.min(t.pt(9.));
+                tile.caption.size = tile.caption.size.min(t.pt(8.));
+                tile.heading.size = tile.heading.size.min(t.pt(12.));
+            }
             for (i, cell) in self.grid.cells() {
                 if self.list() {
                     self.draw_row(cx, i, cell, row_status);
@@ -330,7 +338,11 @@ impl Screen for Books {
                 }
                 let book = &self.books[i - self.lead()];
                 let cover = self.cover_rect(cell, t);
-                draw_cover(cx, book, cover, &self.store, &mut self.thumbnails);
+                let cx = &mut cx.with_theme(&tile);
+                let t = cx.theme;
+                let badge = self.series_badges && (self.selection.is_none() || self.carrying());
+                let number = library::series_badge(book).filter(|_| badge);
+                draw_cover(cx, book, cover, &self.store, &mut self.thumbnails, number.is_some());
                 if self.grid.pressed() == Some(i) {
                     cx.canvas.stroke_rounded_rect(cover, 0.0, (2 * t.border) as f32, INK);
                     cx.hint(cover, RefreshMode::Fast);
@@ -348,8 +360,6 @@ impl Screen for Books {
                 if home_entry.is_some_and(|e| e.is_pinned()) {
                     draw_pinned_badge(cx, cover);
                 }
-                let badge = self.series_badges && !self.is_home() && (self.selection.is_none() || self.carrying());
-                let number = library::series_badge(book).filter(|_| badge);
                 if let Some(number) = &number {
                     draw_number_badge(cx, cover, number);
                 }

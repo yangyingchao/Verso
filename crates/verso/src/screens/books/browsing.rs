@@ -34,6 +34,7 @@ pub(super) struct Browsing {
     pub empty: Pane,
     pub empty_paths: Vec<PathBuf>,
     pub empty_grid: Grid,
+    pub grid_anchor: Option<(u64, Target)>,
     pub empty_pages: std::collections::BTreeMap<Option<PathBuf>, usize>,
     pub publication: Option<Snapshot>,
     pub status: library::worker::Status,
@@ -52,6 +53,7 @@ impl Browsing {
             main,
             empty: Pane::new(21),
             empty_paths: Vec::new(),
+            grid_anchor: None,
             empty_grid: Grid::new(0, 3, 1),
             empty_pages: std::collections::BTreeMap::new(),
             publication: None,
@@ -195,7 +197,8 @@ impl Books {
             self.path_rect = v.rect(left, 47., sort - left, 44.);
             self.browse_rect = self.path_rect;
             self.header = Rect::default();
-            self.grid = library_grid(self.screen, area, self.lead() + self.books.len(), self.view, false, &t);
+            let density = if self.in_groups() { crate::store::GridDensity::Auto } else { self.density };
+            self.grid = library_grid(self.screen, area, self.lead() + self.books.len(), self.view, density, &t);
             if self.view == LibraryView::Tiles && !self.tiles.is_empty() {
                 let opened = self.navigation.group.is_some();
                 let dense = opened || self.tiles.len() > 8;
@@ -281,16 +284,39 @@ impl Books {
             .or_else(|| self.tile(i).map(|g| Target::Group(g.group.clone(), g.series.clone())))
             .or_else(|| self.grid_book(i).map(|b| Target::Book(b.id.clone())))
     }
+    /// The old first tile may now be in the middle of the page. Reuse it
+    /// across further reflows while it still belongs to this visible page.
+    pub(super) fn reflow_target(&self) -> Option<Target> {
+        if let Some((key, target)) = &self.browsing.grid_anchor
+            && *key == self.collection_key()
+            && self.view == LibraryView::Tiles
+            && self.search.is_none()
+            && !self.in_groups()
+            && self.grid.paging().range(self.grid.page).any(|i| match target {
+                Target::Book(id) => self.grid_book(i).is_some_and(|book| &book.id == id),
+                Target::Folder(path) => self.folders.get(i) == Some(path),
+                Target::Group(..) => false,
+            })
+        {
+            return Some(target.clone());
+        }
+        self.visible_target()
+    }
+
     pub(super) fn restore_visible_target(&mut self, target: Option<Target>, t: &Theme) {
-        let i = match target {
-            Some(Target::Folder(p)) => self.folders.iter().position(|f| *f == p),
+        let i = match &target {
+            Some(Target::Folder(p)) => self.folders.iter().position(|f| f == p),
             Some(Target::Group(g, s)) => {
-                self.tiles.iter().position(|x| x.group == g && x.series == s).map(|i| self.folders.len() + i)
+                self.tiles.iter().position(|x| &x.group == g && &x.series == s).map(|i| self.folders.len() + i)
             }
-            Some(Target::Book(id)) => self.books.iter().position(|b| b.id == id).map(|i| self.lead() + i),
+            Some(Target::Book(id)) => self.books.iter().position(|b| &b.id == id).map(|i| self.lead() + i),
             None => None,
         };
+        self.browsing.grid_anchor = None;
         if let Some(i) = i {
+            if self.view == LibraryView::Tiles && self.search.is_none() && !self.in_groups() {
+                self.browsing.grid_anchor = target.map(|target| (self.collection_key(), target));
+            }
             self.pager.set(i / self.grid.paging().per_page.max(1), self.pager.pages);
             self.grid.page = self.pager.page;
             self.sync_main_page();
@@ -594,7 +620,7 @@ impl Books {
             saved: self.browsing.saved_navigation.clone(),
             contextual_choices: self.browsing.contextual_choices,
             active_choices: Choices { sort: self.sort, view: self.view },
-            anchor: self.visible_target(),
+            anchor: self.reflow_target(),
             empty_pages: self.browsing.empty_pages.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             main: self.browsing.main.collection.clone(),
             empty: self.browsing.empty.collection.clone(),

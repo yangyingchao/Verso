@@ -207,6 +207,7 @@ pub struct Books {
     /// Show the Reading stats card on Home (Settings → Library → Home).
     home_reading_stats: bool,
     /// Tiles or rows in Library and Search, chosen in the sort menu.
+    density: crate::store::GridDensity,
     view: LibraryView,
     /// Every book's key in `sort`; cleared with preview picks.
     sort_keys: sort::Keys,
@@ -457,6 +458,7 @@ impl Books {
             progress: progress::Look::of(&settings),
             home_recent_books: settings.home_recent_books,
             home_reading_stats: settings.home_reading_stats,
+            density: settings.library_grid,
             view: settings.library_view,
             sort_keys: sort::Keys::default(),
             folders: Vec::new(),

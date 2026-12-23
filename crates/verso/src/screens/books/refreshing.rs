@@ -53,7 +53,7 @@ impl Books {
         let old_capacity = self.grid.paging().per_page;
         let anchor = (self.grid.rect() == self.browsing.main.body
             && self.browsing.main.collection.gesture_owner(Rect::default()).key == self.collection_key())
-        .then(|| self.visible_target())
+        .then(|| self.reflow_target())
         .flatten();
         self.pending_opened = false;
         self.prepare_browsing();
@@ -252,21 +252,21 @@ impl Books {
     /// one line when the view holds only folders (List).
     /// Shared by `refresh` and Home's off-thread warm-up so prefetched cover
     /// sizes match the browsing grid pixel-for-pixel.
-    pub(super) fn browsing_grid(&self, count: usize, folders_only: bool, t: &Theme) -> Grid {
-        Self::browsing_grid_for(self.screen, count, self.view, folders_only, t)
+    pub(super) fn browsing_grid(&self, count: usize, t: &Theme) -> Grid {
+        Self::browsing_grid_for(self.screen, count, self.view, self.density, t)
     }
-    pub(super) fn browsing_grid_for(
+    pub(in crate::screens) fn browsing_grid_for(
         screen: Rect,
         count: usize,
         view: LibraryView,
-        folders_only: bool,
+        density: crate::store::GridDensity,
         t: &Theme,
     ) -> Grid {
         let v = crate::ui::layout::ReferenceViewport::new(screen);
         let t = t.with_reference(v);
         let landscape = screen.w > screen.h;
         let area = if landscape { v.rect(15., 92., 408., 267.) } else { v.rect(15., 92., 330., 343.) };
-        library_grid(screen, area, count, view, folders_only, &t)
+        library_grid(screen, area, count, view, density, &t)
     }
 
     /// A book's cover in grid cell `cell`. Every cell's cover has the size
@@ -420,6 +420,7 @@ impl Books {
     }
     /// Shows another page of the browsing grid: arrows, swipes and the page jump.
     pub(super) fn go_to_page(&mut self, page: usize, cx: &mut EventCx) {
+        self.browsing.grid_anchor = None;
         self.pager.set(page, self.pager.pages);
         self.grid.page = self.pager.page;
         self.sync_main_page();

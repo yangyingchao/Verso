@@ -44,8 +44,9 @@ pub use dictionary_folders::{
 pub use drawer::DrawerConfiguration;
 use serde::{Deserialize, Serialize};
 pub use settings::{
-    AutoRotate, DRAWER_TILES, FolderPreview, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS, MAX_DRAWER_TILES,
-    PaginationSwipe, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow, UiFont,
+    AutoRotate, DRAWER_TILES, FolderPreview, GridDensity, KeptLight, LibraryView, MAX_DAILY_GOAL_MINS,
+    MAX_DRAWER_TILES, PaginationSwipe, ProgressStyle, Settings, SleepBackground, SleepFit, SleepOrder, SleepShow,
+    UiFont,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEFAULT_PAGE_FLASH, LEGACY_DRAWER_TILES};

@@ -402,7 +402,7 @@ impl Books {
         self.warm_seq = self.warm_seq.wrapping_add(1);
         self.warm_touched.clear();
         self.opened_touched = false;
-        let per_page = self.browsing_grid(0, false, t).paging().per_page;
+        let per_page = self.browsing_grid(0, t).paging().per_page;
         // List picks no previews; the warm-up still loads reading states.
         let list = self.view == LibraryView::List;
         self.library.warm(WarmRequest {
@@ -467,7 +467,7 @@ impl Books {
             return Vec::new();
         }
         let t = &self.library_theme(t);
-        let grid = self.browsing_grid(warm.total_items, false, t);
+        let grid = self.browsing_grid(warm.total_items, t);
         let mut specs = Vec::new();
         let mut add = |id: &str, cover: &Cover, rect: Rect, fit: Fit| specs.extend(CoverSpec::of(id, cover, rect, fit));
         for ((_, cell), tile) in grid.cells_for_page(warm.page).into_iter().zip(&warm.tiles) {
