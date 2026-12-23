@@ -99,7 +99,6 @@ impl Selection {
             if pager {
                 dock = dock.split_left(main.slot.x - dock.x).0;
             }
-            // Split the original 5 px inset across both ends so Select all still fits inline.
             let group = dock.center_box(t.px(277.).min(dock.w - t.px(5.)), dock.h);
             for (i, button) in buttons.into_iter().enumerate() {
                 button.place(group.column(4, 0, i), t);
@@ -119,18 +118,19 @@ impl Selection {
                 HAlign::Left,
             );
         }
-        let landscape = self.count.w > cx.theme.px(350.);
+        // Only the two wide portrait move controls use inline labels.
+        let stacked = !self.carrying || self.count.w > cx.theme.px(350.);
         if self.carrying {
-            draw_action(cx, &self.paste, Icon::FolderInput, true, landscape);
+            draw_action(cx, &self.paste, Icon::FolderInput, true, stacked);
         } else {
             let (label, icon) =
                 if all_selected { ("Clear all", Icon::ClearAll) } else { ("Select all", Icon::SelectAll) };
             self.all.label = label.into();
-            draw_action(cx, &self.all, icon, false, landscape);
-            draw_action(cx, &self.move_items, Icon::FolderInput, false, landscape);
-            draw_action(cx, &self.delete, Icon::Trash, false, landscape);
+            draw_action(cx, &self.all, icon, false, stacked);
+            draw_action(cx, &self.move_items, Icon::FolderInput, false, stacked);
+            draw_action(cx, &self.delete, Icon::Trash, false, stacked);
         }
-        draw_action(cx, &self.cancel, Icon::Close, false, landscape);
+        draw_action(cx, &self.cancel, Icon::Close, false, stacked);
     }
 }
 impl Books {
@@ -423,7 +423,7 @@ pub(super) fn selection_delete_message(contents: &files::Contents, has_folders: 
 
 /// Paint the approved horizontal/vertical contextual controls over the same
 /// native Button owners and their disjoint 44 px input allocations.
-fn draw_action(cx: &mut DrawCx, button: &Button, icon: Icon, primary: bool, landscape: bool) {
+fn draw_action(cx: &mut DrawCx, button: &Button, icon: Icon, primary: bool, stacked: bool) {
     let t = cx.theme;
     let r = button.rect();
     let fg = if button.enabled { INK } else { crate::ui::theme::DISABLED_TEXT };
@@ -440,8 +440,8 @@ fn draw_action(cx: &mut DrawCx, button: &Button, icon: Icon, primary: bool, land
     }
     let style = t.body.size(t.px_f32(10.)).gray(fg);
     let gap = t.px(18.);
-    let width = cx.text.width(&button.label, style).ceil() as i32;
-    if landscape || width + gap > r.w {
+    let width = if stacked { 0 } else { cx.text.width(&button.label, style).ceil() as i32 };
+    if stacked || width + gap > r.w {
         cx.icon(icon, Rect::new(r.x, r.y + t.px(5.), r.w, t.px(16.)), t.px(14.), fg);
         cx.line(&button.label, style, Rect::new(r.x, r.y + t.px(22.), r.w, t.px(16.)), HAlign::Center);
     } else {

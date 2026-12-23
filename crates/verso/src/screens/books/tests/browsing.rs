@@ -127,9 +127,9 @@ fn selection_actions_center_in_the_free_dock_and_leave_the_main_pager_usable() -
             let theme = b.library_theme(&t);
             b.layout_browsing(&t);
             let capacity = b.grid.paging().per_page;
-            let mut text = crate::gfx::TextRenderer::new();
+            let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
             let style = theme.body.size(theme.px_f32(10.));
-            let inline = text.width("Select all", style).ceil() as i32 + theme.px(18.);
+            let label_width = text.width("Select all", style).ceil() as i32;
             for pages in 1..=4 {
                 b.books = books[..1 + (pages - 1) * capacity].to_vec();
                 b.layout_browsing(&t);
@@ -138,7 +138,7 @@ fn selection_actions_center_in_the_free_dock_and_leave_the_main_pager_usable() -
                 let s = b.selection.as_ref().unwrap();
                 let buttons = [&s.all, &s.move_items, &s.delete, &s.cancel].map(Button::hit_rect);
                 let group = buttons[0].union(&buttons[3]);
-                assert!(wide || buttons[0].w >= inline, "Select all needs {inline}px in {:?}", buttons[0]);
+                assert!(buttons[0].w >= label_width, "Select all needs {label_width}px in {:?}", buttons[0]);
                 for r in buttons {
                     assert!(screen.contains_rect(&r) && r.w >= t.mm(7.) && r.h >= t.mm(7.));
                     assert!(pages == 1 || r.intersect(&pager).is_none());
@@ -151,7 +151,17 @@ fn selection_actions_center_in_the_free_dock_and_leave_the_main_pager_usable() -
                 };
                 assert!((before - after).abs() <= 1, "{screen:?}, {pages} pages: {group:?}");
             }
-            draw(&mut b, &t, screen);
+            canvas.fill(PAPER);
+            b.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut Vec::new()));
+            let s = b.selection.as_ref().unwrap();
+            for button in [&s.all, &s.move_items, &s.delete, &s.cancel] {
+                let r = button.rect();
+                let has_ink = |from, to| {
+                    (r.y + theme.px(from)..r.y + theme.px(to))
+                        .any(|y| (r.x..r.right()).any(|x| canvas.gray_data()[(y * screen.w + x) as usize] < 128))
+                };
+                assert!(has_ink(5., 16.) && has_ink(28., 38.), "{} needs an icon above its label", button.label);
+            }
             let counter = b.browsing.main.pagination.geometry.counter.center();
             with_cx(&t, screen, |cx| tap(&mut b, counter, cx));
             assert!(b.browsing.main.collection.expanded);
