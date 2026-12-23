@@ -324,19 +324,13 @@ impl Background {
                             store.admit_book_mutation(&mut ownership, book)?;
                         }
                     }
-                    let roots = self.store.library_folders();
                     match &operation {
                         files::NameOperation::Create(parent) => {
-                            files::watched_path(parent, &roots, false)?;
-                            crate::platform::storage::protect_namespace_source(
-                                &parent.join(files::folder_name(&name)?),
-                                &store.root(),
-                            )?;
-                            files::create_folder(parent, &name)
+                            files::create_library_folder(parent, &name, &identity, &store)
                         }
                         files::NameOperation::Rename(path) => {
                             crate::transfer::protect_upload_source(path)?;
-                            files::watched_path(path, &roots, true)?;
+                            files::watched_path(path, &store.library_folders(), true)?;
                             crate::platform::storage::protect_namespace_source(path, &self.store.root())?;
                             crate::platform::storage::protect_namespace_source(
                                 &path.with_file_name(files::folder_name(&name)?),

@@ -977,6 +977,15 @@ mod tests;
 #[cfg(test)]
 mod browser_tests;
 
+/// Native New folder uses the same spelling, enrollment and filesystem checks as Web Books.
+pub(crate) fn check_library_destination(parent: &Path, roots: &[std::path::PathBuf]) -> anyhow::Result<()> {
+    let path = parent.to_str().ok_or_else(|| anyhow::anyhow!("Invalid Library folder"))?;
+    let checked =
+        books::validate_destination(path, roots, files::list_names).map_err(|(_, message)| anyhow::anyhow!(message))?;
+    anyhow::ensure!(checked == parent, "Library destination changed. Choose it again.");
+    Ok(())
+}
+
 /// Must be checked under BookWrite by folder mutators. Upload owners register
 /// their part while holding the same guard, then release it for body streaming.
 pub(crate) fn protect_upload_source(path: &std::path::Path) -> anyhow::Result<()> {

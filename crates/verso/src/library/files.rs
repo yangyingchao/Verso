@@ -176,6 +176,23 @@ pub fn validate_name(parent: &Path, name: &str) -> Result<PathBuf> {
 /// app removed the folder meanwhile.
 const GONE: &str = "This folder no longer exists";
 
+/// Called under BookWrite. Never share the creation exception with move, rename or delete.
+pub(super) fn create_library_folder(parent: &Path, name: &str, identity: &Identity, store: &Store) -> Result<PathBuf> {
+    let roots = store.library_folders();
+    let target = parent.join(folder_name(name)?);
+    if crate::platform::storage::document_folder_parent(parent, &roots) {
+        crate::transfer::check_library_destination(parent, &roots)?;
+        crate::platform::storage::protect_library_namespace(parent, &store.root(), true)?;
+        crate::platform::storage::protect_library_namespace(&target, &store.root(), false)?;
+    } else {
+        watched_path(parent, &roots, false)?;
+        crate::platform::storage::protect_namespace_source(&target, &store.root())?;
+    }
+    ensure!(identity.matches(parent), "The selected folder has changed");
+    ensure!(store.library_folders() == roots, "Library roots changed");
+    create_folder(parent, name)
+}
+
 pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf> {
     let path = validate_name(parent, name)?;
     match std::fs::create_dir(&path) {
@@ -1130,6 +1147,37 @@ mod tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ))
     }
+    #[test]
+    fn new_folder_rechecks_enrollment_permissions_and_the_selected_parent() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path().canonicalize()?;
+        let store = Store::at(dir.join("data"));
+        let parent = dir.join("documents/epub-redesign");
+        std::fs::create_dir_all(&parent)?;
+        store.save_library_folders(vec![parent.clone()])?;
+        let roots = store.library_folders();
+        let identity = Identity::read(&parent)?;
+        let _owner = store.lock_books();
+        crate::transfer::check_library_destination(&parent, &roots)?;
+        let child = create_library_folder(&parent, "  Tiểu thuyết  ", &identity, &store)?;
+        assert!(child.is_dir() && child == parent.join("Tiểu thuyết"));
+        assert!(create_library_folder(&parent, "Tiểu thuyết", &identity, &store).is_err());
+        crate::transfer::check_library_destination(&child, &roots)?;
+        assert!(crate::transfer::check_library_destination(&dir, &roots).is_err());
+        assert!(crate::transfer::check_library_destination(&child, &[]).is_err());
+        let mut perms = child.metadata()?.permissions();
+        let original = perms.clone();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&child, perms)?;
+        assert!(crate::transfer::check_library_destination(&child, &roots).is_err());
+        std::fs::set_permissions(&child, original)?;
+        std::fs::rename(&parent, dir.join("original"))?;
+        std::fs::create_dir(&parent)?;
+        assert!(create_library_folder(&parent, "Stale", &identity, &store).is_err());
+        assert!(!parent.join("Stale").exists());
+        Ok(())
+    }
+
     #[test]
     fn folder_cleanup_retains_progress_until_source_removal_is_acknowledged() -> Result<()> {
         let dir = tempfile::tempdir()?;

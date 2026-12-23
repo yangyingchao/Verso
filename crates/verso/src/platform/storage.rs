@@ -85,6 +85,16 @@ pub fn paths() -> &'static DevicePaths {
     &PATHS
 }
 
+/// A discovery root alone does not grant write access to all Kindle documents.
+/// Only New folder may add an empty child under a separately enrolled folder.
+/// The original shared EPUB tree stays read-only, even when enrolled directly.
+pub(crate) fn document_folder_parent(parent: &Path, roots: &[PathBuf]) -> bool {
+    let documents = Path::new("/mnt/us/documents");
+    verso_update::identity::web_book_source(parent)
+        && relative_namespace(parent, &documents.join("epub")).is_none()
+        && roots.iter().any(|root| root != documents && root.starts_with(documents) && parent.starts_with(root))
+}
+
 /// Validate effective writable destinations before engines, services or UI start.
 /// The explicitly configured shared Kindle book folder is read-only; every
 /// application record and writable destination remains in the fork namespace.
@@ -283,6 +293,29 @@ mod tests {
 #[cfg(test)]
 mod startup_default_tests {
     use super::*;
+    #[test]
+    fn kindle_new_folder_requires_an_enrolled_document_subtree() {
+        let docs = Path::new("/mnt/us/documents");
+        let root = docs.join("epub-redesign");
+        let roots = std::slice::from_ref(&root);
+        for parent in [root.clone(), root.join("Novels")] {
+            assert!(document_folder_parent(&parent, roots));
+            assert!(!verso_update::identity::writable(&parent));
+            assert!(!document_folder_parent(&parent, &[docs.to_owned()]));
+            assert!(!document_folder_parent(&parent, &[]));
+        }
+        assert!(!document_folder_parent(&docs.join("epub-redesign-other"), roots));
+        for name in ["epub", "EPUB/Novels", "epub-redesign/Book.sdr", ".hidden", "KOREADER", "FOLDER~1", "system"] {
+            let path = docs.join(name);
+            assert!(!document_folder_parent(&path, std::slice::from_ref(&path)), "{name}");
+        }
+        let data = Path::new("/mnt/us/verso-redesign/data");
+        protect_library_namespace(&root.join("Novels"), data, false).unwrap();
+        for name in ["Verso", "Verso Redesign.sh", "KUAL.azw2", "Books.sdr", "Alias~1", "Shelf."] {
+            assert!(protect_library_namespace(&root.join(name), data, false).is_err(), "{name}");
+        }
+    }
+
     #[test]
     fn kindle_documents_is_only_the_discovery_default() {
         let p = kindle(Path::new("/mnt/us"));
