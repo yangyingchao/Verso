@@ -3,7 +3,7 @@
 //! Legacy physical fields/callers retain their metrics until their own migration.
 //! Both paths use native fonts and keep document typography independent.
 
-use crate::gfx::{Family, TextStyle, Weight};
+use crate::gfx::{Family, Icon, TextStyle, Weight};
 
 // Grays, all exact steps of the panel's 16-level scale (multiples of 0x11),
 // so they show without dithering.
@@ -117,32 +117,21 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// I2.1 font roles/weights/leading are retained. In an adopted viewport,
-    /// frozen logical sizes replace physical minima; legacy roles keep points.
+    /// Pair each role's point size with its logical size in a reference viewport.
     pub fn text(&self, role: TypeRole) -> TextStyle {
-        let (pt, weight, family, gray, tracking, leading) = match role {
-            TypeRole::Metadata => (9.0, Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
-            TypeRole::Secondary => (10.0, Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
-            TypeRole::Body => (10.5, Weight::Regular, Family::Sans, INK, 0.0, 1.5),
-            TypeRole::Label => (10.5, Weight::Medium, Family::Sans, LABEL, 0.0, 1.2),
-            TypeRole::Value => (11.5, Weight::SemiBold, Family::Sans, INK, 0.0, 1.2),
-            TypeRole::Heading => (13.0, Weight::SemiBold, Family::Sans, INK, -0.015, 1.2),
-            TypeRole::ScreenTitle => (16.5, Weight::SemiBold, Family::Serif, INK, -0.015, 1.12),
-            TypeRole::BookTitle => (23.0, Weight::SemiBold, Family::Serif, INK, -0.025, 1.12),
-            TypeRole::Section => (9.0, Weight::Medium, Family::Sans, SECONDARY, 0.05, 1.15),
+        let size = |points, logical| {
+            if self.reference_scale.is_some() { self.px(logical) as f32 } else { self.pt(points) }
         };
-        let size = if self.reference_scale.is_some() {
-            self.px(match role {
-                TypeRole::Metadata | TypeRole::Section => 11.0,
-                TypeRole::Secondary => 12.0,
-                TypeRole::Body | TypeRole::Label => 13.0,
-                TypeRole::Value => 14.0,
-                TypeRole::Heading => 16.0,
-                TypeRole::ScreenTitle => 20.0,
-                TypeRole::BookTitle => 28.0,
-            }) as f32
-        } else {
-            self.pt(pt)
+        let (size, weight, family, gray, tracking, leading) = match role {
+            TypeRole::Metadata => (size(9.0, 11.0), Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
+            TypeRole::Secondary => (size(10.0, 12.0), Weight::Regular, Family::Sans, SECONDARY, 0.0, 1.25),
+            TypeRole::Body => (size(10.5, 13.0), Weight::Regular, Family::Sans, INK, 0.0, 1.5),
+            TypeRole::Label => (size(10.5, 13.0), Weight::Medium, Family::Sans, LABEL, 0.0, 1.2),
+            TypeRole::Value => (size(11.5, 14.0), Weight::SemiBold, Family::Sans, INK, 0.0, 1.2),
+            TypeRole::Heading => (size(13.0, 16.0), Weight::SemiBold, Family::Sans, INK, -0.015, 1.2),
+            TypeRole::ScreenTitle => (size(16.5, 20.0), Weight::SemiBold, Family::Serif, INK, -0.015, 1.12),
+            TypeRole::BookTitle => (size(23.0, 28.0), Weight::SemiBold, Family::Serif, INK, -0.025, 1.12),
+            TypeRole::Section => (size(9.0, 11.0), Weight::Medium, Family::Sans, SECONDARY, 0.05, 1.15),
         };
         let style = TextStyle::new(size, weight, family).gray(gray).tracking(tracking).leading(leading);
         if matches!(role, TypeRole::Value) { style.tabular_numbers() } else { style }
@@ -162,12 +151,12 @@ impl Theme {
         let mut t = self.clone();
         t.reference_scale = Some(viewport.scale);
         t.margin = t.px(16.0);
-        t.target = t.px(44.0);
+        t.target = t.control_target();
         t.icon = t.px(18.0);
         t.icon_small = t.px(14.0);
         t.hairline = t.px(1.0).max(1);
         t.border = t.px(1.25).max(1);
-        t.radius = t.px_f32(3.0);
+        t.radius = t.control_radius();
         t
     }
     pub fn control_target(&self) -> i32 {
@@ -180,22 +169,24 @@ impl Theme {
         self.px_f32(3.0)
     }
 
-    pub fn space(&self, space: Space) -> i32 {
-        if self.reference_scale.is_some() {
-            self.px(match space {
-                Space::Label => 4.0,
-                Space::Related => 8.0,
-                Space::Group => 12.0,
-                Space::Section => 16.0,
-            })
-        } else {
-            self.mm(match space {
-                Space::Label => 1.0,
-                Space::Related => 2.0,
-                Space::Group => 3.0,
-                Space::Section => 4.0,
-            })
+    /// Optical size for icons beside a control label, independent of the hit area.
+    pub fn control_icon_size(&self, icon: Icon) -> i32 {
+        match icon {
+            Icon::PanelArrowRight => self.px(14.0),
+            Icon::ProgressTop | Icon::ProgressBottom => self.px(16.0),
+            Icon::AlignLeft | Icon::AlignJustify | Icon::ParagraphIndent | Icon::ParagraphSpaced => self.px(24.0),
+            _ => self.icon_small,
         }
+    }
+
+    pub fn space(&self, space: Space) -> i32 {
+        let (mm, logical) = match space {
+            Space::Label => (1.0, 4.0),
+            Space::Related => (2.0, 8.0),
+            Space::Group => (3.0, 12.0),
+            Space::Section => (4.0, 16.0),
+        };
+        if self.reference_scale.is_some() { self.px(logical) } else { self.mm(mm) }
     }
 
     pub fn for_dpi(dpi: u32) -> Self {

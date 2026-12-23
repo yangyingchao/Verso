@@ -3,7 +3,7 @@
 use crate::geom::Rect;
 use crate::gfx::{HAlign, Icon};
 use crate::ui::gesture::Gesture;
-use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER, Theme};
+use crate::ui::theme::{INK, INK_FILL, INK3, LINE, PAPER, Theme, TypeRole};
 use crate::ui::widget::DrawCx;
 
 /// Space each side of a segment's label.
@@ -49,11 +49,17 @@ pub struct Segmented {
     down_on: Option<usize>,
 }
 
+/// Horizontal tabs and choices share centering, including the extra pixel for text rounding.
+fn icon_label_rects(r: Rect, icon: i32, gap: i32, label: i32) -> (Rect, Rect) {
+    let x = r.center().x - (icon + gap + label) / 2;
+    (Rect::new(x, r.y, icon, r.h), Rect::new(x + icon + gap, r.y, label + 1, r.h))
+}
+
 fn draw_tab_icon(cx: &mut DrawCx, icon: Icon, r: Rect, size: i32, gray: u8) {
     if icon == Icon::TextSize {
         let style = cx
             .theme
-            .text(crate::ui::theme::TypeRole::Value)
+            .text(TypeRole::Value)
             .family(crate::gfx::Family::Serif)
             .size(cx.theme.px(10.0) as f32)
             .leading(1.0)
@@ -103,27 +109,21 @@ impl Segmented {
 
     /// Measured equal-column width; the host wraps/recomposes the entire group.
     pub fn measured_width(&self, t: &Theme, text: &mut crate::gfx::TextRenderer) -> i32 {
+        let gap = t.px(8.0);
+        let style = t.text(TypeRole::Label);
+        let mut label_width = |s: &str| text.width(s, style).ceil() as i32;
         let widest = self
             .items
             .iter()
             .map(|item| match item {
-                Segment::Text(s) | Segment::IconText(_, s) => {
-                    text.width(s, t.text(crate::ui::theme::TypeRole::Label)).ceil() as i32
-                        + if matches!(item, Segment::IconText(_, _)) {
-                            match item {
-                                Segment::IconText(icon, _) => super::button::control_icon_size(t, *icon) + t.px(8.0),
-                                _ => 0,
-                            }
-                        } else {
-                            0
-                        }
-                }
+                Segment::Text(s) => label_width(s),
+                Segment::IconText(icon, s) => label_width(s) + (t.control_icon_size(*icon) + gap),
                 _ => t.icon_small,
             })
             .max()
             .unwrap_or(0);
         let n = self.items.len() as i32;
-        n * (widest + 2 * t.px(8.0)).max(t.px(24.0)) + (n - 1).max(0) * t.px(8.0)
+        n * (widest + 2 * gap).max(t.px(24.0)) + (n - 1).max(0) * gap
     }
 
     /// Gives longer labels wider segments instead of equal columns.
@@ -149,7 +149,7 @@ impl Segmented {
     }
 
     pub fn draw_tabs(&self, cx: &mut DrawCx) {
-        use crate::ui::theme::{SECONDARY, TypeRole};
+        use crate::ui::theme::SECONDARY;
         let t = cx.theme;
         for (i, (r, item)) in self.segments().zip(&self.items).enumerate() {
             let selected = i == self.selected;
@@ -168,9 +168,9 @@ impl Segmented {
                         cx.line(label, style, Rect { y: r.y + t.px(36.0), h: t.px(14.0), ..r }, HAlign::Center);
                     } else {
                         let w = cx.text.width(label, style).ceil() as i32;
-                        let x = r.center().x - (iw + t.px(8.0) + w) / 2;
-                        draw_tab_icon(cx, *icon, Rect::new(x, r.y, iw, r.h), iw, fg);
-                        cx.line(label, style, Rect::new(x + iw + t.px(8.0), r.y, w + 1, r.h), HAlign::Left);
+                        let (glyph, text) = icon_label_rects(r, iw, t.px(8.0), w);
+                        draw_tab_icon(cx, *icon, glyph, iw, fg);
+                        cx.line(label, style, text, HAlign::Left);
                     }
                 }
                 _ => {}
@@ -315,7 +315,7 @@ impl Segmented {
             if let Segment::Text(label) = item {
                 cx.line(
                     label,
-                    t.text(crate::ui::theme::TypeRole::Label)
+                    t.text(TypeRole::Label)
                         .size(t.px_f32(12.))
                         .weight(if active { crate::gfx::Weight::SemiBold } else { crate::gfx::Weight::Regular })
                         .gray(if active { PAPER } else { INK }),
@@ -335,53 +335,34 @@ impl Segmented {
             if self.rect.is_empty() {
                 return;
             }
-            use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, ROW, RULE, TypeRole};
-            for (i, (target, item)) in self.segments().zip(&self.items).enumerate() {
+            use crate::ui::theme::{DISABLED_BORDER, DISABLED_TEXT, ROW, RULE};
+            let radius = t.control_radius();
+            let style = t.text(TypeRole::Label);
+            let gap = t.px(8.0);
+            for (i, (r, item)) in self.segments().zip(&self.items).enumerate() {
                 let disabled = self.disabled.contains(&i);
-                let selected = i == self.selected;
                 let pressed = self.down_on == Some(i) && !disabled;
-                let r = target;
-                let fill = if disabled {
-                    PAPER
-                } else if selected || pressed {
-                    INK_FILL
+                let (fill, fg, border) = if disabled {
+                    (PAPER, DISABLED_TEXT, DISABLED_BORDER)
+                } else if i == self.selected || pressed {
+                    (INK_FILL, PAPER, INK_FILL)
                 } else {
-                    ROW
+                    (ROW, INK, RULE)
                 };
-                let fg = if disabled {
-                    DISABLED_TEXT
-                } else if selected || pressed {
-                    PAPER
-                } else {
-                    INK
-                };
-                cx.canvas.fill_rounded_rect(r, t.control_radius(), fill);
-                cx.canvas.stroke_rounded_rect(
-                    r,
-                    t.control_radius(),
-                    t.hairline as f32,
-                    if disabled {
-                        DISABLED_BORDER
-                    } else if selected || pressed {
-                        INK_FILL
-                    } else {
-                        RULE
-                    },
-                );
+                cx.canvas.fill_rounded_rect(r, radius, fill);
+                cx.canvas.stroke_rounded_rect(r, radius, t.hairline as f32, border);
                 if pressed {
                     cx.hint(r, crate::platform::RefreshMode::Fast);
                 }
+                let style = style.gray(fg);
                 match item {
-                    Segment::Text(s) => {
-                        cx.line(s, t.text(TypeRole::Label).gray(fg), r.inset_xy(t.px(8.0), 0), HAlign::Center)
-                    }
+                    Segment::Text(s) => cx.line(s, style, r.inset_xy(gap, 0), HAlign::Center),
                     Segment::IconText(icon, label) => {
-                        let style = t.text(TypeRole::Label).gray(fg);
                         let w = cx.text.width(label, style).ceil() as i32;
-                        let icon_size = super::button::control_icon_size(t, *icon);
-                        let x = r.center().x - (icon_size + t.px(8.0) + w) / 2;
-                        cx.icon(*icon, Rect::new(x, r.y, icon_size, r.h), icon_size, fg);
-                        cx.line(label, style, Rect::new(x + icon_size + t.px(8.0), r.y, w + 1, r.h), HAlign::Left);
+                        let icon_size = t.control_icon_size(*icon);
+                        let (glyph, text) = icon_label_rects(r, icon_size, gap, w);
+                        cx.icon(*icon, glyph, icon_size, fg);
+                        cx.line(label, style, text, HAlign::Left);
                     }
                     Segment::Icon(icon) => cx.icon(*icon, r, t.icon_small, fg),
                     Segment::Glyph(draw) => draw(cx, r, fg),

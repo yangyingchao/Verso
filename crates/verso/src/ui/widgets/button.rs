@@ -42,17 +42,6 @@ pub fn fit_label(
     (style, pad)
 }
 
-/// The frozen reader-format glyphs use a 24 px optical box, independently
-/// of the smaller accessory icon and the control's touch target.
-pub(crate) fn control_icon_size(t: &Theme, icon: Icon) -> i32 {
-    match icon {
-        Icon::PanelArrowRight => t.px(14.),
-        Icon::ProgressTop | Icon::ProgressBottom => t.px(16.0),
-        Icon::AlignLeft | Icon::AlignJustify | Icon::ParagraphIndent | Icon::ParagraphSpaced => t.px(24.0),
-        _ => t.icon_small,
-    }
-}
-
 pub struct Button {
     pub label: String,
     pub icon: Option<Icon>,
@@ -125,8 +114,7 @@ impl Button {
     /// reserve safe expansion separately. Legacy buttons retain the 9 mm floor.
     pub fn place(&mut self, rect: Rect, theme: &Theme) {
         self.rect = rect;
-        let target = if self.foundation { theme.control_target() } else { theme.target };
-        self.hit = if self.foundation { rect } else { rect.at_least(target, target) };
+        self.hit = if self.foundation { rect } else { rect.at_least(theme.target, theme.target) };
     }
 
     /// Expand only inside space already allocated by the host. A disjoint
@@ -140,13 +128,16 @@ impl Button {
         true
     }
 
+    fn icon_size(&self, theme: &Theme, icon: Icon) -> i32 {
+        if self.foundation { theme.control_icon_size(icon) } else { theme.icon_small }
+    }
+
     pub fn measured_width(&self, text: &mut TextRenderer, theme: &Theme) -> i32 {
         let style = if self.foundation { theme.text(TypeRole::Label) } else { theme.button };
         text.width(&self.label, style).ceil() as i32
             + 2 * if self.foundation { theme.px(12.0) } else { theme.mm(3.0) }
             + self.icon.map_or(0, |icon| {
-                (if self.foundation { control_icon_size(theme, icon) } else { theme.icon_small })
-                    + if self.foundation { theme.px(8.0) } else { theme.mm(2.0) }
+                self.icon_size(theme, icon) + if self.foundation { theme.px(8.0) } else { theme.mm(2.0) }
             })
             + if self.check { theme.px(32.0) } else { 0 }
     }
@@ -280,7 +271,7 @@ impl Button {
         } else {
             t.mm(2.0)
         };
-        let icon_size = if self.foundation { control_icon_size(t, icon) } else { t.icon_small };
+        let icon_size = self.icon_size(t, icon);
         // Frozen centered Format tiles have no horizontal content padding.
         // Leading rows retain their 12 px inset and reserved checkmark slot.
         let pad = if self.foundation && self.choice && !self.check {
