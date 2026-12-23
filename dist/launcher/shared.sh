@@ -131,6 +131,8 @@ PPW5_SAVE_ARM=24f45e4f321e6320c609d4c13c1d6af4fa82bd410a9f4365e8339b2468442725
 PPW5_INAPP_ARM=e023e73e144a339591634fef74d83e056fc48145fe72984cc917b4aea5f61857
 # PPW5 Library folder creation and UI updates, b18fe7bb.
 PPW5_FOLDER_ARM=665bf3d82efadeb231aef429fda18128d3ab528e13ec9e1e4786d01f566dc6e9
+# PPW5 Library and File Transfer permissions, 7e77e950.
+PPW5_PERMISSIONS_ARM=0e83d7e4e9be4bb2bc3f81403f184d452e77462358d78080626f9c9579f26ec5
 # Separate trusted bootstrap tool (verso-pin b9f1875e), never an app identity.
 PIN_TOOL_SHA256=9e0b96caaa95c0490d3b4cba4fb64742ae15a4b9cd6e613918abba12b3d29a81
 PIN_TOOL="$APP_DIR/tools/vrd-pin"
@@ -166,7 +168,7 @@ image_hash() {
 }
 
 supports_live_compare() {
-    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ] || [ "$1" = "$PPW5_SAVE_ARM" ] || [ "$1" = "$PPW5_INAPP_ARM" ] || [ "$1" = "$PPW5_FOLDER_ARM" ]
+    [ "$1" = "$BUFFERED_ARM" ] || [ "$1" = "$COMPACT_ARM" ] || [ "$1" = "$PPW5_UI_ARM" ] || [ "$1" = "$PPW5_SAVE_ARM" ] || [ "$1" = "$PPW5_INAPP_ARM" ] || [ "$1" = "$PPW5_FOLDER_ARM" ] || [ "$1" = "$PPW5_PERMISSIONS_ARM" ]
 }
 
 # Called only after hashing the private copy and matching a literal above.
@@ -241,7 +243,7 @@ pin_image() {
         startup_mark pin-private-hash-ready
     fi
     case "$DEVICE:$digest" in
-        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM" | "Kindle:$PPW5_SAVE_ARM" | "Kindle:$PPW5_INAPP_ARM" | "Kindle:$PPW5_FOLDER_ARM") ;;
+        "Kindle:$LEGACY_ARM" | "Kindle:$CURRENT_ARM" | "Kindle:$D7_ARM" | "Kindle:$SHARED_BOOKS_ARM" | "Kindle:$WEB_BOOKS_ARM" | "Kindle:$PPW5_REFINED_ARM" | "Kindle:$BUFFERED_ARM" | "Kindle:$COMPACT_ARM" | "Kindle:$PPW5_UI_ARM" | "Kindle:$PPW5_SAVE_ARM" | "Kindle:$PPW5_INAPP_ARM" | "Kindle:$PPW5_FOLDER_ARM" | "Kindle:$PPW5_PERMISSIONS_ARM") ;;
         *) return 1 ;;
     esac
     # Only the first live comparison for the buffered app was performed
