@@ -28,7 +28,6 @@ pub(super) struct ReaderText {
     theme: Theme,
     screen: Rect,
     shell: Sheet,
-    tab: usize,
     selected: Option<usize>,
     compare: Button,
     preview: Option<Box<preview::Preview>>,
@@ -75,7 +74,7 @@ impl ReaderText {
         let v = ReferenceViewport::new(screen);
         let t = base.with_reference(v);
         let wide = v.logical_width == 480;
-        let panel = if wide { screen.split_right(t.px(288.0)).0 } else { screen.split_bottom(t.px(265.0)).0 };
+        let panel = Self::panel(screen, &t, false);
         let shell = Sheet::contextual(panel, screen, true).expect("Text panel fits reference viewport");
         let at =
             |x, y, w, h| Rect::new(panel.x + t.px(x), panel.y + t.px(y), t.px(x + w) - t.px(x), t.px(y + h) - t.px(y));
@@ -85,28 +84,26 @@ impl ReaderText {
             Rect::new(font_label.x + t.px(40.0), font_label.y, font_label.w - t.px(40.0), font_label.h),
             at(16.0, if wide { 13.0 } else { 11.0 }, if wide { 199.0 } else { 150.5 }, 36.0),
         );
-        let toggles =
-            [("Hyphenation", typography.hyphenate), ("Book styles", typography.book_styles)].map(|(label, on)| {
-                let i = usize::from(label == "Book styles");
-                let y = 13.0 + (i + 1) as f32 * 36.0;
-                ToggleCell::control_with_hit(
-                    label,
-                    on,
-                    at(16.0, y, if wide { 199.0 } else { 150.5 }, if wide { 36.0 } else { 32.0 }),
-                    at(16.0, y - if wide { 0.0 } else { 2.0 }, if wide { 199.0 } else { 150.5 }, 36.0),
-                    &t,
-                )
-            });
-        let mut selectors =
-            List::new(["Contrast", "Weight", "Line spacing", "Font size"].into_iter().map(Row::new).collect());
+        let toggles = std::array::from_fn(|i| {
+            let (label, on) = [("Hyphenation", typography.hyphenate), ("Book styles", typography.book_styles)][i];
+            let y = 13.0 + (i + 1) as f32 * 36.0;
+            ToggleCell::control_with_hit(
+                label,
+                on,
+                at(16.0, y, if wide { 199.0 } else { 150.5 }, if wide { 36.0 } else { 32.0 }),
+                at(16.0, y - if wide { 0.0 } else { 2.0 }, if wide { 199.0 } else { 150.5 }, 36.0),
+                &t,
+            )
+        });
+        let mut selectors = List::new(TEXT_ROWS.into_iter().map(|(label, _)| Row::new(label)).collect());
         let area = if wide { at(16.0, 144.0, 199.0, 144.0) } else { at(191.5, 11.0, 150.5, 144.0) };
-        selectors.place(Rect { h: 4 * t.px(36.0), ..area }, t.px(36.0), t.px(10.0));
+        selectors.place(Rect { h: TEXT_ROWS.len() as i32 * t.px(36.0), ..area }, t.px(36.0), t.px(10.0));
         let adjustment =
             at(0.0, if wide { 298.0 } else { 165.0 }, if wide { 288.0 } else { 360.0 }, if wide { 62.0 } else { 56.0 });
         let mut stepper = Stepper::control("—", &t);
         let (sw, sh) = Stepper::control_size(&t);
         stepper.place_control(Rect::new(panel.right() - t.px(155.0), adjustment.y + t.px(9.0), sw, sh), &t);
-        let mut tabs = Segmented::control(&["Text", "Format"], 0);
+        let mut tabs = Segmented::control(&["Text", "Format"], TAB_TEXT);
         tabs.items = vec![
             Segment::IconText(Icon::TextSize, "Text".into()),
             Segment::IconText(Icon::ReaderFormat, "Format".into()),
@@ -124,7 +121,7 @@ impl ReaderText {
         };
         // Frozen FormatControls geometry, read directly from 03/10C source.
         // Portrait's extra margins row grows upward; adjustment/tabs never move.
-        let format_panel = if wide { panel } else { screen.split_bottom(t.px(309.0)).0 };
+        let format_panel = Self::panel(screen, &t, true);
         let f = |x, y, w, h| {
             Rect::new(format_panel.x + t.px(x), format_panel.y + t.px(y), t.px(x + w) - t.px(x), t.px(y + h) - t.px(y))
         };
@@ -151,9 +148,9 @@ impl ReaderText {
                 &t,
             )
         });
-        let alignment = [("Left", Icon::AlignLeft), ("Justify", Icon::AlignJustify)].map(|(label, icon)| {
+        let alignment = std::array::from_fn(|i| {
+            let (label, icon) = [("Left", Icon::AlignLeft), ("Justify", Icon::AlignJustify)][i];
             let mut button = Button::choice(label, false).with_icon(icon);
-            let i = usize::from(label == "Justify");
             let w = (width - 8.0) / 2.0;
             button.place(
                 f(16.0 + i as f32 * (w + 8.0), if wide { 43.5 } else { 37.0 }, w, if wide { 44.0 } else { 36.0 }),
@@ -161,10 +158,10 @@ impl ReaderText {
             );
             button
         });
-        let paragraphs = [("Indent", Icon::ParagraphIndent), ("Spaced", Icon::ParagraphSpaced)].map(|(label, icon)| {
+        let paragraphs = std::array::from_fn(|i| {
+            let (label, icon) = [("Indent", Icon::ParagraphIndent), ("Spaced", Icon::ParagraphSpaced)][i];
             let mut button = Button::choice(label, false).with_icon(icon);
             button.check = wide;
-            let i = usize::from(label == "Spaced");
             let visual = if wide {
                 f(16.0, 154.5 + i as f32 * 46.0, width, 40.0)
             } else {
@@ -197,10 +194,8 @@ impl ReaderText {
         let navigation = Collection::new(1, capacity, Bounds::Known(font_rows.paging().pages()), index / capacity + 1);
         font_rows.page = navigation.displayed - 1;
         let mut more_button = Button::control("More fonts…", ButtonKind::Text).with_icon(Icon::ChevronRight);
-        more_button.place_with_hit(
-            at(if wide { 162.0 } else { 234.0 }, 1.0, 110.0, 36.0),
-            at(if wide { 162.0 } else { 234.0 }, 1.0, 110.0, 36.0),
-        );
+        let more_rect = at(if wide { 162.0 } else { 234.0 }, 1.0, 110.0, 36.0);
+        more_button.place_with_hit(more_rect, more_rect);
         let mut compare = Button::control("Preview & compare", ButtonKind::Text);
         let end = if more.is_some() { more_button.hit_rect().x } else { panel.right() - t.px(10.) };
         let x = (end - t.px(146.)).max(panel.x + t.px(58.));
@@ -214,7 +209,6 @@ impl ReaderText {
             theme: t,
             screen,
             shell,
-            tab: 0,
             selected: None,
             font,
             font_label,
@@ -248,23 +242,25 @@ impl ReaderText {
         host
     }
 
-    fn place_shell(&mut self) {
-        let panel = if self.screen.w > self.screen.h {
-            self.screen.split_right(self.theme.px(288.0)).0
+    fn panel(screen: Rect, t: &Theme, format: bool) -> Rect {
+        if screen.w > screen.h {
+            screen.split_right(t.px(288.0)).0
         } else {
-            self.screen.split_bottom(self.theme.px(if self.tab == 1 && !self.picker { 309.0 } else { 265.0 })).0
-        };
+            screen.split_bottom(t.px(if format { 309.0 } else { 265.0 })).0
+        }
+    }
+    fn place_shell(&mut self) {
+        let panel = Self::panel(self.screen, &self.theme, self.tabs.selected == TAB_FORMAT && !self.picker);
         self.shell = Sheet::contextual(panel, self.screen, true).expect("Text/Format fits reference viewport");
     }
     pub(super) fn sync(&mut self, t: &Typography) {
         self.font.label.clone_from(&t.font);
-        for (row, value) in self.selectors.rows.iter_mut().zip([
-            t.contrast.to_string(),
-            t.weight.to_string(),
-            format!("{}%", t.line_spacing),
-            format!("{} pt", t.size_pt),
-        ]) {
-            row.value = Some(value);
+        for (row, (_, setting)) in self.selectors.rows.iter_mut().zip(TEXT_ROWS) {
+            row.value = Some(match setting {
+                Adjustment::FontSize => format!("{} pt", t.size_pt),
+                Adjustment::LineSpacing => format!("{}%", t.line_spacing),
+                _ => setting.value(t).1.to_string(),
+            });
         }
         self.toggles[0].toggle.on = t.hyphenate;
         self.toggles[1].toggle.on = t.book_styles;
@@ -280,9 +276,8 @@ impl ReaderText {
             b.enabled = !self.inheritance[1].toggle.on;
             b.selected = if i == 0 { custom.indent } else { custom.spaced };
         }
-        let setting = if self.tab == 1 { Some(4) } else { self.selected };
-        if let Some(i) = setting {
-            let (range, value) = setting_value(i, t);
+        if let Some(setting) = self.active_adjustment() {
+            let (range, value) = setting.value(t);
             self.stepper.value = value.to_string();
             self.stepper.can_less = value > range.min;
             self.stepper.can_more = value < range.max;
@@ -296,7 +291,7 @@ impl ReaderText {
     pub(super) fn state(&self) -> Resume {
         Resume {
             comparison: self.preview.as_ref().map(|p| p.state()),
-            tab: self.tab,
+            tab: self.tabs.selected,
             selected: self.selected,
             picker: self.picker,
             members: self.fonts.iter().map(|f| f.name.clone()).collect(),
@@ -305,7 +300,7 @@ impl ReaderText {
         }
     }
     pub(super) fn restore(&mut self, state: &Resume, typography: &Typography) {
-        self.tab = state.tab;
+        self.tabs.selected = state.tab;
         self.selected = state.selected;
         self.picker = state.picker;
         if let Some(draft) = &state.comparison {
@@ -314,7 +309,6 @@ impl ReaderText {
                 p.restore(draft);
             }
         }
-        self.tabs.selected = self.tab;
         self.place_shell();
         if state.members == self.fonts.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
             && let Some(n) = &state.navigation
@@ -340,12 +334,8 @@ impl ReaderText {
     }
     #[cfg(test)]
     pub(super) fn selector_rect(&self, label: &str) -> Rect {
-        let i = match label {
-            "Size" => 3,
-            "Line spacing" => 2,
-            "Weight" => 1,
-            _ => 0,
-        };
+        let label = if label == "Size" { "Font size" } else { label };
+        let i = TEXT_ROWS.iter().position(|(name, _)| *name == label).expect("unknown Text selector");
         self.selectors.row_rect(i)
     }
     #[cfg(test)]
@@ -444,17 +434,24 @@ impl ReaderText {
         }
         paged
     }
+    fn active_adjustment(&self) -> Option<Adjustment> {
+        if self.tabs.selected == TAB_FORMAT {
+            Some(Adjustment::WordSpacing)
+        } else {
+            self.selected.map(|i| TEXT_ROWS[i].1)
+        }
+    }
     fn step(&mut self, step: Step, t: &mut Typography) -> bool {
-        let Some(i) = (if self.tab == 1 { Some(4) } else { self.selected }) else { return false };
-        let (range, value) = setting_value(i, t);
+        let Some(setting) = self.active_adjustment() else { return false };
+        let (range, value) = setting.value(t);
         let value = range.next(value, step == Step::More);
         let before = t.clone();
-        match i {
-            0 => t.contrast = value,
-            1 => t.weight = value,
-            2 => t.line_spacing = value,
-            3 => t.size_pt = value as f32,
-            _ => t.word_spacing = value,
+        match setting {
+            Adjustment::Contrast => t.contrast = value,
+            Adjustment::Weight => t.weight = value,
+            Adjustment::LineSpacing => t.line_spacing = value,
+            Adjustment::FontSize => t.size_pt = value as f32,
+            Adjustment::WordSpacing => t.word_spacing = value,
         }
         self.sync(t);
         before != *t
@@ -462,6 +459,33 @@ impl ReaderText {
     #[cfg(feature = "desktop")]
     pub(super) fn capture_pagination(&self) -> serde_json::Value {
         serde_json::json!({"picker":self.picker,"page":self.navigation.displayed,"pages":self.navigation.bounds.total(),"body":[self.font_rows.body_rect().x,self.font_rows.body_rect().y,self.font_rows.body_rect().w,self.font_rows.body_rect().h]})
+    }
+    fn hit_target(&self, point: Point) -> Option<Rect> {
+        let hit = |r: &Rect| r.contains(point);
+        if self.picker {
+            return self
+                .font_rows
+                .visible()
+                .map(|(_, r)| r)
+                .chain([self.compare.hit_rect()])
+                .chain(self.more.is_some().then(|| self.more_button.hit_rect()))
+                .find(hit);
+        }
+        let (less, _, more) = self.stepper.parts();
+        let common = self.tabs.segments().chain([less, more]);
+        if self.tabs.selected == TAB_TEXT {
+            common
+                .chain([self.font.hit_rect()])
+                .chain(self.toggles.iter().map(|t| t.cell))
+                .chain(self.selectors.visible().map(|(_, r)| r))
+                .find(hit)
+        } else {
+            common
+                .chain(self.alignment.iter().chain(self.paragraphs.iter()).map(Button::hit_rect))
+                .chain(self.inheritance.iter().map(|c| c.cell))
+                .chain([self.margins.cell])
+                .find(hit)
+        }
     }
     pub(super) fn on_gesture(&mut self, g: &Gesture, t: &mut Typography) -> Option<TextEvent> {
         if let Some(p) = &mut self.preview {
@@ -506,34 +530,7 @@ impl ReaderText {
             PanelGesture::Content => {}
         }
         if let Gesture::Down(p) = g {
-            self.touch = if self.picker {
-                self.font_rows
-                    .visible()
-                    .map(|(_, r)| r)
-                    .chain([self.compare.hit_rect()])
-                    .chain(self.more.is_some().then(|| self.more_button.hit_rect()))
-                    .find(|r| r.contains(*p))
-            } else {
-                let mut hits: Vec<_> =
-                    self.tabs.segments().chain([self.stepper.parts().0, self.stepper.parts().2]).collect();
-                if self.tab == 0 {
-                    hits.extend(
-                        std::iter::once(self.font.hit_rect())
-                            .chain(self.toggles.iter().map(|t| t.cell))
-                            .chain(self.selectors.visible().map(|(_, r)| r)),
-                    );
-                } else {
-                    hits.extend(
-                        self.alignment
-                            .iter()
-                            .chain(self.paragraphs.iter())
-                            .map(Button::hit_rect)
-                            .chain(self.inheritance.iter().map(|c| c.cell))
-                            .chain([self.margins.cell]),
-                    );
-                }
-                hits.into_iter().find(|r| r.contains(*p))
-            };
+            self.touch = self.hit_target(*p);
         }
         let cancel = match g {
             Gesture::Tap(p) if self.touch.is_none_or(|r| !r.contains(*p)) => Some(Gesture::Cancel(*p)),
@@ -575,30 +572,24 @@ impl ReaderText {
             }
             return None;
         }
-        if let Gesture::Swipe { dir, .. } = g {
-            let tab = match (self.tab, dir) {
-                (0, Direction::Left) => Some(1),
-                (1, Direction::Right) => Some(0),
-                _ => None,
+        let changed_tab = if let Gesture::Swipe { dir, .. } = g {
+            self.tabs.selected = match (self.tabs.selected, dir) {
+                (TAB_TEXT, Direction::Left) => TAB_FORMAT,
+                (TAB_FORMAT, Direction::Right) => TAB_TEXT,
+                _ => return None,
             };
-            if let Some(tab) = tab {
-                self.tab = tab;
-                self.tabs.selected = tab;
-                self.place_shell();
-                self.stepper.on_gesture(&Gesture::Cancel(Point::default()));
-                self.sync(t);
-            }
-            return None;
-        }
-        if let Some(tab) = self.tabs.on_gesture(g) {
-            self.tab = tab;
+            true
+        } else {
+            self.tabs.on_gesture(g).is_some()
+        };
+        if changed_tab {
             self.place_shell();
             self.stepper.on_gesture(&Gesture::Cancel(Point::default()));
             self.sync(t);
             return None;
         }
         let before = t.clone();
-        if self.tab == 0 {
+        if self.tabs.selected == TAB_TEXT {
             if self.font.on_gesture(g) {
                 self.picker = true;
                 // A new picker session starts at the current family. Returning
@@ -675,7 +666,7 @@ impl ReaderText {
                 errors.push(format!("{} exceeds its frozen allocation", toggle.label));
             }
         }
-        if self.tab == 1 && !self.picker {
+        if self.tabs.selected == TAB_FORMAT && !self.picker {
             for button in self.alignment.iter().chain(self.paragraphs.iter()) {
                 let needed = text.width(&button.label, self.theme.text(TypeRole::Label))
                     + self.theme.px_f32(32.0 + if button.check { 56.0 } else { 0.0 });
@@ -715,11 +706,11 @@ impl ReaderText {
         }
         let theme = cx.theme;
         for (i, rule) in self.rules.iter().enumerate() {
-            if self.tab == 0 || i >= 2 || (self.screen.w > self.screen.h && i == 0) {
+            if self.tabs.selected == TAB_TEXT || i >= 2 || (self.screen.w > self.screen.h && i == 0) {
                 self.shell.divider(cx, *rule, RULE);
             }
         }
-        if self.tab == 0 {
+        if self.tabs.selected == TAB_TEXT {
             let r = self.font_label;
             cx.line(
                 "Font",
@@ -771,24 +762,25 @@ impl ReaderText {
             self.adjustment.w - theme.px(172.0),
             theme.px(13.0),
         );
-        if self.tab == 0 {
+        if self.tabs.selected == TAB_TEXT {
             cx.line("ADJUSTING", theme.text(TypeRole::Section), r, HAlign::Left);
         }
-        let label = if self.tab == 1 {
-            "Word spacing (%)"
-        } else {
-            match self.selected {
-                Some(0) => "Contrast",
-                Some(1) => "Weight",
-                Some(2) => "Line spacing (%)",
-                Some(3) => "Font size (pt)",
-                _ => "Select a setting",
-            }
+        let label = match self.active_adjustment() {
+            Some(Adjustment::Contrast) => "Contrast",
+            Some(Adjustment::Weight) => "Weight",
+            Some(Adjustment::LineSpacing) => "Line spacing (%)",
+            Some(Adjustment::FontSize) => "Font size (pt)",
+            Some(Adjustment::WordSpacing) => "Word spacing (%)",
+            None => "Select a setting",
         };
         cx.line(
             label,
-            theme.text(TypeRole::Label).weight(if self.tab == 1 { Weight::SemiBold } else { Weight::Medium }),
-            if self.tab == 1 {
+            theme.text(TypeRole::Label).weight(if self.tabs.selected == TAB_FORMAT {
+                Weight::SemiBold
+            } else {
+                Weight::Medium
+            }),
+            if self.tabs.selected == TAB_FORMAT {
                 Rect { y: self.adjustment.y + theme.px(9.0), h: theme.px(40.0), ..r }
             } else {
                 Rect { y: r.bottom() + theme.px(2.0), h: theme.px(16.0), ..r }
@@ -873,13 +865,32 @@ impl ReaderText {
         self.pager.draw(cx, &self.navigation);
     }
 }
-fn setting_value(i: usize, t: &Typography) -> (Steps, i32) {
-    match i {
-        0 => (Typography::CONTRAST, t.contrast),
-        1 => (Typography::WEIGHT, t.weight),
-        2 => (Typography::LINE_SPACING, t.line_spacing),
-        3 => (Typography::SIZE, t.size_pt.round() as i32),
-        _ => (Typography::WORD_SPACING, t.word_spacing),
+#[derive(Clone, Copy)]
+enum Adjustment {
+    Contrast,
+    Weight,
+    LineSpacing,
+    FontSize,
+    WordSpacing,
+}
+
+// Format uses the same stepper without changing the selected Text row.
+const TEXT_ROWS: [(&str, Adjustment); 4] = [
+    ("Contrast", Adjustment::Contrast),
+    ("Weight", Adjustment::Weight),
+    ("Line spacing", Adjustment::LineSpacing),
+    ("Font size", Adjustment::FontSize),
+];
+
+impl Adjustment {
+    fn value(self, t: &Typography) -> (Steps, i32) {
+        match self {
+            Self::Contrast => (Typography::CONTRAST, t.contrast),
+            Self::Weight => (Typography::WEIGHT, t.weight),
+            Self::LineSpacing => (Typography::LINE_SPACING, t.line_spacing),
+            Self::FontSize => (Typography::SIZE, t.size_pt.round() as i32),
+            Self::WordSpacing => (Typography::WORD_SPACING, t.word_spacing),
+        }
     }
 }
 
@@ -984,7 +995,7 @@ mod tests {
                 assert_eq!(step, r.stepper.rect());
                 let format = r.tabs.segments().nth(1).unwrap().center();
                 tap(&mut r, format, &mut typography);
-                assert_eq!(r.tab, 1);
+                assert_eq!(r.tabs.selected, TAB_FORMAT);
                 assert_eq!(step, r.stepper.rect());
                 assert!(r.shell.rect().contains_rect(&r.margins.cell));
                 assert!(r.margins.cell.bottom() <= r.adjustment.y);
@@ -997,6 +1008,48 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn text_and_format_step_only_the_active_setting() {
+        let mut t = Typography {
+            contrast: 0,
+            weight: 400,
+            line_spacing: 120,
+            size_pt: 23.5,
+            word_spacing: 100,
+            ..Typography::default()
+        };
+        let mut r = host(Rect::new(0, 0, 1236, 1648), &t);
+        let mut expected = t.clone();
+        let more = r.stepper.parts().2.center();
+        for (index, label) in ["Contrast", "Weight", "Line spacing", "Font size"].into_iter().enumerate() {
+            assert_eq!(r.selectors.rows[index].label, label);
+            let row = r.selectors.row_rect(index).center();
+            tap(&mut r, row, &mut t);
+            match index {
+                0 => expected.contrast = 1,
+                1 => expected.weight = 425,
+                2 => expected.line_spacing = 125,
+                _ => {
+                    assert_eq!(r.selectors.rows[index].value.as_deref(), Some("23.5 pt"));
+                    assert_eq!(r.stepper.value, "24");
+                    expected.size_pt = 26.0;
+                }
+            }
+            assert!(matches!(tap(&mut r, more, &mut t), Some(TextEvent::Changed)));
+            assert_eq!(t, expected);
+        }
+        let left = r.stepper.parts().0.center();
+        r.on_gesture(&Gesture::Down(more), &mut t);
+        r.on_gesture(&Gesture::Swipe { dir: Direction::Left, from: more, to: left }, &mut t);
+        assert_eq!(r.stepper.value, "100");
+        assert!(matches!(tap(&mut r, more, &mut t), Some(TextEvent::Changed)));
+        expected.word_spacing = 110;
+        assert_eq!(t, expected);
+        r.on_gesture(&Gesture::Down(left), &mut t);
+        r.on_gesture(&Gesture::Swipe { dir: Direction::Right, from: left, to: more }, &mut t);
+        assert_eq!(r.stepper.value, "26");
+    }
+
     #[test]
     fn format_inheritance_independent_choices_disabled_hits_and_rotation() {
         for wide in [false, true] {
@@ -1048,7 +1101,7 @@ mod tests {
             let state = r.state();
             let mut rotated = host(Rect::new(0, 0, screen.h, screen.w), &t);
             rotated.restore(&state, &t);
-            assert_eq!(rotated.tab, 1);
+            assert_eq!(rotated.tabs.selected, TAB_FORMAT);
             assert!(rotated.paragraphs.iter().all(|b| !b.enabled && b.selected));
             let a = rotated.inheritance[0].cell.center();
             let p = rotated.inheritance[1].cell.center();
