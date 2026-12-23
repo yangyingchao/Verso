@@ -158,12 +158,7 @@ impl Button {
 
     /// True when the button was tapped (or long-pressed and released).
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
-        if !self.enabled {
-            // A press that was under way must not outlive being disabled.
-            self.press = Press::default();
-            return false;
-        }
-        matches!(self.press.on_gesture(g, self.hit), Some(PressEvent::Tap | PressEvent::LongPressEnd))
+        self.press.clicked(g, self.hit, self.enabled)
     }
 
     /// `on_gesture` for a button with a second action on a long-press:
@@ -354,11 +349,7 @@ impl IconButton {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> bool {
-        if !self.enabled {
-            self.press = Press::default();
-            return false;
-        }
-        matches!(self.press.on_gesture(g, self.rect), Some(PressEvent::Tap | PressEvent::LongPressEnd))
+        self.press.clicked(g, self.rect, self.enabled)
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
@@ -396,6 +387,22 @@ mod tests {
         assert!(b.is_pressed());
         assert!(b.on_gesture(&Gesture::Tap(p)));
         assert!(!b.is_pressed());
+    }
+
+    #[test]
+    fn a_hold_activates_once_at_the_configured_time() {
+        let mut b = Button::control("Options", ButtonKind::Text);
+        let rect = Rect::new(20, 20, 100, 60);
+        assert!(b.place_with_hit(rect, Rect::new(0, 0, 140, 100)));
+        let p = Point::new(10, 10); // Inside the allocated target, outside the visible button.
+        assert!(!b.on_gesture(&Gesture::Down(p)));
+        assert!(!b.on_gesture(&Gesture::LongPress(p)));
+        assert!(b.on_gesture(&Gesture::End(p)));
+        assert!(!b.on_gesture(&Gesture::Tap(p)));
+
+        assert_eq!(b.on_gesture_or_hold(&Gesture::Down(p)), None);
+        assert_eq!(b.on_gesture_or_hold(&Gesture::LongPress(p)), Some(PressEvent::LongPress));
+        assert_eq!(b.on_gesture_or_hold(&Gesture::End(p)), None);
     }
 
     #[test]

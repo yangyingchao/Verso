@@ -179,6 +179,16 @@ impl Press {
         self.down
     }
 
+    /// Single-action controls activate on lift, even after a hold. Disabling
+    /// a control mid-press cancels the pending release.
+    pub(super) fn clicked(&mut self, g: &Gesture, area: Rect, enabled: bool) -> bool {
+        if !enabled {
+            *self = Self::default();
+            return false;
+        }
+        matches!(self.on_gesture(g, area), Some(PressEvent::Tap | PressEvent::LongPressEnd))
+    }
+
     /// Feeds a gesture. `area` is the touch area.
     pub fn on_gesture(&mut self, g: &Gesture, area: Rect) -> Option<PressEvent> {
         match *g {

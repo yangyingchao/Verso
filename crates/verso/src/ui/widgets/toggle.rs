@@ -6,7 +6,7 @@ use crate::geom::Rect;
 use crate::gfx::HAlign;
 use crate::ui::gesture::Gesture;
 use crate::ui::theme::{DISABLED_BORDER, INK, INK_FILL, INK3, PAPER, Theme};
-use crate::ui::widget::{DrawCx, Press, PressEvent};
+use crate::ui::widget::{DrawCx, Press};
 
 pub struct Toggle {
     pub on: bool,
@@ -46,8 +46,7 @@ impl Toggle {
     pub fn place(&mut self, right: i32, cy: i32, theme: &Theme) {
         let (w, h) = if self.foundation { (theme.px(34.0), theme.px(19.0)) } else { Self::size(theme) };
         self.rect = Rect::new(right - w, cy - h / 2, w, h);
-        let target = if self.foundation { theme.control_target() } else { theme.target };
-        self.hit = if self.foundation { self.rect } else { self.rect.at_least(target, target) };
+        self.hit = if self.foundation { self.rect } else { self.rect.at_least(theme.target, theme.target) };
     }
 
     /// Place a shared control with a caller-reserved, disjoint interaction target.
@@ -62,17 +61,12 @@ impl Toggle {
 
     /// Returns the new value when tapped.
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
-        if !self.enabled {
-            self.press = Press::default();
-            return None;
-        }
-        match self.press.on_gesture(g, self.hit) {
-            Some(PressEvent::Tap | PressEvent::LongPressEnd) => {
-                self.on = !self.on;
-                Some(self.on)
-            }
-            _ => None,
-        }
+        self.press.clicked(g, self.hit, self.enabled).then(|| self.flip())
+    }
+
+    fn flip(&mut self) -> bool {
+        self.on = !self.on;
+        self.on
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
@@ -132,7 +126,10 @@ pub struct ToggleCell {
 
 impl ToggleCell {
     pub fn new(label: &'static str, on: bool, cell: Rect, t: &Theme) -> Self {
-        let mut toggle = Toggle::new(on);
+        Self::with_toggle(label, Toggle::new(on), cell, t)
+    }
+
+    fn with_toggle(label: &'static str, mut toggle: Toggle, cell: Rect, t: &Theme) -> Self {
         toggle.place(cell.right(), cell.center().y, t);
         Self { label, cell, toggle, press: Press::default(), visual: cell }
     }
@@ -140,9 +137,7 @@ impl ToggleCell {
     /// Adopt frozen typography and pill geometry. The entire cell is the sole
     /// touch target; do not also route gestures to its contained toggle.
     pub fn control(label: &'static str, on: bool, cell: Rect, t: &Theme) -> Self {
-        let mut toggle = Toggle::control(on);
-        toggle.place(cell.right(), cell.center().y, t);
-        Self { label, cell, toggle, press: Press::default(), visual: cell }
+        Self::with_toggle(label, Toggle::control(on), cell, t)
     }
 
     /// Keep the visual row fixed while expanding its sole hit owner into a
@@ -163,15 +158,7 @@ impl ToggleCell {
     }
 
     pub fn on_gesture(&mut self, g: &Gesture) -> Option<bool> {
-        if !self.toggle.enabled {
-            self.press = Press::default();
-            return None;
-        }
-        if matches!(self.press.on_gesture(g, self.cell), Some(PressEvent::Tap | PressEvent::LongPressEnd)) {
-            self.toggle.on = !self.toggle.on;
-            return Some(self.toggle.on);
-        }
-        None
+        self.press.clicked(g, self.cell, self.toggle.enabled).then(|| self.toggle.flip())
     }
 
     pub fn draw(&self, cx: &mut DrawCx) {
