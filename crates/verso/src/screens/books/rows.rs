@@ -16,7 +16,30 @@ use crate::ui::theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme};
 use crate::ui::widget::DrawCx;
 use crate::ui::widgets::Grid;
 
-/// Library and Search's grid of `count` items in `area`: cover tiles, or
+pub(super) fn tile_columns(width: i32, landscape: bool, t: &Theme) -> usize {
+    crate::ui::layout::whole_capacity(width, t.px(if landscape { 70. } else { 76. }), t.px(8.)).max(1)
+}
+
+/// Leave no touchable cells when even the first row would be clipped.
+/// Grid keeps at least one logical row for paging in that case.
+pub(super) fn fixed_row_grid(
+    area: Rect,
+    count: usize,
+    cols: usize,
+    rows: usize,
+    row_h: i32,
+    gap_x: i32,
+    gap_y: i32,
+) -> Grid {
+    let mut grid = Grid::new(count, cols, rows);
+    if rows > 0 {
+        let h = rows as i32 * row_h + (rows as i32 - 1) * gap_y;
+        grid.place(Rect { h, ..area }, gap_x, gap_y);
+    }
+    grid
+}
+
+/// Library's grid of `count` items in `area`: cover tiles, or
 /// rows of one height for the view in List. Shared by `refresh` and Home's
 /// off-thread warm-up, so a warmed page is the page `refresh` shows.
 pub(super) fn library_grid(
@@ -32,10 +55,8 @@ pub(super) fn library_grid(
     let (cols, row_h, gap_x, gap_y) = match view {
         LibraryView::Tiles => {
             let hybrid = area.w < t.px(350.) && area.h < t.px(300.);
-            let cols =
-                crate::ui::layout::whole_capacity(area.w, t.px(if landscape { 70. } else { 76. }), t.px(8.)).max(1);
             (
-                cols,
+                tile_columns(area.w, landscape, &t),
                 t.px(if hybrid {
                     121.
                 } else if landscape {
@@ -85,13 +106,7 @@ pub(super) fn library_grid(
             return grid;
         }
     }
-    let mut grid = Grid::new(count, cols, rows.max(1));
-    grid.place(
-        if rows == 0 { Rect::default() } else { Rect { h: rows as i32 * row_h + (rows as i32 - 1) * gap_y, ..area } },
-        gap_x,
-        gap_y,
-    );
-    grid
+    fixed_row_grid(area, count, cols, rows, row_h, gap_x, gap_y)
 }
 
 /// The strip a book row keeps clear at its right for the widest status, so

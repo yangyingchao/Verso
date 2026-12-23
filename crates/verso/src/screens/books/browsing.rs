@@ -131,11 +131,11 @@ impl Books {
         let t = self.library_theme(base);
         let landscape = self.screen.w > self.screen.h;
         let shelf = !self.browsing.empty_paths.is_empty();
-        let shelf_capacity = if landscape { 5 } else { 3 };
+        let (cols, rows) = if landscape { (1, 5) } else { (3, 1) };
+        self.browsing.empty_grid = Grid::new(self.browsing.empty_paths.len(), cols, rows);
+        let shelf_capacity = self.browsing.empty_grid.paging().per_page;
         let shelf_pages = self.browsing.empty_paths.len().div_ceil(shelf_capacity);
         let shelf_pager = shelf_pages > 1;
-        self.browsing.empty_grid =
-            Grid::new(self.browsing.empty_paths.len(), if landscape { 1 } else { 3 }, if landscape { 5 } else { 1 });
         self.browsing.empty.body = if !shelf {
             Rect::default()
         } else if landscape {
@@ -211,9 +211,8 @@ impl Books {
             self.path_rect = v.rect(left, 47., sort - left, 44.);
             self.browse_rect = self.path_rect;
             self.header = Rect::default();
-            let density = if self.in_groups() { crate::store::GridDensity::Auto } else { self.density };
-            self.grid = library_grid(self.screen, area, self.lead() + self.books.len(), self.view, density, &t);
-            if self.view == LibraryView::Tiles && !self.tiles.is_empty() {
+            let count = self.lead() + self.books.len();
+            self.grid = if self.view == LibraryView::Tiles && !self.tiles.is_empty() {
                 let opened = self.navigation.group.is_some();
                 let dense = opened || self.tiles.len() > 8;
                 let inset = t.px(if dense { 8. } else { 12. });
@@ -230,16 +229,13 @@ impl Books {
                 } else {
                     2
                 });
-                let cols =
-                    crate::ui::layout::whole_capacity(area.w, t.px(if landscape { 70. } else { 76. }), t.px(8.)).max(1);
-                self.grid = Grid::new(self.lead() + self.books.len(), cols, rows.max(1));
-                let h = rows as i32 * row_h + (rows.saturating_sub(1)) as i32 * gap;
-                self.grid.place(
-                    if rows == 0 { Rect::default() } else { Rect { y: area.y + inset, h, ..area } },
-                    t.px(8.),
-                    gap,
-                );
-            }
+                let cols = rows::tile_columns(area.w, landscape, &t);
+                let area = Rect { y: area.y + inset, ..area };
+                rows::fixed_row_grid(area, count, cols, rows, row_h, t.px(8.), gap)
+            } else {
+                let density = if self.in_groups() { crate::store::GridDensity::Auto } else { self.density };
+                library_grid(self.screen, area, count, self.view, density, &t)
+            };
             self.browsing.main.slot =
                 dock_slot(self.screen, if self.scanning { None } else { Some(self.grid.paging().pages()) }, &t);
         }
@@ -547,13 +543,8 @@ pub(super) fn search_grid(screen: Rect, area: Rect, count: usize, view: LibraryV
         (4, t.px(139.), t.px(16.))
     };
     let rows = crate::ui::layout::whole_capacity(area.h, row, gap);
-    let mut grid = Grid::new(count, cols, rows.max(1));
-    grid.place(
-        if rows == 0 { Rect::default() } else { Rect { h: rows as i32 * row + (rows as i32 - 1) * gap, ..area } },
-        t.px(if view == LibraryView::List { 22. } else { 8. }),
-        gap,
-    );
-    grid
+    let gap_x = t.px(if view == LibraryView::List { 22. } else { 8. });
+    rows::fixed_row_grid(area, count, cols, rows, row, gap_x, gap)
 }
 
 /// The existing small provenance receipt travels with an orientation rebuild;

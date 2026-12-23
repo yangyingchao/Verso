@@ -5,6 +5,24 @@ use super::*;
 use crate::screens::books::cover_draw::cover_title_style;
 
 #[test]
+fn search_tiles_only_expose_whole_rows_above_the_keyboard() {
+    for (w, h, dpi) in crate::ui::fit::touch_screens() {
+        let screen = Rect::new(0, 0, w, h);
+        let t = Theme::for_dpi(dpi).with_reference(crate::ui::layout::ReferenceViewport::new(screen));
+        let row = t.px(139.);
+        let gap = t.px(16.);
+        let two = 2 * row + gap;
+        for (available, used, visible) in [(row - 1, 0, 0), (row, row, 4), (two - 1, row, 4), (two, two, 8)] {
+            let area = Rect::new(10, 20, w - 20, available);
+            let grid = super::super::browsing::search_grid(screen, area, 9, LibraryView::Tiles, &t);
+            assert_eq!(grid.rect().h, used);
+            assert_eq!(grid.cells().len(), visible);
+            assert!(grid.cells().iter().all(|(_, r)| area.contains_rect(r) && r.h == row));
+        }
+    }
+}
+
+#[test]
 fn library_grid_columns_follow_the_screen_size() {
     use crate::store::GridDensity;
     for (short, long, dpi) in [
