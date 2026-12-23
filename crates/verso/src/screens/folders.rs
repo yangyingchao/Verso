@@ -112,7 +112,15 @@ impl FolderTarget for LibraryFolders {
                     .map(|c| crate::library::discovery::is_app_folder(&c.as_os_str().to_string_lossy()))
             })
             .unwrap_or(false);
-        if reserved || app || folder.starts_with(self.store.root()) {
+        if reserved
+            || app
+            || folder.starts_with(self.store.root())
+            || (crate::platform::storage::external_library_path(folder)
+                && !crate::platform::storage::kindle_content_at(
+                    folder,
+                    crate::platform::storage::kindle_storage_for(folder),
+                ))
+        {
             return (false, "Choose a folder outside protected application and reading data.".into());
         }
         if !folder.is_absolute()

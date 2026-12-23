@@ -977,7 +977,7 @@ mod tests;
 #[cfg(test)]
 mod browser_tests;
 
-/// Native New folder uses the same spelling, enrollment and filesystem checks as Web Books.
+/// Native Library management uses the same spelling, enrollment and filesystem checks as Web Books.
 pub(crate) fn check_library_destination(parent: &Path, roots: &[std::path::PathBuf]) -> anyhow::Result<()> {
     let path = parent.to_str().ok_or_else(|| anyhow::anyhow!("Invalid Library folder"))?;
     let checked =

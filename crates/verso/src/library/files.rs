@@ -2,6 +2,7 @@
 //! traversed (the library scan skips them, as `discovery` does).
 use super::LibraryIndex;
 use super::format::{BookFormat, TextFiles};
+use crate::platform::storage::{self, external_library_path, protect_library_namespace};
 use crate::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
@@ -91,7 +92,13 @@ impl ReaderSource {
 /// Reused by native management callers immediately before touching disk.
 /// Selection protects roots and ancestors; destinations may be a watched root.
 pub fn watched_path(path: &Path, roots: &[PathBuf], source: bool) -> Result<()> {
-    ensure!(verso_update::identity::writable(path), "This Library folder is read-only");
+    if external_library_path(path) {
+        ensure!(storage::kindle_content_at(path, storage::kindle_storage_for(path)), "This path is protected");
+        let directory = if source { path.parent().context("Missing parent folder")? } else { path };
+        crate::transfer::check_library_destination(directory, roots)?;
+    } else {
+        ensure!(verso_update::identity::writable(path), "This Library folder is read-only");
+    }
     let identity = Identity::read(path)?;
     ensure!(roots.iter().any(|root| path.starts_with(root)), "Choose a folder inside Library roots");
     if source {
@@ -104,14 +111,36 @@ pub fn watched_path(path: &Path, roots: &[PathBuf], source: bool) -> Result<()> 
     Ok(())
 }
 
-#[cfg(test)]
-#[test]
-fn shared_book_folder_refuses_management_as_source_and_destination() {
-    let root = PathBuf::from("/mnt/us/documents/epub");
-    for source in [true, false] {
-        let error = watched_path(&root.join("book.epub"), std::slice::from_ref(&root), source).unwrap_err();
-        assert!(error.to_string().contains("read-only"));
+/// A folder operation also affects entries which discovery did not index.
+/// Check before moving or recursively deleting anything in shared storage.
+pub(crate) fn check_library_tree(path: &Path) -> Result<()> {
+    let mut pending = vec![path.to_owned()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            ensure!(
+                (kind.is_dir() || kind.is_file())
+                    && verso_update::identity::library_relative(Path::new(&entry.file_name())),
+                "Folder contains a protected entry: {}",
+                entry.file_name().to_string_lossy()
+            );
+            if kind.is_dir() {
+                pending.push(entry.path());
+            }
+        }
     }
+    Ok(())
+}
+
+pub(super) fn protect_folder_source(path: &Path, store: &Store) -> Result<()> {
+    crate::transfer::protect_upload_source(path)?;
+    protect_library_namespace(path, &store.root(), false)?;
+    if external_library_path(path) {
+        watched_path(path, &store.checked_library_folders()?, true)?;
+        check_library_tree(path)?;
+    }
+    Ok(())
 }
 
 /// Collapse overlapping selections without changing caller order.
@@ -176,20 +205,15 @@ pub fn validate_name(parent: &Path, name: &str) -> Result<PathBuf> {
 /// app removed the folder meanwhile.
 const GONE: &str = "This folder no longer exists";
 
-/// Called under BookWrite. Never share the creation exception with move, rename or delete.
+/// Called under BookWrite, with the same root checks as Rename and Move.
 pub(super) fn create_library_folder(parent: &Path, name: &str, identity: &Identity, store: &Store) -> Result<PathBuf> {
-    let roots = store.library_folders();
+    let roots = store.checked_library_folders()?;
     let target = parent.join(folder_name(name)?);
-    if crate::platform::storage::document_folder_parent(parent, &roots) {
-        crate::transfer::check_library_destination(parent, &roots)?;
-        crate::platform::storage::protect_library_namespace(parent, &store.root(), true)?;
-        crate::platform::storage::protect_library_namespace(&target, &store.root(), false)?;
-    } else {
-        watched_path(parent, &roots, false)?;
-        crate::platform::storage::protect_namespace_source(&target, &store.root())?;
-    }
+    watched_path(parent, &roots, false)?;
+    protect_library_namespace(parent, &store.root(), true)?;
+    protect_library_namespace(&target, &store.root(), false)?;
     ensure!(identity.matches(parent), "The selected folder has changed");
-    ensure!(store.library_folders() == roots, "Library roots changed");
+    ensure!(store.checked_library_folders()? == roots, "Library roots changed");
     create_folder(parent, name)
 }
 
@@ -332,6 +356,7 @@ impl DeleteReceipt {
             }
             walk(item.path(), &mut receipt.entries)?;
             if let DeleteItem::Book { path, .. } = item
+                && !external_library_path(path)
                 && let Some(data) = book_data(path)?
             {
                 walk(&data.dir, &mut receipt.entries)?;
@@ -401,8 +426,11 @@ pub(crate) fn protect_book_source(path: &Path, store: &Store) -> Result<()> {
     anyhow::ensure!(!crate::store::frozen(&store.root()), "Application data is frozen");
     crate::transfer::protect_upload_source(path)?;
     anyhow::ensure!(!store.live_data_edited(), "Application data requires Restart");
-    crate::platform::storage::protect_namespace_source(path, &store.root())?;
-    crate::platform::storage::protect_namespace_source(&sidecar(path), &store.root())
+    protect_library_namespace(path, &store.root(), false)?;
+    if external_library_path(path) {
+        return watched_path(path, &store.checked_library_folders()?, true);
+    }
+    storage::protect_namespace_source(&sidecar(path), &store.root())
 }
 
 // Even an available, published row can outlive its physical file while a
@@ -459,27 +487,6 @@ pub(crate) fn delete_book_checked(
     store: &Store,
     check: impl Fn() -> Result<()>,
 ) -> Result<BookDeletion> {
-    delete_book_with_policy(id, path, store, check, false)
-}
-
-/// The Books API rechecks configured roots and actual directory permissions
-/// through `check` under the source lock, including immediately before unlink.
-pub(crate) fn delete_web_book_checked(
-    id: &str,
-    path: &Path,
-    store: &Store,
-    check: impl Fn() -> Result<()>,
-) -> Result<BookDeletion> {
-    delete_book_with_policy(id, path, store, check, true)
-}
-
-fn delete_book_with_policy(
-    id: &str,
-    path: &Path,
-    store: &Store,
-    check: impl Fn() -> Result<()>,
-    web: bool,
-) -> Result<BookDeletion> {
     let selected = match std::fs::symlink_metadata(path) {
         Ok(_) => Some(Identity::read(path)?),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -500,15 +507,7 @@ fn delete_book_with_policy(
     let index = store.library_to_edit()?;
     let book = checked_source(&index, id, path)?;
     store.admit_book_mutation(&mut lock, book)?;
-    let shared = web && verso_update::identity::web_book_source(path);
-    if shared {
-        ensure!(!crate::store::frozen(&store.root()), "Application data is frozen");
-        ensure!(!store.live_data_edited(), "Application data requires Restart");
-        crate::transfer::protect_upload_source(path)?;
-        crate::platform::storage::protect_library_namespace(path, &store.root(), false)?;
-    } else {
-        protect_book_source(path, store)?;
-    }
+    protect_book_source(path, store)?;
     check()?;
     store.unlink_admitted(&lock, id, path)?;
     log::info!("deleted {}", path.display());
@@ -516,7 +515,7 @@ fn delete_book_with_policy(
     // leftover sidecar would hide a folder this delete just emptied.
     // Shared sources may have another reader's data beside them. Delete only
     // the explicitly selected book and this fork's own reading state.
-    let sidecar_error = if shared { None } else { delete_sidecar(path).err() };
+    let sidecar_error = delete_sidecar(path).err();
     if let Some(e) = &sidecar_error {
         log::warn!("deleting sidecar of {}: {e:#}", path.display());
     }
@@ -583,9 +582,7 @@ pub(crate) fn delete_folder_locked(
             return Deletion { books: Vec::new(), error: Some(error), state_errors: Vec::new() };
         }
     }
-    if let Err(error) = crate::transfer::protect_upload_source(path)
-        .and_then(|()| crate::platform::storage::protect_namespace_source(path, &store.root()))
-    {
+    if let Err(error) = protect_folder_source(path, store) {
         return Deletion { books: Vec::new(), error: Some(error), state_errors: Vec::new() };
     }
     let error = std::fs::remove_dir_all(path)
@@ -759,8 +756,19 @@ impl MoveItem {
         }
     }
     pub fn move_to(&self, destination: &Path, choice: Option<ClashChoice>, store: &Store) -> Result<MoveOutcome> {
-        let protect = |target: &Path| crate::platform::storage::protect_namespace_source(target, &store.root());
+        let protect = |target: &Path| protect_library_namespace(target, &store.root(), false);
         match self {
+            Self::Book(path) if external_library_path(path) || external_library_path(destination) => {
+                // Shared .sdr belongs to another reader. Reserve its name at
+                // the destination and never move or merge it with this book.
+                let outcome = move_target(path, destination, true, choice, |target| target_free(target, true))?;
+                if let MoveOutcome::Moved(target) = &outcome {
+                    protect(target)?;
+                    rename_free(path, target).context("Couldn't move book")?;
+                    acknowledge_move(path, target)?;
+                }
+                Ok(outcome)
+            }
             Self::Book(path) => move_book_with(path, destination, choice, |from, to| {
                 if from == path {
                     protect(to).and_then(|()| protect(&sidecar(to))).map_err(std::io::Error::other)?;
@@ -1114,6 +1122,9 @@ fn joins_sidecar(target: &Path, data: Option<&BookData>) -> Result<bool> {
 /// Removes a deleted book's KOReader sidecar, if it has one. A sidecar shared
 /// with another format of the same book loses only this book's files.
 pub fn delete_sidecar(book: &Path) -> Result<()> {
+    if external_library_path(book) {
+        return Ok(());
+    }
     let Some(data) = book_data(book)? else { return crate::store::acknowledge_removal(&sidecar(book)) };
     if data.whole {
         std::fs::remove_dir_all(&data.dir).context("Couldn't remove KOReader data")?;
@@ -1152,7 +1163,7 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let dir = tmp.path().canonicalize()?;
         let store = Store::at(dir.join("data"));
-        let parent = dir.join("documents/epub-redesign");
+        let parent = dir.join("fixture-kindle/mnt/us/documents/epub-redesign");
         std::fs::create_dir_all(&parent)?;
         store.save_library_folders(vec![parent.clone()])?;
         let roots = store.library_folders();
@@ -1175,6 +1186,65 @@ mod tests {
         std::fs::create_dir(&parent)?;
         assert!(create_library_folder(&parent, "Stale", &identity, &store).is_err());
         assert!(!parent.join("Stale").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn external_library_management_follows_enrollment_and_preserves_other_readers() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let us = tmp.path().canonicalize()?.join("fixture-kindle/mnt/us");
+        let docs = us.join("documents");
+        let store = Store::at(us.join("verso-redesign/data"));
+        let original = docs.join("epub");
+        let copy = docs.join("epub-redesign");
+        for path in [&original, &copy] {
+            std::fs::create_dir_all(path)?;
+        }
+        store.save_library_folders(vec![copy.clone()])?;
+        assert!(watched_path(&original, &store.library_folders(), false).is_err());
+        assert!(watched_path(&copy, &store.library_folders(), true).is_err());
+        store.save_library_folders(vec![docs.clone()])?;
+        let roots = store.library_folders();
+        let mut book = super::super::selection_tests::book(7);
+        book.path = original.join("Book.epub");
+        std::fs::write(&book.path, b"book")?;
+        let data = sidecar(&book.path);
+        std::fs::create_dir(&data)?;
+        std::fs::write(data.join("metadata.epub.lua"), b"keep")?;
+        let dest = {
+            let _owner = store.lock_books();
+            let child = create_library_folder(&docs, "Shelf", &Identity::read(&docs)?, &store)?;
+            protect_folder_source(&child, &store)?;
+            let renamed = rename_folder(&child, "Renamed")?;
+            watched_path(&copy, &roots, false)?;
+            let MoveOutcome::Moved(dest) = MoveItem::Folder(renamed).move_to(&copy, None, &store)? else {
+                unreachable!()
+            };
+            assert!(protect_folder_source(&original, &store).is_err());
+            protect_book_source(&book.path, &store)?;
+            watched_path(&dest, &roots, false)?;
+            let MoveOutcome::Moved(target) = MoveItem::Book(book.path.clone()).move_to(&dest, None, &store)? else {
+                unreachable!()
+            };
+            book.path = target;
+            dest
+        };
+        let index = LibraryIndex { books: vec![book.clone()], ..Default::default() };
+        store.save_library(&index)?;
+        store.save_library_folders(vec![original.clone()])?;
+        assert!(delete_book(&book.id, &book.path, &store).is_err());
+        assert_eq!(std::fs::read(&book.path)?, b"book");
+        store.save_library_folders(roots)?;
+        let deletion = delete_book(&book.id, &book.path, &store)?;
+        assert!(!book.path.exists());
+        let mut updated = index;
+        for change in deletion.changes {
+            change.apply(&mut updated);
+        }
+        store.save_library(&updated)?;
+        assert!(delete_folder(&dest, &updated, &store).error.is_none());
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read(data.join("metadata.epub.lua"))?, b"keep");
         Ok(())
     }
 
@@ -1754,7 +1824,7 @@ fn nested_authority_is_not_a_library_folder_but_desktop_books_are_still_sources(
     book.path = root.join("books/ordinary.epub");
     std::fs::write(&book.path, b"source")?;
     store.save_library(&LibraryIndex { books: vec![book.clone()], ..Default::default() })?;
-    crate::platform::storage::protect_namespace_destination(&root.join("books"), &root)?;
+    protect_library_namespace(&root.join("books"), &root, true)?;
     delete_book(&book.id, &book.path, &store)?;
     assert!(!book.path.exists());
     Ok(())

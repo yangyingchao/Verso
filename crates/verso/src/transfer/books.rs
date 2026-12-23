@@ -62,7 +62,7 @@ impl Books {
 
     /// `GET /api/books[?q=…]`
     pub fn list(&self, request: &Request) -> Response {
-        let roots = self.store.library_folders();
+        let roots = self.store.checked_library_folders().unwrap_or_default();
         let index = self.library.current();
         let query = request.param("q").map(|q| search::fold(q.trim())).unwrap_or_default();
 
@@ -72,7 +72,7 @@ impl Books {
         let saved = self.store.book_state_ids();
         let annotated = annotation_manifests(&self.store);
 
-        let books = title_order(&index.books);
+        let books = title_order(&index.books, &roots);
 
         let mut out = Vec::with_capacity(books.len());
         for book in books {
@@ -137,7 +137,7 @@ impl Books {
         let Some(name_param) = name_param else {
             return Err(err(400, "Missing file name."));
         };
-        let roots = self.store.library_folders();
+        let roots = self.store.checked_library_folders().unwrap_or_default();
         let dest_dir = match validate_destination(&folder_param, &roots, super::files::list_names) {
             Ok(dir) => dir,
             Err((status, msg)) => return Err(err(status, &msg)),
@@ -248,7 +248,7 @@ impl Books {
             Ok(input) => input,
             Err(response) => return response,
         };
-        let roots = self.store.library_folders();
+        let roots = self.store.checked_library_folders().unwrap_or_default();
         let parent = match validate_destination(&input.parent, &roots, super::files::list_names) {
             Ok(dir) => dir,
             Err((status, msg)) => return err(status, &msg),
@@ -262,7 +262,7 @@ impl Books {
         };
         let owner = self.store.lock_books();
         if identity.validate().is_err()
-            || self.store.library_folders() != roots
+            || self.store.checked_library_folders().unwrap_or_default() != roots
             || crate::platform::storage::protect_library_namespace(&parent.join(name), &self.store.root(), false)
                 .is_err()
             || crate::platform::storage::protect_library_namespace(&parent, &self.store.root(), true).is_err()
@@ -297,6 +297,11 @@ impl Books {
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
             return err(404, "Book not found.");
         };
+        if !self.store.checked_library_folders().unwrap_or_default().iter().any(|root| book.path.starts_with(root))
+            || !verso_update::identity::no_symlinks(&book.path)
+        {
+            return err(403, "Choose a book in your Library.");
+        }
         let (file, len) = match super::files::open_regular(&book.path) {
             Ok(Some(opened)) => opened,
             Ok(None) => return err(400, "Only regular files can be downloaded."),
@@ -322,10 +327,13 @@ impl Books {
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id).cloned() else {
             return err(404, "Book not found.");
         };
-        let roots = self.store.library_folders();
+        let roots = self.store.checked_library_folders().unwrap_or_default();
         let validate = || -> anyhow::Result<()> {
             stop.check()?;
-            anyhow::ensure!(self.store.library_folders() == roots, "Library folders changed. Select the book again.");
+            anyhow::ensure!(
+                self.store.checked_library_folders().unwrap_or_default() == roots,
+                "Library folders changed. Select the book again."
+            );
             anyhow::ensure!(BookFormat::is_book(&book.path), "Only book files can be deleted here");
             let parent = book.path.parent().ok_or_else(|| anyhow::anyhow!("Invalid book path"))?;
             let checked = validate_destination(&parent.to_string_lossy(), &roots, super::files::list_names)
@@ -336,7 +344,7 @@ impl Books {
         if let Err(e) = validate() {
             return err(403, &e.to_string());
         }
-        let deletion = match files::delete_web_book_checked(&book.id, &book.path, &self.store, validate) {
+        let deletion = match files::delete_book_checked(&book.id, &book.path, &self.store, validate) {
             Ok(deletion) => deletion,
             Err(e) => {
                 log::warn!("web app: deleting {}: {e:#}", book.path.display());
@@ -377,6 +385,9 @@ impl Books {
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
             return err(404, "Book not found.");
         };
+        if !self.store.checked_library_folders().unwrap_or_default().iter().any(|root| book.path.starts_with(root)) {
+            return err(403, "Choose a book in your Library.");
+        }
         let ann_id = annotation_id_of(book);
         let collection = match Collection::load(&self.store, ann_id) {
             Ok(c) => c,
@@ -409,7 +420,7 @@ impl Books {
             return read_error(e);
         }
         let index = self.library.current();
-        let books = title_order(&index.books);
+        let books = title_order(&index.books, &self.store.checked_library_folders().unwrap_or_default());
 
         let exported = annotations::exported_now();
         // Built in a file rather than memory: a large library's highlights
@@ -561,8 +572,10 @@ pub(super) fn sweep_scratch(dir: &Path) {
 }
 
 /// Available books in Title order: the web listing doesn't follow the library's sort.
-fn title_order(books: &[Book]) -> Vec<&Book> {
-    let mut shown: Vec<usize> = (0..books.len()).filter(|&i| books[i].available).collect();
+fn title_order<'a>(books: &'a [Book], roots: &[PathBuf]) -> Vec<&'a Book> {
+    let mut shown: Vec<usize> = (0..books.len())
+        .filter(|&i| books[i].available && roots.iter().any(|root| books[i].path.starts_with(root)))
+        .collect();
     library::sort::order(books, &mut shown, library::sort::Sort::Title, &Default::default());
     shown.into_iter().map(|i| &books[i]).collect()
 }
@@ -639,13 +652,17 @@ fn receive_book(
 ) -> Result<(PathBuf, library::Metadata, String, bool, Option<files::Identity>), Response> {
     let (dir, name) = destination;
     // Revalidate before even cleaning up an interrupted upload.
-    validate_destination(&dir.to_string_lossy(), &store.library_folders(), super::files::list_names)
-        .map_err(|(status, message)| err(status, &message))?;
+    validate_destination(
+        &dir.to_string_lossy(),
+        &store.checked_library_folders().unwrap_or_default(),
+        super::files::list_names,
+    )
+    .map_err(|(status, message)| err(status, &message))?;
     crate::platform::storage::protect_library_namespace(dir, &store.root(), true)
         .map_err(|e| err(409, &e.to_string()))?;
     // A hidden `.verso-upload*.part` name, so a part file left by a crash
     // or power loss is recognized and swept like the Files tab's.
-    if !verso_update::identity::web_book_source(dir) {
+    if !crate::platform::storage::external_library_path(dir) {
         super::files::sweep_stale_parts(dir);
     }
     let (identity, mut part) = {
@@ -688,14 +705,14 @@ fn receive_book(
     identity.validate().map_err(|e| write_error("Destination changed", io::Error::other(e)))?;
     crate::platform::storage::protect_library_namespace(dir, &store.root(), true)
         .map_err(|e| err(409, &e.to_string()))?;
-    if !store.library_folders().iter().any(|root| dir.starts_with(root)) {
+    if !store.checked_library_folders().unwrap_or_default().iter().any(|root| dir.starts_with(root)) {
         return Err(err(409, "Library destination changed. Choose it again."));
     }
     body.stop().check().map_err(read_error)?;
     // Pick a free name (Name (2).<ext> on clash) and rename without overwriting.
     let (target, uncertain) = match finish_book_part_checked(&mut part, dir, name, |target| {
         crate::platform::storage::protect_library_namespace(target, &store.root(), false).map_err(io::Error::other)?;
-        if !verso_update::identity::web_book_source(target) {
+        if !crate::platform::storage::external_library_path(target) {
             crate::platform::storage::protect_namespace_source(&files::sidecar(target), &store.root())
                 .map_err(io::Error::other)?;
         }

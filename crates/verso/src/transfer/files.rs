@@ -26,7 +26,7 @@ use super::Activity;
 use super::http::{BUFFER, Body, Request, Response, STALL, Stop};
 use super::server;
 use super::upload::{ActivitySink, Reservation, Space, UploadGuard, create_part, err, read_json, receive, write_error};
-use crate::library::{collections, files as names};
+use crate::library::files as names;
 use crate::store::Store;
 
 /// Jailbreak and system folders at the top of the storage: hidden, or read
@@ -74,6 +74,8 @@ pub enum Class {
     Confidential,
     /// Report sources; immutable, with download only through the report projector.
     Report,
+    /// Navigation to a selected Library folder only, even for developers.
+    Browse,
     /// Read and write.
     User,
     /// `verso/data/*.json`, `books`, `annotations`, `stats`: read only; developer
@@ -96,7 +98,7 @@ impl Class {
             Class::App => 1,
             // Writable in the same cases as App, but a write needs Restart
             // to apply, so a link between the two counts as live data.
-            Class::LiveData => 2,
+            Class::LiveData | Class::Browse => 2,
             Class::System => 4,
             Class::Cache => 5,
             Class::Confidential => 6,
@@ -110,7 +112,7 @@ impl Class {
 
     pub fn visible(self, developer: bool) -> bool {
         match self {
-            Class::User | Class::LiveData | Class::App | Class::Report => true,
+            Class::User | Class::Browse | Class::LiveData | Class::App | Class::Report => true,
             Class::System => developer,
             Class::Cache | Class::Confidential => false,
         }
@@ -120,7 +122,7 @@ impl Class {
         match self {
             Class::User => true,
             Class::App => developer,
-            Class::LiveData => false,
+            Class::LiveData | Class::Browse => false,
             Class::System | Class::Cache | Class::Confidential | Class::Report => false,
         }
     }
@@ -415,20 +417,32 @@ impl Files {
         }
     }
     /// Restrict every operation, including developer mode and symlink targets,
-    /// to this fork's files while retaining the platform classification table.
+    /// to this fork and the currently selected Kindle Library folders.
     pub fn within(mut self, scope: PathBuf) -> Self {
         self.scope = Some(scope);
         self
     }
 
     fn class_for(&self, rel: &[String]) -> Class {
+        self.class_with_roots(rel, &self.store.checked_library_folders().unwrap_or_default())
+    }
+
+    fn class_with_roots(&self, rel: &[String], roots: &[PathBuf]) -> Class {
         let path = rel.iter().fold(self.root.clone(), |path, name| path.join(name));
         if let Some(scope) = &self.scope {
             if scope.starts_with(&path) && path != *scope {
-                return Class::App;
+                return Class::Browse;
             }
             if !path.starts_with(scope) {
-                return Class::Cache;
+                if self.layout != Layout::Kindle
+                    || !crate::platform::storage::kindle_content_at(&path, &self.root)
+                    || classify(self.layout, rel) != Class::User
+                {
+                    return Class::Cache;
+                }
+                if !roots.iter().any(|r| path.starts_with(r) && r != &self.root) {
+                    return if roots.iter().any(|r| r.starts_with(&path)) { Class::Browse } else { Class::Cache };
+                }
             }
         }
         let mut ordinary = classify(self.layout, rel);
@@ -563,6 +577,9 @@ impl Files {
             inside.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
         self.check_spelling(&self.root, &rel)?;
         if canon_rel != rel {
+            if self.scope.as_ref().is_some_and(|scope| !path.starts_with(scope) || !canon.starts_with(scope)) {
+                return Err(err(404, "That no longer exists."));
+            }
             self.check_spelling(canon_root, &canon_rel)?;
         }
         let class = self.class_for(&rel).stricter(self.class_for(&canon_rel));
@@ -590,6 +607,10 @@ impl Files {
             return Err(err(400, "Choose a folder."));
         }
         self.require_write(folder.class)?;
+        if self.external(&folder.canon) {
+            super::check_library_destination(&folder.canon, &self.library_roots())
+                .map_err(|e| err(403, &e.to_string()))?;
+        }
         Ok(folder)
     }
 
@@ -603,8 +624,14 @@ impl Files {
         with(&folder.rel).stricter(with(&folder.canon_rel))
     }
 
+    fn external(&self, path: &Path) -> bool {
+        self.scope.as_ref().is_some_and(|scope| !path.starts_with(scope))
+    }
+
     fn library_roots(&self) -> Vec<PathBuf> {
-        collections::distinct_roots(&self.store.library_folders())
+        self.store
+            .checked_library_folders()
+            .unwrap_or_default()
             .into_iter()
             .filter_map(|r| fs::canonicalize(r).ok())
             .collect()
@@ -612,6 +639,20 @@ impl Files {
 
     /// Raw Files has no authority to reconcile managed identity/pending intent.
     fn admit_source_mutation(&self, owner: &crate::store::BookWrite, paths: &[&Path]) -> Result<(), Response> {
+        for path in paths.iter().filter(|p| self.external(p)) {
+            let Ok(rel) = path.strip_prefix(&self.root) else { return Err(err(403, "Outside storage.")) };
+            let rel: Vec<_> = rel.iter().map(|c| c.to_string_lossy().into_owned()).collect();
+            self.require_write(self.class_for(&rel))?;
+            let roots = self.library_roots();
+            if roots.iter().any(|root| root.starts_with(path)) {
+                return Err(err(403, "Library folders must stay in place."));
+            }
+            let parent = path.parent().ok_or_else(|| err(403, "Missing parent folder."))?;
+            super::check_library_destination(parent, &roots).map_err(|e| err(403, &e.to_string()))?;
+            if path.is_dir() {
+                names::check_library_tree(path).map_err(|e| err(403, &e.to_string()))?;
+            }
+        }
         crate::library::files::admit_unmanaged_mutation(&self.store, owner, paths).map_err(|e| err(409, &e.to_string()))
     }
 
@@ -709,12 +750,18 @@ impl Files {
 
     fn entry_json(&self, target: &Target, library_roots: &[PathBuf]) -> Value {
         let needs = Self::needs(target, library_roots);
+        let book = self.external(&target.canon)
+            && !target.dir
+            && crate::library::format::BookFormat::listed(&target.canon, &self.store.settings().text_files(), || {
+                Some(target.len)
+            });
         json!({
             "name": target.name(),
             "path": join(&target.rel),
             "dir": target.dir,
             "size": (!target.dir).then_some(target.len),
-            "writable": target.movable(self.developer),
+            "book": book,
+            "writable": !book && target.movable(self.developer) && !(self.external(&target.canon) && needs.contains(&"library")),
             // Shown with a lock; a pinned folder is neither.
             "readonly": !target.class.writable(self.developer),
             "link": target.link,
@@ -779,7 +826,7 @@ impl Files {
             // Not followed: a link's own date, and everything else needs.
             let Ok(meta) = entry.metadata() else { continue };
             if is_upload_part(&name) {
-                if folder.class.writable(self.developer) && meta.is_file() {
+                if !self.external(&folder.canon) && folder.class.writable(self.developer) && meta.is_file() {
                     remove_stale_part(&folder.canon.join(&name), &meta);
                 }
                 continue;
@@ -793,7 +840,7 @@ impl Files {
                     Err(_) => continue,
                 }
             } else {
-                match self.plain_child(&folder, rel, &meta) {
+                match self.plain_child(&folder, rel, &meta, &library_roots) {
                     Some(child) => child,
                     None => continue,
                 }
@@ -812,7 +859,8 @@ impl Files {
             200,
             &json!({
                 "path": join(&folder.rel),
-                "writable": folder.class.writable(self.developer),
+                "writable": folder.class.writable(self.developer) && (!self.external(&folder.canon)
+                    || super::check_library_destination(&folder.canon, &library_roots).is_ok()),
                 // Developer mode: changes here apply after a restart.
                 "live": folder.class == Class::LiveData,
                 "reports": folder.class == Class::Report,
@@ -826,11 +874,14 @@ impl Files {
     /// An entry of `folder` that isn't a link, from its `lstat`: its real
     /// path is the folder's plus its name, so it needs no lookup of its own.
     /// None for a hidden class.
-    fn plain_child(&self, folder: &Target, rel: Vec<String>, meta: &fs::Metadata) -> Option<Target> {
+    fn plain_child(&self, folder: &Target, rel: Vec<String>, meta: &fs::Metadata, roots: &[PathBuf]) -> Option<Target> {
         let name = rel.last()?.clone();
         let mut canon_rel = folder.canon_rel.clone();
         canon_rel.push(name.clone());
-        let class = self.class_for(&rel).stricter(self.class_for(&canon_rel));
+        let mut class = self.class_with_roots(&rel, roots);
+        if rel != canon_rel {
+            class = class.stricter(self.class_with_roots(&canon_rel, roots));
+        }
         if !class.visible(self.developer) {
             return None;
         }
@@ -853,7 +904,8 @@ impl Files {
         let mut out = Vec::new();
         let books = library_roots.iter().find_map(|r| {
             let rel = r.strip_prefix(canon_root).ok()?;
-            Some(rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>())
+            let rel = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>();
+            self.class_with_roots(&rel, library_roots).visible(self.developer).then_some(rel)
         });
         if let Some(books) = books {
             out.push(json!({ "label": "Books", "path": join(&books) }));
@@ -865,7 +917,11 @@ impl Files {
             ("Sleep pictures", self.layout.verso_path("verso-redesign/sleep")),
             ("Reports", self.layout.verso_path("verso-redesign/reports")),
         ] {
-            if label == "Reports" || self.root.join(&path).is_dir() {
+            if label == "Reports"
+                || (self.root.join(&path).is_dir()
+                    && parse_rel(&path)
+                        .is_ok_and(|rel| self.class_with_roots(&rel, library_roots).visible(self.developer)))
+            {
                 out.push(json!({ "label": label, "path": path }));
             }
         }
@@ -1083,7 +1139,7 @@ impl Files {
         // name still fits. One left by a crash is removed by a later listing.
         let part_result = {
             let _ownership = self.store.lock_sources();
-            if parent_identity.validate().is_err() {
+            if parent_identity.validate().is_err() || self.require_write(self.child_class(&folder, &name)).is_err() {
                 return err(409, "Destination changed; choose it again.");
             }
             create_part(&folder.canon, UPLOAD_PART)
@@ -1368,6 +1424,13 @@ impl Files {
         rename: fn(&Path, &Path) -> io::Result<()>,
     ) -> Response {
         let (folder, name) = location;
+        if self.external(to)
+            && !self.external(from)
+            && from.is_dir()
+            && let Err(e) = names::check_library_tree(from)
+        {
+            return err(403, &e.to_string());
+        }
         if let Err(response) = self.admit_source_mutation(owner, &[from, to]) {
             return response;
         }

@@ -305,7 +305,7 @@ impl Background {
         let result = match request.operation {
             DeleteOperation::Destination { path, roots } => {
                 let result = (|| {
-                    anyhow::ensure!(self.store.library_folders() == roots, "Library roots changed");
+                    anyhow::ensure!(self.store.checked_library_folders()? == roots, "Library roots changed");
                     files::watched_path(&path, &roots, false)?;
                     std::fs::read_dir(&path)?.next().transpose()?;
                     anyhow::ensure!(!std::fs::metadata(&path)?.permissions().readonly(), "Destination is read only");
@@ -329,13 +329,14 @@ impl Background {
                             files::create_library_folder(parent, &name, &identity, &store)
                         }
                         files::NameOperation::Rename(path) => {
-                            crate::transfer::protect_upload_source(path)?;
-                            files::watched_path(path, &store.library_folders(), true)?;
-                            crate::platform::storage::protect_namespace_source(path, &self.store.root())?;
-                            crate::platform::storage::protect_namespace_source(
+                            files::watched_path(path, &store.checked_library_folders()?, true)?;
+                            files::protect_folder_source(path, &store)?;
+                            crate::platform::storage::protect_library_namespace(
                                 &path.with_file_name(files::folder_name(&name)?),
                                 &store.root(),
+                                false,
                             )?;
+                            identity.validate()?;
                             files::rename_folder(path, &name)
                         }
                     }
@@ -363,7 +364,7 @@ impl Background {
                 let mut ownership = store.lock_books();
                 let result = (|| {
                     anyhow::ensure!(
-                        self.store.library_folders() == roots,
+                        self.store.checked_library_folders()? == roots,
                         "Library roots changed; choose the destination again"
                     );
                     source.validate()?;
@@ -376,14 +377,17 @@ impl Background {
                     }
                     destination_identity.validate()?;
                     files::watched_path(item.path(), &roots, true)?;
-                    crate::platform::storage::protect_namespace_source(item.path(), &self.store.root())?;
-                    if matches!(item, files::MoveItem::Book(_)) {
-                        files::protect_book_source(item.path(), &self.store)?;
+                    match &item {
+                        files::MoveItem::Book(path) => files::protect_book_source(path, &store)?,
+                        files::MoveItem::Folder(path) => files::protect_folder_source(path, &store)?,
                     }
                     // Destination merges must not mutate a directory holding
                     // the live namespace (including its associated sidecars).
-                    crate::platform::storage::protect_namespace_destination(&destination, &self.store.root())?;
+                    crate::platform::storage::protect_library_namespace(&destination, &store.root(), true)?;
                     files::watched_path(&destination, &roots, false)?;
+                    source.validate()?;
+                    destination_identity.validate()?;
+                    anyhow::ensure!(store.checked_library_folders()? == roots, "Library roots changed");
                     item.move_to(&destination, choice, &store)
                 })();
                 let edits = match &result {

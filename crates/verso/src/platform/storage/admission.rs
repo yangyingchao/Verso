@@ -119,10 +119,6 @@ pub(crate) fn protect_namespace_source(path: &Path, root: &Path) -> Result<()> {
     protect_namespace(path, root, false)
 }
 
-pub(crate) fn protect_namespace_destination(path: &Path, root: &Path) -> Result<()> {
-    protect_namespace(path, root, true)
-}
-
 fn protect_components(path: &Path, app: &Path) -> Result<()> {
     let inside = relative_namespace(path, app);
     ensure!(
@@ -143,14 +139,17 @@ fn protect_namespace(path: &Path, root: &Path, destination: bool) -> Result<()> 
     protect_namespace_with_library(path, root, destination, false)
 }
 
-/// Books API callers must also validate current Library enrollment, physical
+/// Native and Web Library callers must also validate current Library enrollment, physical
 /// identity and directory permissions. This exception never admits state writes.
 pub(crate) fn protect_library_namespace(path: &Path, root: &Path, destination: bool) -> Result<()> {
     protect_namespace_with_library(path, root, destination, true)
 }
 
 fn library_path_allowed(path: &Path, library: bool) -> bool {
-    verso_update::identity::writable(path) || (library && verso_update::identity::web_book_source(path))
+    if library && super::external_library_path(path) {
+        return super::kindle_content_at(path, super::kindle_storage_for(path));
+    }
+    verso_update::identity::writable(path)
 }
 
 fn protect_namespace_with_library(path: &Path, root: &Path, destination: bool, library: bool) -> Result<()> {

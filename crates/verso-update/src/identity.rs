@@ -45,21 +45,6 @@ fn no_symlinks_with_tmp(path: &Path, alias: &Path, target: &Path) -> bool {
     })
 }
 
-/// The owner's shared Kindle book folder is a read-only source. It never
-/// grants access to stock application data, sidecars or writable destinations.
-pub fn shared_book_source(path: &Path) -> bool {
-    path.starts_with("/mnt/us/documents/epub")
-        && path.components().all(|c| match c {
-            Component::Normal(s) => {
-                let part = s.to_string_lossy();
-                unambiguous(&part) && !part.to_ascii_lowercase().ends_with(".sdr")
-            }
-            Component::RootDir => true,
-            _ => false,
-        })
-        && no_symlinks(path)
-}
-
 /// Owner-selected discovery default. Read access only; never grants Web Books mutation.
 pub fn shared_library_source(path: &Path) -> bool {
     path.starts_with("/mnt/us/documents")
@@ -74,16 +59,19 @@ pub fn shared_library_source(path: &Path) -> bool {
         && no_symlinks(path)
 }
 
-/// Books API exception for owner-configured writable document folders. This
-/// predicate alone never grants enrollment or mutation authority: callers must
-/// recheck configured roots, canonical source identity, real permissions and
-/// active namespaces. Files/native management retain their existing policy.
-pub fn web_book_source(path: &Path) -> bool {
-    shared_library_source(path)
-        && path.components().all(|c| match c {
-            Component::Normal(s) => {
-                let part = s.to_string_lossy().to_ascii_lowercase();
-                !matches!(
+/// Ordinary user content relative to Kindle storage. Enrollment, physical
+/// identity, permissions and live records are checked by the operation owner.
+pub fn library_relative(relative: &Path) -> bool {
+    !relative.as_os_str().is_empty()
+        && relative.components().all(|c| {
+            let Component::Normal(name) = c else { return false };
+            let part = name.to_string_lossy().to_ascii_lowercase();
+            unambiguous(&part)
+                && !part.starts_with('.')
+                && !part.ends_with(".sdr")
+                && !part.starts_with("settings.json")
+                && !part.starts_with("settings.drawer-v1.original.json")
+                && !matches!(
                     part.as_str(),
                     "verso"
                         | "verso-redesign"
@@ -92,11 +80,9 @@ pub fn web_book_source(path: &Path) -> bool {
                         | "koreader"
                         | "system"
                         | "extensions"
-                        | "verso.sh"
-                        | "verso redesign.sh"
-                ) && !(part.starts_with("kual") && part.ends_with(".azw2"))
-            }
-            _ => true,
+                )
+                && !part.ends_with(".sh")
+                && !part.ends_with(".azw2")
         })
 }
 
@@ -124,7 +110,6 @@ mod tests {
         for path in ["/mnt/us/documents", "/mnt/us/documents/epub-redesign/book.epub"] {
             let path = Path::new(path);
             assert!(shared_library_source(path));
-            assert!(!shared_book_source(path));
             assert!(!writable(path));
         }
         for path in [
@@ -139,45 +124,28 @@ mod tests {
     }
 
     #[test]
-    fn shared_books_are_readable_without_authorizing_mutation_or_stock_state() {
-        for p in ["/mnt/us/documents/epub", "/mnt/us/documents/epub/Series/Book.epub"] {
-            assert!(shared_book_source(Path::new(p)), "{p}");
-            assert!(!writable(Path::new(p)), "{p}");
+    fn library_content_does_not_grant_general_record_writes() {
+        for name in ["documents", "documents/epub/Book.epub", "documents/epub-redesign/Book.epub", "documents/Added"] {
+            assert!(library_relative(Path::new(name)));
+            assert!(!writable(&Path::new("/mnt/us").join(name)));
         }
-        for p in [
-            "/mnt/us/documents",
-            "/mnt/us/documents/epub-other/book.epub",
-            "/mnt/us/documents/epub/../book.epub",
-            "/mnt/us/documents/epub/Book.sdr/metadata.lua",
-            "/mnt/us/documents/epub/FOLDER~1/book.epub",
-            "/mnt/us/verso/data",
+        for name in [
+            "",
+            "../books",
+            "/mnt/us",
+            "system",
+            "documents/verso/data",
+            "documents/koreader",
+            "documents/.private",
+            "documents/Book.sdr/metadata.lua",
+            "documents/Added/../Book.epub",
+            "documents/KUAL.azw2",
+            "documents/KOReader.sh",
+            "documents/Verso Redesign.sh",
+            "documents/EPUB~1",
+            "documents/settings.json.bak",
         ] {
-            assert!(!shared_book_source(Path::new(p)), "{p}");
-        }
-    }
-
-    #[test]
-    fn web_books_exception_does_not_change_global_or_native_mutation_policy() {
-        for path in [
-            "/mnt/us/documents",
-            "/mnt/us/documents/epub/Book.epub",
-            "/mnt/us/documents/epub-redesign/Book.epub",
-            "/mnt/us/documents/Added/Book.epub",
-        ] {
-            assert!(web_book_source(Path::new(path)), "{path}");
-            assert!(!writable(Path::new(path)), "global policy stays read-only: {path}");
-        }
-        for path in [
-            "/mnt/us/system/Book.epub",
-            "/mnt/us/documents/verso/data/Book.epub",
-            "/mnt/us/documents/koreader/Book.epub",
-            "/mnt/us/documents/.private/Book.epub",
-            "/mnt/us/documents/Book.sdr/Book.epub",
-            "/mnt/us/documents/Added/../Book.epub",
-            "/mnt/us/documents/KUAL.azw2",
-            "/mnt/us/documents/Verso Redesign.sh",
-        ] {
-            assert!(!web_book_source(Path::new(path)), "protected: {path}");
+            assert!(!library_relative(Path::new(name)), "{name}");
         }
     }
 

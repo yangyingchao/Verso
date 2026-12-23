@@ -2037,7 +2037,19 @@ function renderFiles() {
       } else guardDownload(a);
       meta.appendChild(a);
     }
-    if (entry.writable) {
+    if (entry.book) {
+      const books = document.createElement("button");
+      books.type = "button";
+      books.className = "ghost";
+      books.textContent = "Books";
+      books.setAttribute("aria-label", "Find " + entry.name + " in Books");
+      books.addEventListener("click", () => {
+        $("book-search").value = entry.name;
+        select("books");
+        renderBooks();
+      });
+      meta.appendChild(books);
+    } else if (entry.writable) {
       meta.appendChild(iconButton("icon-rename", "Rename " + entry.name,
         () => warnBeforeChange(entry, "renamed").then((go) => go && renameEntry(entry))));
       meta.appendChild(iconButton("icon-move", "Move " + entry.name,

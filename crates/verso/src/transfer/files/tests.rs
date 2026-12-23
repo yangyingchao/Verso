@@ -1148,14 +1148,57 @@ fn deep_folders_delete_on_a_small_stack() {
 #[test]
 fn fork_scope_protects_stock_even_in_developer_mode_and_through_links() {
     let env = Env::scoped(true, list_names, true);
+    env.store.save_library_folders(vec![env.root.join("documents/Russian")]).unwrap();
     let stock = env.root.join("documents/notes.txt");
     std::os::unix::fs::symlink(&stock, env.root.join("verso-redesign/stock-link")).unwrap();
-    assert_eq!(env.put("documents/notes.txt", true, b"overwritten").0, 404);
+    assert_eq!(env.put("documents/notes.txt", true, b"overwritten").0, 403);
+    assert_eq!(env.req("GET", "/api/files/download?path=documents/notes.txt", b"").0, 404);
     assert!(matches!(env.put("verso-redesign/stock-link", true, b"overwritten").0, 403 | 404 | 409));
-    assert_eq!(env.delete("documents", true).0, 404);
+    assert_eq!(env.delete("documents", true).0, 403);
     assert_ne!(env.delete("", true).0, 200);
     assert_eq!(fs::read(&stock).unwrap(), b"notes");
     assert_eq!(env.put("verso-redesign/data/exports/copy.txt", false, b"copy").0, 201);
+}
+
+#[test]
+fn scoped_files_follow_library_changes_without_exposing_siblings_or_mutating_books() {
+    let env = Env::scoped(false, list_names, true);
+    let docs = env.root.join("documents");
+    for name in ["epub", "epub-redesign", "epub-redesign/Book.sdr"] {
+        fs::create_dir(docs.join(name)).unwrap();
+    }
+    fs::write(docs.join("epub-redesign/Book.epub"), "book").unwrap();
+    fs::write(docs.join("KOReader.sh"), "launcher").unwrap();
+    env.store.save_library_folders(vec![docs.join("epub-redesign")]).unwrap();
+    assert_eq!(env.names("documents", true), ["epub-redesign"]);
+    assert_eq!(env.list("documents").1["writable"], false);
+    assert_eq!(env.list("documents/epub").0, 404);
+    assert_eq!(env.entry("documents", "epub-redesign")["writable"], false);
+    assert_eq!(env.delete("documents/epub-redesign", true).0, 403);
+    assert_eq!(env.list("documents/epub-redesign").1["writable"], true);
+    assert_eq!(env.names("documents/epub-redesign", true), ["Book.epub"]);
+    let book = env.entry("documents/epub-redesign", "Book.epub");
+    assert_eq!(book["book"], true);
+    assert_eq!(book["writable"], false);
+    assert_eq!(env.delete("documents/epub-redesign/Book.epub", false).0, 409);
+    assert_eq!(env.req("GET", "/api/files/download?path=documents/epub-redesign/Book.epub", b"").2, b"book");
+    assert_eq!(env.put("documents/epub-redesign/info.bin", false, b"data").0, 201);
+    assert_eq!(env.post("mkdir", json!({"path":"documents/epub-redesign","name":"New"})).0, 201);
+    assert_eq!(env.post("rename", json!({"path":"documents/epub-redesign/New","name":"Shelf"})).0, 200);
+    assert_eq!(
+        env.post("move", json!({"path":"documents/epub-redesign/info.bin","to":"documents/epub-redesign/Shelf"})).0,
+        200
+    );
+    assert_eq!(env.delete("documents/epub-redesign/Shelf", false).0, 200);
+    env.store.save_library_folders(vec![docs.clone()]).unwrap();
+    assert_eq!(env.list("documents").1["writable"], true);
+    assert_eq!(env.put("documents/epub/allowed.bin", false, b"allowed").0, 201);
+    assert_eq!(env.delete("documents/epub/allowed.bin", false).0, 200);
+    assert_eq!(env.put("documents/KOReader.sh", true, b"replacement").0, 403);
+    assert_eq!(fs::read(docs.join("KOReader.sh")).unwrap(), b"launcher");
+    assert_eq!(env.delete("documents/epub-redesign", true).0, 403);
+    assert_eq!(fs::read(docs.join("epub-redesign/Book.epub")).unwrap(), b"book");
+    env.no_part_files();
 }
 
 #[test]
@@ -1272,8 +1315,16 @@ fn ssh_trust_material_and_raw_logs_are_confidential_in_all_modes() {
 
 #[test]
 fn canonical_and_lexical_class_composition_never_broadens_visibility_or_writes() {
-    let classes =
-        [Class::User, Class::App, Class::LiveData, Class::Report, Class::System, Class::Cache, Class::Confidential];
+    let classes = [
+        Class::User,
+        Class::Browse,
+        Class::App,
+        Class::LiveData,
+        Class::Report,
+        Class::System,
+        Class::Cache,
+        Class::Confidential,
+    ];
     for developer in [false, true] {
         for left in classes {
             for right in classes {

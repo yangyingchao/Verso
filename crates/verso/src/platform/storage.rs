@@ -6,8 +6,7 @@ mod admission;
 mod launch_image;
 pub use admission::WriterAdmission;
 pub(crate) use admission::{
-    protect_library_namespace, protect_namespace_destination, protect_namespace_source, relative_namespace,
-    resolved_destination,
+    protect_library_namespace, protect_namespace_source, relative_namespace, resolved_destination,
 };
 pub(crate) use launch_image::check_launch_image;
 
@@ -85,19 +84,33 @@ pub fn paths() -> &'static DevicePaths {
     &PATHS
 }
 
-/// A discovery root alone does not grant write access to all Kindle documents.
-/// Only New folder may add an empty child under a separately enrolled folder.
-/// The original shared EPUB tree stays read-only, even when enrolled directly.
-pub(crate) fn document_folder_parent(parent: &Path, roots: &[PathBuf]) -> bool {
-    let documents = Path::new("/mnt/us/documents");
-    verso_update::identity::web_book_source(parent)
-        && relative_namespace(parent, &documents.join("epub")).is_none()
-        && roots.iter().any(|root| root != documents && root.starts_with(documents) && parent.starts_with(root))
+/// External books belong to the user, including those outside documents.
+/// Never extend this permission to application storage, launchers or system files.
+pub(crate) fn kindle_content_at(path: &Path, storage: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(storage) else { return false };
+    let Some(first) = rel.components().next() else { return false };
+    let first = first.as_os_str().to_string_lossy().to_ascii_lowercase();
+    !crate::library::discovery::is_app_folder(&first)
+        && !matches!(first.as_str(), "usbnet" | "linkss" | "linkfonts" | "python3")
+        && verso_update::identity::library_relative(rel)
+        && verso_update::identity::no_symlinks(path)
 }
 
-/// Validate effective writable destinations before engines, services or UI start.
-/// The explicitly configured shared Kindle book folder is read-only; every
-/// application record and writable destination remains in the fork namespace.
+pub(crate) fn kindle_storage_for(_path: &Path) -> &Path {
+    // Give the same native operation owners disposable storage in tests.
+    #[cfg(test)]
+    if let Some(storage) = _path.ancestors().find(|p| p.ends_with("fixture-kindle/mnt/us")) {
+        return storage;
+    }
+    Path::new("/mnt/us")
+}
+
+pub(crate) fn external_library_path(path: &Path) -> bool {
+    path.strip_prefix(kindle_storage_for(path)).is_ok_and(|rel| !rel.starts_with(verso_update::identity::PREFIX))
+}
+
+/// Validate storage before engines, services or UI start. Library access
+/// does not grant permission to place application records in shared folders.
 pub fn validate_session() -> Result<()> {
     let p = paths();
     for path in [&p.data, &p.cache, &p.temp, &p.sleep, &p.sleep_cache, &p.dictionary_downloads] {
@@ -112,7 +125,7 @@ pub fn validate_session() -> Result<()> {
     anyhow::ensure!(verso_update::identity::writable(&store.root()), "unsafe effective data root");
     for path in store.admission_folders() {
         #[cfg(feature = "kindle")]
-        if verso_update::identity::shared_library_source(&path) {
+        if verso_update::identity::shared_library_source(&path) || kindle_content_at(&path, Path::new("/mnt/us")) {
             continue;
         }
         anyhow::ensure!(verso_update::identity::writable(&path), "unsafe library folder: {}", path.display());
@@ -294,20 +307,27 @@ mod tests {
 mod startup_default_tests {
     use super::*;
     #[test]
-    fn kindle_new_folder_requires_an_enrolled_document_subtree() {
-        let docs = Path::new("/mnt/us/documents");
-        let root = docs.join("epub-redesign");
-        let roots = std::slice::from_ref(&root);
-        for parent in [root.clone(), root.join("Novels")] {
-            assert!(document_folder_parent(&parent, roots));
-            assert!(!verso_update::identity::writable(&parent));
-            assert!(!document_folder_parent(&parent, &[docs.to_owned()]));
-            assert!(!document_folder_parent(&parent, &[]));
+    fn kindle_library_content_respects_component_boundaries() {
+        let storage = Path::new("/mnt/us");
+        let root = storage.join("documents/epub-redesign");
+        for name in
+            ["documents", "documents/epub", "documents/EPUB/Book.epub", "documents/epub-redesign", "Books/Added"]
+        {
+            assert!(kindle_content_at(&storage.join(name), storage), "{name}");
         }
-        assert!(!document_folder_parent(&docs.join("epub-redesign-other"), roots));
-        for name in ["epub", "EPUB/Novels", "epub-redesign/Book.sdr", ".hidden", "KOREADER", "FOLDER~1", "system"] {
-            let path = docs.join(name);
-            assert!(!document_folder_parent(&path, std::slice::from_ref(&path)), "{name}");
+        for name in [
+            "",
+            "verso",
+            "verso-redesign",
+            "fonts",
+            "documents/Book.sdr",
+            ".hidden",
+            "KOREADER",
+            "FOLDER~1",
+            "system",
+            "usbnet",
+        ] {
+            assert!(!kindle_content_at(&storage.join(name), storage), "{name}");
         }
         let data = Path::new("/mnt/us/verso-redesign/data");
         protect_library_namespace(&root.join("Novels"), data, false).unwrap();

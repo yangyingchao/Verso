@@ -156,6 +156,8 @@ fn deletion_rechecks_configured_roots_and_refuses_an_in_library_symlink() {
     let (_, book) = env.upload(&env.library_dir, "Selected.epub", &epub_bytes("Selected", "Author", &[]));
     let id = book["id"].as_str().unwrap();
     env.store.save_library_folders(vec![env.outside_dir.clone()]).unwrap();
+    assert_eq!(env.req("GET", &format!("/api/books/{id}"), b"").0, 403);
+    assert_eq!(env.json("GET", "/api/books", b"").1["books"], json!([]));
     assert_eq!(env.json("DELETE", &format!("/api/books/{id}"), b"").0, 403);
     assert!(env.library_dir.join("Selected.epub").exists());
     env.store.save_library_folders(vec![env.library_dir.clone()]).unwrap();
@@ -170,10 +172,10 @@ fn deletion_rechecks_configured_roots_and_refuses_an_in_library_symlink() {
 #[test]
 fn final_host_configured_documents_and_added_folder_roundtrip_preserves_neighbors() {
     let env = Env::new();
-    let documents = env.library_dir.join("documents");
-    let added = env.outside_dir.join("Added");
+    let documents = env.library_dir.join("fixture-kindle/mnt/us/documents");
+    let added = env.outside_dir.join("fixture-kindle/mnt/us/Added");
     for folder in [&documents, &added] {
-        std::fs::create_dir(folder).unwrap();
+        std::fs::create_dir_all(folder).unwrap();
         std::fs::write(folder.join("neighbor.bin"), b"unrelated owner file").unwrap();
     }
     env.store.save_library_folders(vec![documents.clone(), added.clone()]).unwrap();

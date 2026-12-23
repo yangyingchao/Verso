@@ -1251,6 +1251,10 @@ impl Store {
     pub fn library_folders(&self) -> Vec<PathBuf> {
         folder_paths(self.settings(), std::env::var_os("VERSO_BOOKS"))
     }
+    /// A bad settings record must never expand a narrow selection to all documents.
+    pub(crate) fn checked_library_folders(&self) -> Result<Vec<PathBuf>> {
+        Ok(folder_paths(self.settings_to_edit()?, std::env::var_os("VERSO_BOOKS")))
+    }
     /// `VERSO_BOOKS` replaces the saved folder list (for development).
     pub fn library_folders_overridden() -> bool {
         std::env::var_os("VERSO_BOOKS").is_some()
