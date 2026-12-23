@@ -69,7 +69,8 @@ impl Env {
         Self::at_data_root(developer, list, isolated, "verso-redesign/data")
     }
     fn at_data_root(developer: bool, list: fn(&Path) -> io::Result<Vec<String>>, isolated: bool, data: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        // Keep the fixture root consistent with canonical paths even when TMPDIR uses macOS /var.
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let root = dir.path().join("us");
         for d in [
             "documents/Russian",

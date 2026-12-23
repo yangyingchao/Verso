@@ -62,7 +62,8 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        // Keep the fixture root consistent with canonical paths even when TMPDIR uses macOS /var.
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let library_dir = dir.path().join("library");
         let outside_dir = dir.path().join("outside");
         std::fs::create_dir_all(&library_dir).unwrap();
