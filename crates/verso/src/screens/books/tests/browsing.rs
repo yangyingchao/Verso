@@ -114,6 +114,73 @@ fn hybrid_counts_default_visibility_reclamation_and_conservative_provenance() ->
     Ok(())
 }
 #[test]
+fn single_empty_folder_row_leaves_space_before_books() -> anyhow::Result<()> {
+    let (mut b, _store, root, _, _) = hybrid("single-shelf")?;
+    b.browsing.empty_paths.truncate(1);
+    b.folders.clear();
+    for (w, h, dpi) in crate::ui::fit::touch_screens().filter(|(w, h, _)| w < h) {
+        b.screen = Rect::new(0, 0, w, h);
+        let t = Theme::for_dpi(dpi);
+        let theme = b.library_theme(&t);
+        for view in [LibraryView::Tiles, LibraryView::List] {
+            b.view = view;
+            b.layout_browsing(&t);
+            let shelf = b.browsing.empty_grid.rect();
+            let grid = b.grid.rect();
+            assert_eq!(b.browsing.empty.collection.bounds.total(), Some(1));
+            assert!((grid.y - shelf.bottom() - theme.px(8.)).abs() <= 1);
+            assert!(shelf.h >= crate::ui::fit::touch_minimum(&t));
+            assert!(grid.bottom() <= b.browsing.main.slot.y);
+        }
+    }
+    drop(b);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn paste_and_cancel_share_the_selection_dock_without_reserving_a_hidden_pager() -> anyhow::Result<()> {
+    let (mut b, _store, root, t, screen) = hybrid("carry-center")?;
+    with_cx(&t, screen, |cx| b.start_selection(Target::Book("hybrid-0".into()), cx));
+    b.folders.clear();
+    b.browsing.empty_paths.clear();
+    let mut text = crate::gfx::TextRenderer::new();
+    for (w, h, dpi) in crate::ui::fit::touch_screens() {
+        let screen = Rect::new(0, 0, w, h);
+        b.screen = screen;
+        let t = Theme::for_dpi(dpi);
+        let theme = b.library_theme(&t);
+        let wide = w > h;
+        let v = crate::ui::layout::ReferenceViewport::new(screen);
+        let dock = if wide { v.rect(424., 46., 56., 314.) } else { v.rect(0., 435., 360., 44.) };
+        let s = b.selection.as_mut().unwrap();
+        let main = &mut b.browsing.main;
+        for pages in [1, 2, 3, 4] {
+            main.slot = super::super::browsing::dock_slot(screen, Some(pages), &theme);
+            main.collection.reconfigure(1, 0, 1, crate::ui::widgets::pager::collection::Bounds::Known(pages));
+            s.carrying = true;
+            s.place(&theme, screen, main);
+            let targets = [&s.paste, &s.cancel].map(Button::hit_rect);
+            crate::ui::fit::check_targets(&t, dock, &targets);
+            let group = targets[0].union(&targets[1]);
+            assert!(pages == 1 || group.intersect(&main.slot).is_none());
+            let (before, after) = if wide {
+                (group.y - dock.y, (if pages == 1 { dock.bottom() } else { main.slot.y }) - group.bottom())
+            } else {
+                assert!(group.w <= theme.px(140.));
+                (group.x - dock.x, (if pages == 1 { dock.right() } else { main.slot.x }) - group.right())
+            };
+            assert!((before - after).abs() <= 1, "{screen:?}, {pages} pages: {group:?}");
+            let label = text.width(&s.paste.label, theme.body.size(theme.px_f32(10.))).ceil() as i32;
+            assert!(targets[0].w >= label, "{screen:?} needs {label}px in {:?}", targets[0]);
+        }
+    }
+    drop(b);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn selection_actions_center_in_the_free_dock_and_leave_the_main_pager_usable() -> anyhow::Result<()> {
     let (mut b, _store, root, t, screen) = hybrid("selection-center")?;
     with_cx(&t, screen, |cx| b.start_selection(Target::Book("hybrid-0".into()), cx));

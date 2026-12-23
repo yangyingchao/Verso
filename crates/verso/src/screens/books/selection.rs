@@ -52,7 +52,7 @@ impl Selection {
             all: Button::control("Select all", ButtonKind::Text),
             delete: Button::control("Delete", ButtonKind::Text),
             move_items: Button::control("Move", ButtonKind::Text),
-            paste: Button::control("Paste here", ButtonKind::Secondary),
+            paste: Button::control("Paste here", ButtonKind::Text),
             cancel: Button::control("Cancel", ButtonKind::Text),
             carrying: false,
             can_move: true,
@@ -68,21 +68,12 @@ impl Selection {
         self.count = v.rect(15., 47., if wide { 408. } else { 330. }, 44.);
         // Only the main pager shares the action strip. Unknown totals display a counter too.
         let pager = main.collection.bounds.total().is_none_or(|n| n > 1) && !main.slot.is_empty();
-        if self.carrying {
-            if wide {
-                self.paste.place(v.rect(416., 135., 60., 44.), t);
-                self.cancel.place(v.rect(416., 181., 60., 44.), t);
-            } else {
-                let mut area = v.rect(5., 435., 277., 44.);
-                if pager {
-                    area = area.split_left(main.slot.x - area.x).0;
-                }
-                self.paste.place(area.column(2, 0, 0), t);
-                self.cancel.place(area.column(2, 0, 1), t);
-            }
-            return;
-        }
-        let buttons = [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel];
+        let buttons: &mut [&mut Button] = if self.carrying {
+            &mut [&mut self.paste, &mut self.cancel]
+        } else {
+            &mut [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel]
+        };
+        let count = buttons.len();
         if wide {
             let mut rail = v.rect(428., 46., 48., 314.);
             if pager {
@@ -90,18 +81,19 @@ impl Selection {
             }
             let height = t.px(44.);
             let gap = t.px(2.);
-            let group = rail.center_box(rail.w, 4 * height + 3 * gap);
-            for (i, button) in buttons.into_iter().enumerate() {
-                button.place(group.grid_cell(1, 4, 0, gap, i), t);
+            let width = if self.carrying { t.px(54.) } else { rail.w };
+            let group = rail.center_box(width, count as i32 * (height + gap) - gap);
+            for (i, button) in buttons.iter_mut().enumerate() {
+                button.place(group.grid_cell(1, count, 0, gap, i), t);
             }
         } else {
             let mut dock = v.rect(0., 435., 360., 44.);
             if pager {
                 dock = dock.split_left(main.slot.x - dock.x).0;
             }
-            let group = dock.center_box(t.px(277.).min(dock.w - t.px(5.)), dock.h);
-            for (i, button) in buttons.into_iter().enumerate() {
-                button.place(group.column(4, 0, i), t);
+            let group = dock.center_box(t.px(277. * count as f32 / 4.).min(dock.w - t.px(5.)), dock.h);
+            for (i, button) in buttons.iter_mut().enumerate() {
+                button.place(group.column(count, 0, i), t);
             }
         }
     }
@@ -118,19 +110,17 @@ impl Selection {
                 HAlign::Left,
             );
         }
-        // Only the two wide portrait move controls use inline labels.
-        let stacked = !self.carrying || self.count.w > cx.theme.px(350.);
         if self.carrying {
-            draw_action(cx, &self.paste, Icon::FolderInput, true, stacked);
+            draw_action(cx, &self.paste, Icon::FolderInput);
         } else {
             let (label, icon) =
                 if all_selected { ("Clear all", Icon::ClearAll) } else { ("Select all", Icon::SelectAll) };
             self.all.label = label.into();
-            draw_action(cx, &self.all, icon, false, stacked);
-            draw_action(cx, &self.move_items, Icon::FolderInput, false, stacked);
-            draw_action(cx, &self.delete, Icon::Trash, false, stacked);
+            draw_action(cx, &self.all, icon);
+            draw_action(cx, &self.move_items, Icon::FolderInput);
+            draw_action(cx, &self.delete, Icon::Trash);
         }
-        draw_action(cx, &self.cancel, Icon::Close, false, stacked);
+        draw_action(cx, &self.cancel, Icon::Close);
     }
 }
 impl Books {
@@ -421,32 +411,15 @@ pub(super) fn selection_delete_message(contents: &files::Contents, has_folders: 
     }
 }
 
-/// Paint the approved horizontal/vertical contextual controls over the same
-/// native Button owners and their disjoint 44 px input allocations.
-fn draw_action(cx: &mut DrawCx, button: &Button, icon: Icon, primary: bool, stacked: bool) {
+/// The same icon-over-label action is used in the bottom dock and side rail.
+fn draw_action(cx: &mut DrawCx, button: &Button, icon: Icon) {
     let t = cx.theme;
     let r = button.rect();
     let fg = if button.enabled { INK } else { crate::ui::theme::DISABLED_TEXT };
-    if primary {
-        cx.canvas.stroke_rounded_rect(
-            r,
-            t.px_f32(3.),
-            t.px_f32(1.),
-            if button.enabled { INK } else { crate::ui::theme::DIVIDER },
-        );
-    }
     if button.is_pressed() {
         cx.fill(r, crate::ui::theme::ROW);
     }
     let style = t.body.size(t.px_f32(10.)).gray(fg);
-    let gap = t.px(18.);
-    let width = if stacked { 0 } else { cx.text.width(&button.label, style).ceil() as i32 };
-    if stacked || width + gap > r.w {
-        cx.icon(icon, Rect::new(r.x, r.y + t.px(5.), r.w, t.px(16.)), t.px(14.), fg);
-        cx.line(&button.label, style, Rect::new(r.x, r.y + t.px(22.), r.w, t.px(16.)), HAlign::Center);
-    } else {
-        let x = r.x + (r.w - width - gap) / 2;
-        cx.icon(icon, Rect::new(x, r.y, t.px(14.), r.h), t.px(13.), fg);
-        cx.line(&button.label, style, Rect::new(x + gap, r.y, width, r.h), HAlign::Center);
-    }
+    cx.icon(icon, Rect::new(r.x, r.y + t.px(5.), r.w, t.px(16.)), t.px(14.), fg);
+    cx.line(&button.label, style, Rect::new(r.x, r.y + t.px(22.), r.w, t.px(16.)), HAlign::Center);
 }

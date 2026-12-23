@@ -188,7 +188,14 @@ impl Books {
         let area = if landscape {
             if shelf { v.rect(117., 92., 306., 267.) } else { v.rect(15., 92., 408., 267.) }
         } else {
-            let y = if shelf { if shelf_pager { 180. } else { 136. } } else { 92. };
+            // A single row has no pager between the folder border and the first cover.
+            let y = if !shelf {
+                92.
+            } else if shelf_pager {
+                180.
+            } else {
+                136. + 8.
+            };
             v.rect(15., y, 330., 435. - y)
         };
         // Ordinary Library keeps its accepted dock/rail header geometry.
