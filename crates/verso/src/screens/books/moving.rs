@@ -442,10 +442,10 @@ impl Books {
             let targets: Vec<Target> = carry.targets.into_iter().skip(paste.next).collect();
             let t = self.library_theme(cx.theme);
             if let Some(item) = targets.first().cloned() {
-                let mut selection = Selection::new(&t, self.screen, item);
+                let mut selection = Selection::new(item);
                 selection.items = targets.iter().cloned().collect();
                 selection.carrying = true;
-                selection.place(&t, self.screen);
+                selection.place(&t, self.screen, &self.browsing.main);
                 self.selection = Some(selection);
                 self.carry =
                     Some(Carry { items, targets, identities, roots: carry.roots, destination: None, paste: None });

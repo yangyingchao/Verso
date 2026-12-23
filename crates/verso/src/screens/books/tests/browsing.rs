@@ -114,6 +114,56 @@ fn hybrid_counts_default_visibility_reclamation_and_conservative_provenance() ->
     Ok(())
 }
 #[test]
+fn selection_actions_center_in_the_free_dock_and_leave_the_main_pager_usable() -> anyhow::Result<()> {
+    let (mut b, _store, root, t, screen) = hybrid("selection-center")?;
+    with_cx(&t, screen, |cx| b.start_selection(Target::Book("hybrid-0".into()), cx));
+    b.folders.clear();
+    let books = b.books.clone();
+    for (w, h, dpi) in [(600, 800, 167), (1236, 1648, 300)] {
+        for wide in [false, true] {
+            let screen = if wide { Rect::new(0, 0, h, w) } else { Rect::new(0, 0, w, h) };
+            b.screen = screen;
+            let t = Theme::for_dpi(dpi);
+            let theme = b.library_theme(&t);
+            b.layout_browsing(&t);
+            let capacity = b.grid.paging().per_page;
+            let mut text = crate::gfx::TextRenderer::new();
+            let style = theme.body.size(theme.px_f32(10.));
+            let inline = text.width("Select all", style).ceil() as i32 + theme.px(18.);
+            for pages in 1..=4 {
+                b.books = books[..1 + (pages - 1) * capacity].to_vec();
+                b.layout_browsing(&t);
+                assert_eq!(b.browsing.main.collection.bounds.total(), Some(pages));
+                let pager = b.browsing.main.slot;
+                let s = b.selection.as_ref().unwrap();
+                let buttons = [&s.all, &s.move_items, &s.delete, &s.cancel].map(Button::hit_rect);
+                let group = buttons[0].union(&buttons[3]);
+                assert!(wide || buttons[0].w >= inline, "Select all needs {inline}px in {:?}", buttons[0]);
+                for r in buttons {
+                    assert!(screen.contains_rect(&r) && r.w >= t.mm(7.) && r.h >= t.mm(7.));
+                    assert!(pages == 1 || r.intersect(&pager).is_none());
+                }
+                assert!(buttons.windows(2).all(|pair| pair[0].intersect(&pair[1]).is_none()));
+                let (before, after) = if wide {
+                    (group.y - theme.px(46.), (if pages == 1 { screen.h } else { pager.y }) - group.bottom())
+                } else {
+                    (group.x, (if pages == 1 { screen.w } else { pager.x }) - group.right())
+                };
+                assert!((before - after).abs() <= 1, "{screen:?}, {pages} pages: {group:?}");
+            }
+            draw(&mut b, &t, screen);
+            let counter = b.browsing.main.pagination.geometry.counter.center();
+            with_cx(&t, screen, |cx| tap(&mut b, counter, cx));
+            assert!(b.browsing.main.collection.expanded);
+            b.browsing.main.collection.collapse();
+        }
+    }
+    drop(b);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn main_and_shelf_latch_initial_pane_axis_and_boundaries_with_real_controls() -> anyhow::Result<()> {
     let (mut b, store, root, t, screen) = hybrid("hybrid-swipes")?;
     with_cx(&t, screen, |cx| {
@@ -148,6 +198,7 @@ fn main_and_shelf_latch_initial_pane_axis_and_boundaries_with_real_controls() ->
         let cells = b.browsing.empty_grid.cells();
         let checked = selection::row_badge_rect(cells[0].1, &t);
         let clear = selection::row_badge_rect(cells[1].1, &t);
+        assert_eq!(pixel(cells[0].1.x + t.mm(2.), checked.y), PAPER, "selected folder keeps its paper background");
         assert_eq!(pixel(checked.x, checked.y), PAPER, "rounded corner");
         assert_eq!(pixel(checked.x + t.mm(0.4), checked.y + t.mm(0.4)), INK_FILL, "square shoulder");
         assert_eq!(pixel(clear.center().x, clear.center().y), PAPER);

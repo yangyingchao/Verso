@@ -125,20 +125,6 @@ impl Books {
         let selectable = self.selecting() && self.folders.get(i).is_none_or(|p| !self.folder_protected(p));
         let inner =
             Rect::new(left, cell.y, (cell.right() - left - if selectable { t.mm(7.4) } else { 0 }).max(0), cell.h);
-        let target = self
-            .folders
-            .get(i)
-            .map(|p| Target::Folder(p.clone()))
-            .or_else(|| self.grid_book(i).map(|b| Target::Book(b.id.clone())));
-        if !pressed && target.as_ref().is_some_and(|target| self.selected_caption(target)) {
-            let caption = if matches!(target, Some(Target::Folder(_))) {
-                Rect::new(inner.x + t.px(24.), inner.y + t.px(6.), (inner.w - t.px(24.)).max(0), t.px(17.))
-            } else {
-                let (title, _, line) = book_lines(inner, self.search.is_some(), self.screen.w > self.screen.h, t);
-                Rect::new(title.x, title.y, title.w, line.bottom() - title.y)
-            };
-            cx.fill(caption, crate::ui::theme::ROW);
-        }
         let one_line = true;
         // Targets are built only while selecting, the only time ticks draw.
         let selecting = self.selection.is_some();

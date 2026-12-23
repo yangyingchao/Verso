@@ -266,10 +266,7 @@ impl Books {
             if landscape && self.search.is_none() { Variant::Rail } else { Variant::Compact };
         self.pager.place(self.browsing.main.slot, &t);
         if let Some(selection) = &mut self.selection {
-            selection.place(&t, self.screen);
-            if self.browsing.main.collection.bounds.available() >= 4 {
-                selection.reserve_pager(&t, self.screen, self.browsing.main.slot.x);
-            }
+            selection.place(&t, self.screen, &self.browsing.main);
         }
     }
     pub(super) fn collection_key(&self) -> u64 {
@@ -346,14 +343,16 @@ impl Books {
             for (i, cell) in self.browsing.empty_grid.cells() {
                 let r = if self.screen.w > self.screen.h { cell.inset_xy(0, t.px(1.)) } else { cell };
                 let path = &self.browsing.empty_paths[i];
-                let mark = self.selecting() && !self.folder_protected(path);
-                let selected = mark && self.selected_caption(&Target::Folder(path.clone()));
-                if self.browsing.empty_grid.pressed() == Some(i) || selected {
+                if self.browsing.empty_grid.pressed() == Some(i) {
                     cx.fill(r, crate::ui::theme::ROW);
                 }
                 cx.canvas.stroke_rounded_rect(r, t.px_f32(3.), t.px_f32(1.), DIVIDER);
                 cx.icon(Icon::Folder, Rect::new(r.x + t.px(6.), r.y, t.px(14.), r.h), t.px(14.), INK);
-                let text_right = if mark {
+                let text_right = if let Some(selection) = &self.selection
+                    && !selection.carrying
+                    && !self.folder_protected(path)
+                {
+                    let selected = selection.items.contains(&Target::Folder(path.clone()));
                     let badge = selection::row_badge_rect(r, t);
                     selection::draw_checkbox(cx, badge, selected);
                     badge.x - t.px(3.)
@@ -663,7 +662,7 @@ impl Books {
         self.carry = resume.carry.as_ref().map(Carry::restore);
         if let Some((items, carrying, can_move)) = &resume.selection {
             let first = items.iter().next().cloned().unwrap_or(Target::Book(String::new()));
-            let mut selection = Selection::new(&self.library_theme(t), self.screen, first);
+            let mut selection = Selection::new(first);
             selection.items = items.clone();
             selection.carrying = *carrying;
             selection.can_move = *can_move;

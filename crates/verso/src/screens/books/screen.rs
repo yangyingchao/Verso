@@ -298,9 +298,6 @@ impl Screen for Books {
                         .filter_map(|&i| self.index.books.get(i))
                         .collect();
                     let pressed = self.grid.pressed() == Some(i);
-                    if self.selected_caption(&Target::Folder(path.clone())) {
-                        cx.fill(Rect::new(cell.x, r.bottom() + t.px(3.), cell.w, t.px(12.)), crate::ui::theme::ROW);
-                    }
                     let tile = folder_tile::Tile {
                         mode: self.folder_preview,
                         books: &picks,
@@ -384,9 +381,6 @@ impl Screen for Books {
                 let y = cover.bottom() + t.px(3.);
                 let height = (cell.bottom() - y).min(t.px(64.));
                 let area = Rect::new(cell.x, y, cell.w, height);
-                if self.selected_caption(&Target::Book(book.id.clone())) {
-                    cx.fill(area, crate::ui::theme::ROW);
-                }
                 let mut caption = super::captions::Caption::for_line(book, cx.text, title_style, cell.w);
                 if number.is_some() {
                     caption = caption.with_badge();

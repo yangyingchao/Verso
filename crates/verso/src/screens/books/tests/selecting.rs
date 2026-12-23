@@ -159,6 +159,7 @@ fn selection_ticks_refresh_in_grayscale_without_covering_the_cover() -> anyhow::
     // a Fast badge would stay black and white for the whole selection.
     assert_eq!(draw(&mut books), (None, None));
     let px = |x: i32, y: i32| canvas.gray_data()[y as usize * 1272 + x as usize];
+    assert_eq!(px(cell0.x + 1, cover0.bottom() + t.mm(1.)), PAPER, "selected title keeps its paper background");
     // Selected badge: solid INK_FILL square with white checkmark inside.
     assert_eq!(px(badge0.x + 12, badge0.y + 12), INK_FILL, "selected badge fills solid INK");
     let check_white = (badge0.y + 10..badge0.bottom() - 10)

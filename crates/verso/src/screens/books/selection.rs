@@ -45,9 +45,8 @@ impl Selection {
         let buttons = [&self.cancel, &self.paste, &self.move_items, &self.all, &self.delete];
         (self.carrying, self.items.len(), buttons.map(Button::is_pressed))
     }
-    pub(super) fn new(t: &Theme, screen: Rect, target: Target) -> Self {
-        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-        let mut result = Self {
+    pub(super) fn new(target: Target) -> Self {
+        Self {
             items: HashSet::from([target]),
             count: Rect::default(),
             all: Button::control("Select all", ButtonKind::Text),
@@ -57,58 +56,53 @@ impl Selection {
             cancel: Button::control("Cancel", ButtonKind::Text),
             carrying: false,
             can_move: true,
-        };
-        result.place(&t, screen);
-        result
+        }
     }
     fn without_move(&mut self, _t: &Theme) {
         self.can_move = false;
         self.move_items.enabled = false;
     }
-    pub(super) fn place(&mut self, t: &Theme, screen: Rect) {
+    pub(super) fn place(&mut self, t: &Theme, screen: Rect, main: &browsing::Pane) {
         let v = crate::ui::layout::ReferenceViewport::new(screen);
-        self.count = v.rect(15., 47., if screen.w > screen.h { 408. } else { 330. }, 44.);
-        if screen.w > screen.h {
-            for (i, button) in
-                [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel].into_iter().enumerate()
-            {
-                button.place(v.rect(428., 89. + i as f32 * 46., 48., 44.), t);
-            }
-            if self.carrying {
+        let wide = screen.w > screen.h;
+        self.count = v.rect(15., 47., if wide { 408. } else { 330. }, 44.);
+        // Only the main pager shares the action strip. Unknown totals display a counter too.
+        let pager = main.collection.bounds.total().is_none_or(|n| n > 1) && !main.slot.is_empty();
+        if self.carrying {
+            if wide {
                 self.paste.place(v.rect(416., 135., 60., 44.), t);
                 self.cancel.place(v.rect(416., 181., 60., 44.), t);
+            } else {
+                let mut area = v.rect(5., 435., 277., 44.);
+                if pager {
+                    area = area.split_left(main.slot.x - area.x).0;
+                }
+                self.paste.place(area.column(2, 0, 0), t);
+                self.cancel.place(area.column(2, 0, 1), t);
             }
-        } else {
-            for (i, button) in
-                [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel].into_iter().enumerate()
-            {
-                button.place(v.rect(5. + i as f32 * 69.25, 435., 69.25, 44.), t);
-            }
-            self.paste.place(v.rect(5., 435., 138.5, 44.), t);
-            if self.carrying {
-                self.cancel.place(v.rect(143.5, 435., 138.5, 44.), t);
-            }
-        }
-    }
-    pub(super) fn reserve_pager(&mut self, t: &Theme, screen: Rect, left: i32) {
-        if screen.w > screen.h {
             return;
         }
-        let start = screen.x + t.px(5.);
-        let width = (left - start).max(0);
-        let y = self.cancel.rect().y;
-        if self.carrying {
-            for (i, button) in [&mut self.paste, &mut self.cancel].into_iter().enumerate() {
-                button.place(Rect::new(start + width * i as i32 / 2, y, width / 2, t.px(44.)), t);
+        let buttons = [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel];
+        if wide {
+            let mut rail = v.rect(428., 46., 48., 314.);
+            if pager {
+                rail = rail.split_top(main.slot.y - rail.y).0;
+            }
+            let height = t.px(44.);
+            let gap = t.px(2.);
+            let group = rail.center_box(rail.w, 4 * height + 3 * gap);
+            for (i, button) in buttons.into_iter().enumerate() {
+                button.place(group.grid_cell(1, 4, 0, gap, i), t);
             }
         } else {
-            for (i, button) in
-                [&mut self.all, &mut self.move_items, &mut self.delete, &mut self.cancel].into_iter().enumerate()
-            {
-                button.place(
-                    Rect::new(start + width * i as i32 / 4, screen.bottom() - t.px(45.), width / 4, t.px(44.)),
-                    t,
-                );
+            let mut dock = v.rect(0., 435., 360., 44.);
+            if pager {
+                dock = dock.split_left(main.slot.x - dock.x).0;
+            }
+            // Split the original 5 px inset across both ends so Select all still fits inline.
+            let group = dock.center_box(t.px(277.).min(dock.w - t.px(5.)), dock.h);
+            for (i, button) in buttons.into_iter().enumerate() {
+                button.place(group.column(4, 0, i), t);
             }
         }
     }
@@ -171,8 +165,7 @@ impl Books {
             search.field.focused = false;
             search.keyboard.visible = false;
         }
-        let t = self.library_theme(cx.theme);
-        let mut selection = Selection::new(&t, self.screen, target);
+        let mut selection = Selection::new(target);
         if self.search.is_none() && self.in_groups() {
             selection.without_move(cx.theme);
         }
@@ -215,11 +208,6 @@ impl Books {
     pub(super) fn selecting(&self) -> bool {
         self.selection.as_ref().is_some_and(|s| !s.carrying)
     }
-    /// The caption surface follows the existing selection identity, never carry or protected items.
-    pub(super) fn selected_caption(&self, target: &Target) -> bool {
-        self.selection.as_ref().is_some_and(|s| !s.carrying && s.items.contains(target))
-            && !matches!(target, Target::Folder(p) if self.folder_protected(p))
-    }
     pub(super) fn draw_tick(&self, cx: &mut DrawCx, target: Target, cell: Rect, front: Rect) {
         let Some(selection) = &self.selection else { return };
         if matches!(&target, Target::Folder(p) if self.folder_protected(p)) {
@@ -246,7 +234,7 @@ impl Books {
             if selection.paste.on_gesture(g) {
                 self.start_paste(cx);
             }
-            return !matches!(g, Gesture::Swipe { .. }) && self.selection_region(g.pos(), cx.theme);
+            return !matches!(g, Gesture::Swipe { .. }) && self.selection_region(g.pos());
         }
         selection.move_items.enabled = !selection.items.is_empty();
         if selection.can_move && selection.move_items.on_gesture(g) {
@@ -271,15 +259,13 @@ impl Books {
             return true;
         }
         // Hidden ordinary header buttons must never receive this touch.
-        !matches!(g, Gesture::Swipe { .. }) && self.selection_region(g.pos(), cx.theme)
+        !matches!(g, Gesture::Swipe { .. }) && self.selection_region(g.pos())
     }
-    fn selection_region(&self, point: Point, _t: &Theme) -> bool {
+    fn selection_region(&self, point: Point) -> bool {
         let v = crate::ui::layout::ReferenceViewport::new(self.screen);
-        if self.screen.w > self.screen.h {
-            v.rect(424., 46., 56., 314.).contains(point)
-        } else {
-            v.rect(0., 435., 282., 45.).contains(point)
-        }
+        let strip =
+            if self.screen.w > self.screen.h { v.rect(424., 46., 56., 314.) } else { v.rect(0., 435., 360., 45.) };
+        strip.contains(point) && !self.browsing.main.pagination.geometry.collapsed.contains(point)
     }
     pub(super) fn toggle_target(&mut self, target: Target) {
         if !self.selectable().contains(&target) {
@@ -368,7 +354,7 @@ impl Books {
                 })
                 .collect();
             if let Some(first) = items.iter().next().cloned() {
-                let mut selection = Selection::new(&self.library_theme(cx.theme), self.screen, first);
+                let mut selection = Selection::new(first);
                 selection.items = items;
                 self.selection = Some(selection);
                 self.update_header_rect(cx.theme);
