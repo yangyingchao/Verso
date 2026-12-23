@@ -415,6 +415,22 @@ pub struct EventCx<'a> {
 }
 
 impl EventCx<'_> {
+    /// Use the same local measurements as the draw pass. Event effects still
+    /// belong to the caller, including refresh requests and page turns.
+    fn with_theme<'a>(&'a mut self, theme: &'a Theme) -> EventCx<'a> {
+        EventCx {
+            theme,
+            screen: self.screen,
+            now: self.now,
+            battery: self.battery,
+            dark: self.dark,
+            toast: self.toast,
+            forced: self.forced,
+            needs_redraw: self.needs_redraw,
+            swipe: self.swipe,
+        }
+    }
+
     /// Invalidate the screen after changing its visible state.
     pub fn redraw(&mut self) {
         *self.needs_redraw = true;

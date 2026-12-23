@@ -358,9 +358,10 @@ impl Screen for DrawerScreen {
         Ok(())
     }
     fn draw(&mut self, original: &mut DrawCx) {
-        let t = shell::theme(original.theme, self.screen);
-        let mut hints = vec![];
-        let mut cx = DrawCx::new(original.canvas, original.text, original.icons, &t, &mut hints);
+        let base = original.theme;
+        let t = shell::theme(base, self.screen);
+        let mut cx = original.with_theme(&t);
+        cx.battery = None;
         let error_h = self.notice().map_or(0, |note| {
             let width =
                 self.visibility_rect.w - if self.retry.is_some() && !self.indeterminate { t.px(72.) } else { 0 };
@@ -368,7 +369,7 @@ impl Screen for DrawerScreen {
         });
         if error_h != self.error_height {
             self.error_height = error_h;
-            self.place(original.theme);
+            self.place(base);
         }
         cx.fill(self.screen, PAPER);
         self.header.draw(&mut cx);
@@ -489,24 +490,10 @@ impl Screen for DrawerScreen {
             cx.hline(r.bottom(), r.x, r.right(), t.hairline, RULE);
         }
         self.pages.draw(self.screen, &mut cx);
-        for hint in hints {
-            original.hint(hint.rect, hint.mode);
-        }
     }
     fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
         let t = shell::theme(original.theme, self.screen);
-        let mut local = EventCx {
-            theme: &t,
-            screen: original.screen,
-            now: original.now,
-            toast: original.toast,
-            forced: original.forced,
-            needs_redraw: original.needs_redraw,
-            swipe: original.swipe,
-            battery: original.battery,
-            dark: original.dark,
-        };
-        let cx = &mut local;
+        let cx = &mut original.with_theme(&t);
         cx.redraw();
         if let Gesture::Down(point) = g {
             self.control_touch = self.entries.iter().any(|entry| {

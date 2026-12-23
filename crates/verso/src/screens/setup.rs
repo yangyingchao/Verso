@@ -737,17 +737,7 @@ impl Screen for SetupScreen {
     /// ends; follows the library scan and the KOReader import.
     fn on_background(&mut self, outer: &mut EventCx) {
         let t = self.theme.clone();
-        let cx = &mut EventCx {
-            theme: &t,
-            screen: outer.screen,
-            now: outer.now,
-            battery: outer.battery,
-            dark: outer.dark,
-            toast: outer.toast,
-            forced: outer.forced,
-            needs_redraw: outer.needs_redraw,
-            swipe: outer.swipe,
-        };
+        let cx = &mut outer.with_theme(&t);
         let waiting = self.flow.is_none();
         self.sync_koreader();
         let (moved, _) = self.flow.as_mut().map_or((false, None), Flow::on_background);
@@ -794,12 +784,9 @@ impl Screen for SetupScreen {
 
     fn draw(&mut self, outer: &mut DrawCx) {
         let t = self.theme.clone();
-        let mut hints = vec![];
-        let mut cx = DrawCx::new(outer.canvas, outer.text, outer.icons, &t, &mut hints);
+        let mut cx = outer.with_theme(&t);
+        cx.battery = None;
         self.draw_page(&mut cx);
-        for hint in hints {
-            outer.hint(hint.rect, hint.mode);
-        }
     }
 
     #[cfg(feature = "desktop")]
@@ -843,18 +830,7 @@ impl Screen for SetupScreen {
 
     fn on_gesture(&mut self, g: Gesture, cx: &mut EventCx) -> Action {
         let t = self.theme.clone();
-        let mut local = EventCx {
-            theme: &t,
-            screen: cx.screen,
-            now: cx.now,
-            battery: cx.battery,
-            dark: cx.dark,
-            toast: cx.toast,
-            forced: cx.forced,
-            needs_redraw: cx.needs_redraw,
-            swipe: cx.swipe,
-        };
-        self.gesture(g, &mut local)
+        self.gesture(g, &mut cx.with_theme(&t))
     }
 }
 

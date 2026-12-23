@@ -436,18 +436,7 @@ impl Screen for InterfaceFontScreen {
 
     fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
         let t = shell::theme(original.theme, self.screen);
-        let mut local = EventCx {
-            theme: &t,
-            screen: original.screen,
-            now: original.now,
-            toast: original.toast,
-            forced: original.forced,
-            needs_redraw: original.needs_redraw,
-            swipe: original.swipe,
-            battery: original.battery,
-            dark: original.dark,
-        };
-        let cx = &mut local;
+        let cx = &mut original.with_theme(&t);
         cx.redraw();
         if self.pages.gesture(&g, self.screen, self.env.store.settings().pagination_swipe, cx) {
             self.place(&t);

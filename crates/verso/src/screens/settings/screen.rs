@@ -208,12 +208,7 @@ impl<P: Page> SettingsPage<P> {
         for i in 0..self.placed.len() {
             let (id, placed) = self.placed[i];
             let event = match self.widgets.get_mut(id) {
-                Some(Widget::Choice(s)) => s.on_gesture(g).map(RowEvent::Choose),
-                Some(Widget::Switch(toggle)) => toggle.on_gesture(g).map(RowEvent::Switch),
-                Some(Widget::Button(button)) => button.on_gesture(g).then_some(RowEvent::Tap),
-                Some(Widget::Link(link)) => {
-                    matches!(link.on_gesture(g), Some(ListEvent::Tapped(_))).then_some(RowEvent::Tap)
-                }
+                Some(widget) => widget.on_gesture(g),
                 None if placed.control.h == 0 => None,
                 None => match self.page.custom_gesture(id, placed.control, g, cx) {
                     Action::None => None,
@@ -249,6 +244,15 @@ impl<P: Page> SettingsPage<P> {
 }
 
 impl Widget {
+    fn on_gesture(&mut self, g: &Gesture) -> Option<RowEvent> {
+        match self {
+            Self::Choice(choice) => choice.on_gesture(g).map(RowEvent::Choose),
+            Self::Switch(toggle) => toggle.on_gesture(g).map(RowEvent::Switch),
+            Self::Button(button) => button.on_gesture(g).then_some(RowEvent::Tap),
+            Self::Link(link) => matches!(link.on_gesture(g), Some(ListEvent::Tapped(_))).then_some(RowEvent::Tap),
+        }
+    }
+
     /// Whether it draws a press now; choices and switches draw none.
     fn pressed(&self) -> bool {
         match self {
@@ -626,18 +630,7 @@ impl<P: Page> Screen for SettingsPage<P> {
     /// presses and keys without saying, so its touches always redraw.
     fn on_gesture(&mut self, g: Gesture, original: &mut EventCx) -> Action {
         let adapted = shell::theme(original.theme, self.screen);
-        let mut local = EventCx {
-            theme: if self.reference { &adapted } else { original.theme },
-            screen: original.screen,
-            now: original.now,
-            toast: original.toast,
-            forced: original.forced,
-            needs_redraw: original.needs_redraw,
-            swipe: original.swipe,
-            battery: original.battery,
-            dark: original.dark,
-        };
-        let cx = &mut local;
+        let cx = &mut original.with_theme(if self.reference { &adapted } else { original.theme });
         if self.page.owns_save_recovery() {
             self.stale = true;
             self.picker = None;
@@ -684,21 +677,9 @@ impl<P: Page> Screen for SettingsPage<P> {
             && !control_touch
             && self.pages.gesture(&g, self.screen, self.store.settings().pagination_swipe, cx)
         {
+            let cancel = Gesture::Cancel(g.pos());
             for widget in self.widgets.values_mut() {
-                match widget {
-                    Widget::Choice(s) => {
-                        s.on_gesture(&Gesture::Cancel(g.pos()));
-                    }
-                    Widget::Switch(s) => {
-                        s.on_gesture(&Gesture::Cancel(g.pos()));
-                    }
-                    Widget::Button(s) => {
-                        s.on_gesture(&Gesture::Cancel(g.pos()));
-                    }
-                    Widget::Link(s) => {
-                        s.on_gesture(&Gesture::Cancel(g.pos()));
-                    }
-                }
+                widget.on_gesture(&cancel);
             }
             self.stale = true;
             cx.redraw();
