@@ -8,47 +8,13 @@ impl TopDrawer {
             self.outside = !self.rect().contains(p);
             self.press_net = Some(self.net.clone());
         }
-        if self.rotation_open || self.connections_open {
-            if self.outside && matches!(g, Gesture::Tap(_)) || matches!(g, Gesture::Swipe { dir: Direction::Up, .. }) {
-                return Some(DrawerEvent::Close);
-            }
-            if self.rotation_open {
-                for (i, press) in self.rotation.presses.iter_mut().take(3).enumerate() {
-                    if press.on_gesture(g, self.rotation.arrows[i]) == Some(PressEvent::Tap) {
-                        let edge = [Edge::Left, Edge::Bottom, Edge::Right][i];
-                        return Some(DrawerEvent::Orientation(self.orientation.with_top(edge)));
-                    }
-                }
-                if let Some((_, cells, presses)) = &mut self.rotation.auto {
-                    for (i, press) in presses.iter_mut().enumerate() {
-                        if press.on_gesture(g, cells[i]) == Some(PressEvent::Tap) {
-                            let mode =
-                                [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape][i];
-                            self.auto_rotate = Some(mode);
-                            return Some(DrawerEvent::AutoRotate(mode));
-                        }
-                    }
-                }
-            } else {
-                if self.connections.transfer.1.on_gesture(g, self.connections.transfer.0) == Some(PressEvent::Tap)
-                    && self.transfer_available()
-                {
-                    return Some(DrawerEvent::Transfer);
-                }
-                if self.connections.policy.on_gesture(g).is_some() {
-                    self.connections.policy.on = self.policy.saved;
-                    return Some(DrawerEvent::AutomaticWifi(!self.policy.saved));
-                }
-                for (connection, _, toggle) in &mut self.connections.rows {
-                    if toggle.on_gesture(g).is_some() {
-                        let net = self.press_net.take().unwrap_or_else(|| self.net.clone());
-                        // Activation never publishes a guessed successful state.
-                        toggle.on = self.net.connection(*connection).confirmed.unwrap_or(false);
-                        return net.connection_action(*connection);
-                    }
-                }
-            }
-            return None;
+        let dismiss =
+            (self.outside && matches!(g, Gesture::Tap(_))) || matches!(g, Gesture::Swipe { dir: Direction::Up, .. });
+        match self.panel {
+            DrawerPanel::Controls => {}
+            _ if dismiss => return Some(DrawerEvent::Close),
+            DrawerPanel::Orientation => return self.rotation_gesture(g),
+            DrawerPanel::Connections => return self.connections_gesture(g),
         }
         // The native slider owns horizontal drags through release. A vertical
         // cancellation restores its before-touch level even on a terminal Swipe.
@@ -88,12 +54,8 @@ impl TopDrawer {
         {
             return None;
         }
-        if self.outside {
-            return matches!(g, Gesture::Tap(_) | Gesture::Swipe { dir: Direction::Up, .. })
-                .then_some(DrawerEvent::Close);
-        }
-        if matches!(g, Gesture::Swipe { dir: Direction::Up, .. }) {
-            return Some(DrawerEvent::Close);
+        if self.outside || dismiss {
+            return dismiss.then_some(DrawerEvent::Close);
         }
         if let Some(home) = &mut self.back
             && home.on_gesture(g)
@@ -113,6 +75,46 @@ impl TopDrawer {
         self.activate(tapped?)
     }
 
+    fn rotation_gesture(&mut self, g: &Gesture) -> Option<DrawerEvent> {
+        for (i, press) in self.rotation.presses.iter_mut().enumerate() {
+            if press.on_gesture(g, self.rotation.choices[i]) == Some(PressEvent::Tap) {
+                let edge = ROTATION_EDGES[i];
+                return Some(DrawerEvent::Orientation(self.orientation.with_top(edge)));
+            }
+        }
+        if let Some((_, cells, presses)) = &mut self.rotation.auto {
+            for (i, press) in presses.iter_mut().enumerate() {
+                if press.on_gesture(g, cells[i]) == Some(PressEvent::Tap) {
+                    let mode = ROTATION_POLICIES[i];
+                    self.auto_rotate = Some(mode);
+                    return Some(DrawerEvent::AutoRotate(mode));
+                }
+            }
+        }
+        None
+    }
+
+    fn connections_gesture(&mut self, g: &Gesture) -> Option<DrawerEvent> {
+        if self.connections.transfer.1.on_gesture(g, self.connections.transfer.0) == Some(PressEvent::Tap)
+            && self.transfer_available()
+        {
+            return Some(DrawerEvent::Transfer);
+        }
+        if self.connections.policy.on_gesture(g).is_some() {
+            self.connections.policy.on = self.policy.saved;
+            return Some(DrawerEvent::AutomaticWifi(!self.policy.saved));
+        }
+        for (connection, _, toggle) in &mut self.connections.rows {
+            if toggle.on_gesture(g).is_some() {
+                let net = self.press_net.take().unwrap_or_else(|| self.net.clone());
+                // Activation never publishes a guessed successful state.
+                toggle.on = self.net.connection(*connection).confirmed.unwrap_or(false);
+                return net.connection_action(*connection);
+            }
+        }
+        None
+    }
+
     fn activate(&mut self, tile: Tile) -> Option<DrawerEvent> {
         let net = &self.press_net.take().unwrap_or_else(|| self.net.clone());
         match tile {
@@ -125,7 +127,7 @@ impl TopDrawer {
             Tile::Ssh => net.connection_action(Connection::Ssh),
             Tile::DarkMode => Some(DrawerEvent::DarkMode(!self.dark)),
             Tile::Orientation => {
-                self.rotation_open = true;
+                self.panel = DrawerPanel::Orientation;
                 None
             }
             Tile::Refresh => Some(DrawerEvent::Refresh),
@@ -150,8 +152,7 @@ impl TopDrawer {
     }
     /// Reset input when explicitly switching panels within the same drawer.
     pub(super) fn reset_child(&mut self) {
-        self.rotation_open = false;
-        self.connections_open = false;
+        self.panel = DrawerPanel::Controls;
         self.outside = false;
         self.press_net = None;
         self.rotation.presses = std::array::from_fn(|_| Press::default());

@@ -462,7 +462,7 @@ fn connectivity_receipt(name: &str, state: NetState) {
         canvas.fill(PAPER);
         let (mut text, mut icons, mut hints) = (TextRenderer::new(), IconRenderer::default(), Vec::new());
         for (child, suffix) in [(true, "panel"), (false, "widgets")] {
-            drawer.connections_open = child;
+            drawer.panel = if child { DrawerPanel::Connections } else { DrawerPanel::Controls };
             drawer.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
             let stem = format!("{name}-{suffix}-{}", if wide { "wide-dark" } else { "portrait" });
             if dark {

@@ -55,18 +55,18 @@ fn dock_and_touch_targets_match_physical_edges() {
     for (w, h, dpi) in crate::ui::fit::touch_screens() {
         let screen = Rect::new(0, 0, w, h);
         let t = Theme::for_dpi(dpi).with_reference(ReferenceViewport::new(screen));
-        let layout = DrawerLayout::new(&t, screen, 2, 9, false, false);
+        let layout = DrawerLayout::new(screen, 2, 9);
         let orientation = if w > h { Orientation::Landscape } else { Orientation::Portrait };
-        let rotation = RotationPanel::new(&t, screen, orientation, Some(AutoRotate::All));
+        let rotation = RotationPanel::new(screen, Some(AutoRotate::All));
         for panel in [layout.panel, rotation.panel] {
             assert!(screen.contains_rect(&panel));
             assert_eq!(panel.y, screen.y, "{screen:?}");
             assert_eq!(panel.right(), screen.right(), "{screen:?}");
         }
         let mut controls = layout.tiles.clone();
-        controls.extend(layout.sliders.iter().map(|r| row_parts(&t, *r, w > h).slider));
+        controls.extend(layout.sliders.iter().map(|r| row_parts(&t, *r).slider));
         crate::ui::fit::check_targets(&t, layout.panel, &controls);
-        let mut choices = rotation.arrows[..3].to_vec();
+        let mut choices = rotation.choices.to_vec();
         choices.extend(rotation.auto.unwrap().1);
         crate::ui::fit::check_targets(&t, rotation.panel, &choices);
 
@@ -143,7 +143,7 @@ fn approved_counts_and_lighting_fit_complete_rows_at_native_scales() {
         let t = Theme::for_dpi(dpi).with_reference(v);
         for count in 0..=9 {
             for lights in 0..=2 {
-                let l = DrawerLayout::new(&t, screen, lights, count, false, false);
+                let l = DrawerLayout::new(screen, lights, count);
                 let wide = w > h;
                 let actual = rows(&l);
                 assert_eq!(
@@ -186,15 +186,15 @@ fn approved_counts_and_lighting_fit_complete_rows_at_native_scales() {
 fn reference_panel_heights_header_and_slider_columns_match_frozen_contract() {
     let t = Theme::for_dpi(300);
     let p = Rect::new(0, 0, 360, 480);
-    assert_eq!(DrawerLayout::new(&t, p, 2, 4, false, false).panel.h, 207);
-    assert_eq!(DrawerLayout::new(&t, p, 2, 9, false, false).panel.h, 331);
-    assert_eq!(DrawerLayout::new(&t, p, 0, 0, false, false).panel.h, 53);
+    assert_eq!(DrawerLayout::new(p, 2, 4).panel.h, 207);
+    assert_eq!(DrawerLayout::new(p, 2, 9).panel.h, 331);
+    assert_eq!(DrawerLayout::new(p, 0, 0).panel.h, 53);
     let screen = Rect::new(0, 0, 480, 360);
     let t = t.with_reference(ReferenceViewport::new(screen));
-    let l = DrawerLayout::new(&t, screen, 2, 9, false, false);
+    let l = DrawerLayout::new(screen, 2, 9);
     assert_eq!(l.status.h, 44);
     assert_eq!(l.sliders[0], Rect::new(208, 48, 256, 44));
-    let parts = row_parts(&t, l.sliders[0], true);
+    let parts = row_parts(&t, l.sliders[0]);
     assert_eq!(parts.slider, Rect::new(292, 48, 140, 44));
     assert_eq!(parts.value, Rect::new(440, 48, 24, 44));
     let grid_bottom = l.tiles.last().unwrap().bottom();
@@ -376,7 +376,7 @@ fn dark_palette_keeps_contrast_and_pending_reversal_owned_by_native_controls() {
         INK_FILL,
         "native anti-ghosting fill remains authoritative"
     );
-    let track = row_parts(&t, d.layout.sliders[0], false).slider;
+    let track = row_parts(&t, d.layout.sliders[0]).slider;
     assert_eq!(
         pixel(&canvas, Point::new(track.right() - t.px(20.), track.center().y)),
         0x99,

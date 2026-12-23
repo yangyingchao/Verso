@@ -117,17 +117,11 @@ impl TopDrawer {
 
     pub fn draw(&mut self, cx: &mut DrawCx) {
         let t = cx.theme.with_reference(ReferenceViewport::new(self.screen));
-        if self.connections_open && self.connections_measured_font != Some(cx.text.ui_font_changes()) {
+        if self.panel == DrawerPanel::Connections && self.connections_measured_font != Some(cx.text.ui_font_changes()) {
             self.place_connections_measured(&t, cx.text);
             self.connections_measured_font = Some(cx.text.ui_font_changes());
         }
-        let mut hints = Vec::new();
-        let mut scoped = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
-        scoped.battery = cx.battery;
-        self.draw_scoped(&mut scoped);
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
-        }
+        self.draw_scoped(&mut cx.with_theme(&t));
     }
 
     fn draw_scoped(&self, cx: &mut DrawCx) {
@@ -135,18 +129,18 @@ impl TopDrawer {
         let colors = self.colors();
         let r = self.rect();
         cx.fill(r, PAPER);
-        if self.rotation_open {
-            self.draw_rotation(cx);
-        } else if self.connections_open {
-            self.draw_connections(cx);
-        } else {
-            self.draw_status(cx);
-            self.draw_sliders(cx);
-            for i in 0..self.tiles.len() {
-                self.draw_tile(cx, i);
+        match self.panel {
+            DrawerPanel::Orientation => self.draw_rotation(cx),
+            DrawerPanel::Connections => self.draw_connections(cx),
+            DrawerPanel::Controls => {
+                self.draw_status(cx);
+                self.draw_sliders(cx);
+                for i in 0..self.tiles.len() {
+                    self.draw_tile(cx, i);
+                }
+                let h = self.layout.handle;
+                cx.canvas.fill_rounded_rect(h, h.h as f32 / 2., colors.disabled_border);
             }
-            let h = self.layout.handle;
-            cx.canvas.fill_rounded_rect(h, h.h as f32 / 2., colors.disabled_border);
         }
         // Structural free edge is last so children cannot overwrite its pixels.
         if self.screen.w > self.screen.h {
@@ -158,12 +152,11 @@ impl TopDrawer {
 
     fn draw_status(&self, cx: &mut DrawCx) {
         let t = cx.theme;
-        let s = self.layout.status;
         if let Some(home) = &self.back {
             home.draw(cx);
         }
         self.settings.draw(cx);
-        let clock = Rect::new(s.center().x - t.px(18.), s.y, t.px(36.), s.h);
+        let clock = self.clock_rect(t);
         if let Some(value) = &self.clock {
             cx.line(
                 value,
@@ -185,7 +178,7 @@ impl TopDrawer {
             .zip(&self.layout.sliders)
         {
             let Some(slider) = slider else { continue };
-            let p = row_parts(t, *row, false);
+            let p = row_parts(t, *row);
             cx.icon(icon, p.icon, t.px(16.), INK);
             cx.line(label, t.text(TypeRole::Label).size(t.px_f32(13.)).gray(colors.label), p.label, HAlign::Left);
             slider.draw_with_track(cx, colors.divider);
@@ -204,7 +197,7 @@ impl TopDrawer {
         let r = &self.rotation;
         cx.line("Orientation", t.text(TypeRole::ScreenTitle).size(t.px_f32(16.)), r.title, HAlign::Left);
         cx.fill(Rect::new(r.panel.x, r.title.bottom(), r.panel.w, t.px(1.)), colors.divider);
-        for (i, option) in r.arrows.iter().take(3).enumerate() {
+        for (i, option) in r.choices.iter().enumerate() {
             self.draw_reading_preview(cx, *option, i);
         }
         if let Some((label, cells, presses)) = &r.auto {
@@ -215,9 +208,7 @@ impl TopDrawer {
                 *label,
                 HAlign::Left,
             );
-            for (i, mode) in
-                [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape].into_iter().enumerate()
-            {
+            for (i, mode) in ROTATION_POLICIES.into_iter().enumerate() {
                 let active = self.auto_rotate == Some(mode);
                 let style = t.text(TypeRole::Metadata).size(t.px_f32(11.)).weight(if active {
                     Weight::SemiBold

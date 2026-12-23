@@ -2,7 +2,7 @@
 //! overlay and the existing device/service actions. Reference-scaled geometry
 //! keeps a content-sized portrait stack and a full-height 288 px right stack
 //! in landscape. Fixed Home/Settings never consume saved widget slots. Child
-//! panels replace the drawer and consumed dismissal restores one parent level.
+//! panels replace the tiles. Outside dismissal closes the entire drawer.
 //! Hardware readings remain optional; capability projection never edits choices.
 
 mod connections;
@@ -167,12 +167,24 @@ pub struct DrawerLayout {
     pub handle: Rect,
 }
 
-/// Contextual Orientation child with four manual targets and optional policy.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DrawerPanel {
+    Controls,
+    Orientation,
+    Connections,
+}
+
+// Relative to the current screen. The drawer puts All next to Off.
+const ROTATION_EDGES: [Edge; 3] = [Edge::Left, Edge::Bottom, Edge::Right];
+const ROTATION_POLICIES: [AutoRotate; 4] =
+    [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape];
+
+/// Three alternative reading directions and optional sensor policy.
 struct RotationPanel {
     panel: Rect,
     title: Rect,
-    arrows: [Rect; 4],
-    presses: [Press; 4],
+    choices: [Rect; ROTATION_EDGES.len()],
+    presses: [Press; ROTATION_EDGES.len()],
     auto: Option<(Rect, [Rect; 4], [Press; 4])>,
 }
 
@@ -324,12 +336,9 @@ pub struct TopDrawer {
     legacy_projection: bool,
     bluetooth_seen: bool,
     tiles: Vec<(Tile, Press)>,
-    /// The rotation panel, placed with the rest and shown in place of the
-    /// tiles while `rotation_open`. The drawer always opens on the tiles.
+    panel: DrawerPanel,
     rotation: RotationPanel,
-    rotation_open: bool,
     connections: ConnectionsPanel,
-    connections_open: bool,
     /// Auto-rotate's mode; `None` without a motion sensor.
     auto_rotate: Option<AutoRotate>,
     /// Page turn animation on or off; `None` where the display can't.

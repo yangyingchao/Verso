@@ -22,7 +22,7 @@ pub(super) fn tile_rows(tiles: usize, landscape: bool) -> Vec<usize> {
 }
 
 impl DrawerLayout {
-    pub fn new(_t: &Theme, screen: Rect, sliders: usize, tiles: usize, _book: bool, _ssh_note: bool) -> Self {
+    pub(super) fn new(screen: Rect, sliders: usize, tiles: usize) -> Self {
         let v = ReferenceViewport::top_or_right(screen);
         let wide = v.logical_width == 480;
         let width = if wide { 288.0 } else { 360.0 };
@@ -68,7 +68,7 @@ impl DrawerLayout {
 }
 
 impl RotationPanel {
-    pub(super) fn new(_t: &Theme, screen: Rect, _orientation: Orientation, auto_rotate: Option<AutoRotate>) -> Self {
+    pub(super) fn new(screen: Rect, auto_rotate: Option<AutoRotate>) -> Self {
         let v = ReferenceViewport::top_or_right(screen);
         let wide = v.logical_width == 480;
         let (x, width) = if wide { (192., 288.) } else { (0., 360.) };
@@ -96,10 +96,7 @@ impl RotationPanel {
                 ),
             ),
             title: v.rect(x + 16., 0., width - 32., 36.),
-            arrows: std::array::from_fn(|i| {
-                if i == 3 {
-                    return Rect::default();
-                }
+            choices: std::array::from_fn(|i| {
                 if wide {
                     let bottom = if auto.is_some() { 250. } else { 348. };
                     let gap = 8.;
@@ -107,7 +104,7 @@ impl RotationPanel {
                     return v.rect(x + 16., 44. + i as f32 * (row + gap), width - 32., row);
                 }
                 let cell = (width - 32. - 12.) / 3.;
-                v.rect(x + 16. + i as f32 * (cell + 6.), 47., cell, if wide { 88. } else { 112. })
+                v.rect(x + 16. + i as f32 * (cell + 6.), 47., cell, 112.)
             }),
             presses: std::array::from_fn(|_| Press::default()),
             auto,
@@ -115,7 +112,7 @@ impl RotationPanel {
     }
 }
 
-pub(super) fn row_parts(t: &Theme, row: Rect, _wide: bool) -> RowParts {
+pub(super) fn row_parts(t: &Theme, row: Rect) -> RowParts {
     let icon = Rect::new(row.x, row.y, t.px(16.), row.h);
     let label = Rect::new(row.x + t.px(24.), row.y, t.px(52.), row.h);
     let value = Rect::new(row.right() - t.px(24.), row.y, t.px(24.), row.h);

@@ -5,11 +5,11 @@ use super::*;
 
 impl TopDrawer {
     pub fn rotation_is_open(&self) -> bool {
-        self.rotation_open
+        self.panel == DrawerPanel::Orientation
     }
     pub fn open_rotation(&mut self) {
         self.reset_child();
-        self.rotation_open = true;
+        self.panel = DrawerPanel::Orientation;
     }
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -38,11 +38,11 @@ impl TopDrawer {
             quick_controls: true,
             legacy_projection: false,
             bluetooth_seen: net.bluetooth.is_some(),
-            layout: DrawerLayout::new(t, screen, 0, 7, false, false),
+            layout: DrawerLayout::new(screen, 0, 7),
             light: None,
             warmth: None,
             tiles: Vec::new(),
-            rotation: RotationPanel::new(t, screen, orientation, None),
+            rotation: RotationPanel::new(screen, None),
             connections: ConnectionsPanel {
                 panel: screen,
                 rows: Vec::new(),
@@ -54,8 +54,7 @@ impl TopDrawer {
                 content_bottom: 0,
                 ssh_endpoint: None,
             },
-            connections_open: false,
-            rotation_open: false,
+            panel: DrawerPanel::Controls,
             auto_rotate: None,
             page_animation: None,
             swap_page_buttons: None,
@@ -142,10 +141,8 @@ impl TopDrawer {
     /// The Auto-rotate mode's segment, while the panel is open.
     #[cfg(test)]
     pub fn auto_rotate_choice(&self, mode: AutoRotate) -> Option<Rect> {
-        let i = [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape]
-            .iter()
-            .position(|&m| m == mode)?;
-        let (_, cells, _) = self.rotation.auto.as_ref().filter(|_| self.rotation_open)?;
+        let i = ROTATION_POLICIES.iter().position(|&m| m == mode)?;
+        let (_, cells, _) = self.rotation.auto.as_ref().filter(|_| self.rotation_is_open())?;
         Some(cells[i])
     }
 
@@ -162,7 +159,7 @@ impl TopDrawer {
 
     pub fn open_connections(&mut self) {
         self.reset_child();
-        self.connections_open = true;
+        self.panel = DrawerPanel::Connections;
         // A second touch can arrive in the same batch, before draw measures
         // with the actual interface font. Keep immediate targets available.
         if self.connections_measured_font.is_none() {
@@ -174,6 +171,11 @@ impl TopDrawer {
         self.net.wifi_pending.is_none() && self.net.ssh_pending.is_none()
     }
 
+    pub(super) fn clock_rect(&self, t: &Theme) -> Rect {
+        let s = self.layout.status;
+        Rect::new(s.center().x - t.px(18.), s.y, t.px(36.), s.h)
+    }
+
     pub(super) fn battery_rect(t: &Theme, clock: Rect) -> Rect {
         let size = t.px(24.);
         Rect::new(clock.right() + t.px(4.), clock.center().y - size / 2, size, size)
@@ -181,12 +183,10 @@ impl TopDrawer {
 
     /// The visible panel.
     pub fn rect(&self) -> Rect {
-        if self.rotation_open {
-            self.rotation.panel
-        } else if self.connections_open {
-            self.connections.panel
-        } else {
-            self.layout.panel
+        match self.panel {
+            DrawerPanel::Controls => self.layout.panel,
+            DrawerPanel::Orientation => self.rotation.panel,
+            DrawerPanel::Connections => self.connections.panel,
         }
     }
 
@@ -194,10 +194,16 @@ impl TopDrawer {
     pub fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
         let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(self.screen));
-        let s = self.layout.status;
-        let clock = Rect::new(s.center().x - t.px(18.), s.y, t.px(36.), s.h);
+        let clock = self.clock_rect(&t);
+        let child = match self.panel {
+            DrawerPanel::Controls => "none",
+            DrawerPanel::Orientation => "orientation",
+            DrawerPanel::Connections => "connections",
+        };
+        // Desktop snapshots retain the historical empty fourth slot.
+        let [left, bottom, right] = self.rotation.choices.map(rect);
         serde_json::json!({"rect":rect(self.rect()),"parent":rect(self.layout.panel),
-            "child":if self.rotation_open { "orientation" } else if self.connections_open { "connections" } else { "none" },
+            "child":child,
             "wifi_radio":self.net.wifi,"wifi_joined":self.net.wifi_joined,"wifi_auto":self.net.wifi_auto,"wifi_operation":self.net.wifi_operation,
             "quick_controls":self.quick_controls,"home":self.back.as_ref().map(|b|rect(b.rect())),"settings":rect(self.settings.rect()),
             "clock":{"rect":rect(clock),"value":self.clock},"battery_rect":rect(Self::battery_rect(&t,clock)),
@@ -210,7 +216,7 @@ impl TopDrawer {
             "file_transfer":{"row":rect(self.connections.transfer.0),"enabled":self.transfer_available()},
             "automatic_wifi":{"saved":self.policy.saved,"available":self.policy.available,"saving":self.policy.saving,"row":rect(self.connections.policy_row),"target":rect(self.connections.policy.hit_rect()),"enabled":self.connections.policy.enabled},
             "connections_handle":rect(self.connections.handle),"connections_content_bottom":self.connections.content_bottom,
-            "orientation_arrows":self.rotation.arrows.map(rect),
+            "orientation_arrows":[left, bottom, right, rect(Rect::default())],
             "connections":self.connections.rows.iter().map(|(c,r,t)|{
                 let view=self.net.connection(*c);
                 serde_json::json!({"service":c.name(),"row":rect(*r),"target":rect(t.hit_rect()),"confirmed":view.confirmed,"pending":view.pending,"enabled":view.enabled,"detail":view.detail,"display_detail":self.panel_detail(*c)})
@@ -221,10 +227,8 @@ impl TopDrawer {
         &self.net
     }
 
-    /// Snapshot of visible control state that `on_gesture` can change without
-    /// emitting an event (pressed header buttons or non-pending tiles, and
-    /// the rotation panel: open, its back arrow or an arrow pressed).
-    pub(crate) fn visual_state(&self) -> (u64, bool, bool) {
+    /// Press feedback and panel changes can need a redraw without an event.
+    pub(crate) fn visual_state(&self) -> (u64, DrawerPanel) {
         let mut bits = u64::from(self.back.as_ref().is_some_and(IconButton::is_pressed));
         bits |= u64::from(self.settings.is_pressed()) << 1;
         for (i, (_, press)) in self.tiles.iter().enumerate() {
@@ -244,18 +248,13 @@ impl TopDrawer {
                 }
             }
         }
-        (bits, self.rotation_open, self.connections_open)
+        (bits, self.panel)
     }
 
     #[cfg(test)]
     pub fn rotation_arrow(&self, edge: Edge) -> Option<Rect> {
-        let index = match edge {
-            Edge::Left => 0,
-            Edge::Bottom => 1,
-            Edge::Right => 2,
-            Edge::Top => return None,
-        };
-        self.rotation_open.then_some(self.rotation.arrows[index])
+        let index = ROTATION_EDGES.iter().position(|&candidate| candidate == edge)?;
+        self.rotation_is_open().then_some(self.rotation.choices[index])
     }
 
     #[cfg(test)]
@@ -320,7 +319,7 @@ impl TopDrawer {
         let t = t.with_reference(ReferenceViewport::new(self.screen));
         let kinds = self.tile_kinds();
         let sliders = usize::from(self.light.is_some()) + usize::from(self.warmth.is_some());
-        self.layout = DrawerLayout::new(&t, self.screen, sliders, kinds.len(), false, false);
+        self.layout = DrawerLayout::new(self.screen, sliders, kinds.len());
         let s = self.layout.status;
         let mut home = IconButton::control(Icon::Home);
         home.size = Some(t.px(18.));
@@ -330,10 +329,10 @@ impl TopDrawer {
         self.settings.size = Some(t.px(18.));
         self.settings.place(Rect::new(s.right() - t.px(47.), s.y, t.px(44.), t.px(44.)));
         self.tiles = kinds.into_iter().map(|k| (k, Press::default())).collect();
-        self.rotation = RotationPanel::new(&t, self.screen, self.orientation, self.auto_rotate);
+        self.rotation = RotationPanel::new(self.screen, self.auto_rotate);
         for (slider, row) in [&mut self.light, &mut self.warmth].into_iter().zip(&self.layout.sliders) {
             if let Some(s) = slider {
-                s.place_pagination(row_parts(&t, *row, false).slider, &t);
+                s.place_pagination(row_parts(&t, *row).slider, &t);
             }
         }
         self.place_connections(&t);
@@ -343,7 +342,7 @@ impl TopDrawer {
         self.connections_measured_font = None;
         // Capability projection and background probes can relayout the parent
         // many times. Don't load fonts or shape text for an invisible child.
-        if self.connections_open {
+        if self.panel == DrawerPanel::Connections {
             self.place_connections_measured(t, &mut crate::gfx::TextRenderer::new());
         }
     }

@@ -99,7 +99,7 @@ fn grouped_and_individual_services_share_confirmed_pending_and_action_guards() {
     assert_eq!(d.net.connection(Connection::Bluetooth).confirmed, Some(true));
     assert_eq!(tap_tile(&mut d, Tile::Bluetooth), Some(DrawerEvent::Bluetooth(true)));
     assert_eq!(tap_tile(&mut d, Tile::Connections), None);
-    assert!(d.connections_open);
+    assert!(d.panel == DrawerPanel::Connections);
     let (_, _, toggle) = d.connections.rows.iter().find(|(c, _, _)| *c == Connection::Bluetooth).unwrap();
     assert!(toggle.on, "pending Off retains last confirmed On");
     let at = toggle.hit_rect().center();
@@ -144,7 +144,7 @@ fn child_outside_and_swipe_request_full_dismissal() {
 }
 
 #[test]
-fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner() {
+fn orientation_child_has_three_relative_targets_and_conditional_auto_policies() {
     for screen in [Rect::new(0, 0, 360, 480), Rect::new(0, 0, 480, 360)] {
         let t = Theme::for_dpi(300).with_reference(ReferenceViewport::new(screen));
         let mut d = TopDrawer::new(
@@ -184,12 +184,15 @@ fn orientation_child_has_four_complete_manual_targets_and_conditional_auto_owner
             }
         }
         assert_eq!(d.rect().h, if screen.w > screen.h { 360 } else { 265 });
-        for mode in AutoRotate::ALL {
+        let mut previous_right = d.rect().x;
+        for mode in [AutoRotate::Off, AutoRotate::All, AutoRotate::Portrait, AutoRotate::Landscape] {
             let rect = d.auto_rotate_choice(mode).unwrap();
+            assert!(rect.x >= previous_right, "drawer policy order changed at {mode:?}");
+            previous_right = rect.right();
             assert_eq!(rect.h, 44);
             assert_eq!(tap(&mut d, rect.center()), Some(DrawerEvent::AutoRotate(mode)));
             assert_eq!(d.auto_rotate, Some(mode));
-            assert!(d.rotation_open, "policy choice stays in the child");
+            assert!(d.rotation_is_open(), "policy choice stays in the child");
         }
         d.set_auto_rotate(AutoRotate::All);
         assert_eq!(d.auto_rotate, Some(AutoRotate::All));
@@ -212,7 +215,7 @@ fn sliders_use_native_integer_ranges_and_preserve_warmth_at_zero_light() {
         None,
         Instant::now(),
     );
-    let light = row_parts(&t, d.layout.sliders[0], true).slider;
+    let light = row_parts(&t, d.layout.sliders[0]).slider;
     let left = Point::new(light.x, light.center().y);
     assert_eq!(
         d.on_gesture(&Gesture::Down(left)),
@@ -232,7 +235,7 @@ fn sliders_use_native_integer_ranges_and_preserve_warmth_at_zero_light() {
 fn vertical_slider_dismissal_restores_before_touch_even_without_move_event() {
     let (t, mut d) = drawer(net(Some(true), false));
     let t = t.with_reference(ReferenceViewport::new(d.screen));
-    let light = row_parts(&t, d.layout.sliders[0], false).slider;
+    let light = row_parts(&t, d.layout.sliders[0]).slider;
     let from = Point::new(light.right() - 1, light.center().y);
     let original = Frontlight { brightness: 12, warmth: Some(6) };
     assert_eq!(
@@ -257,7 +260,7 @@ fn vertical_slider_dismissal_restores_before_touch_even_without_move_event() {
 fn horizontal_slider_drag_retains_release_ownership_after_vertical_motion() {
     let (t, mut d) = drawer(net(Some(true), false));
     let t = t.with_reference(ReferenceViewport::new(d.screen));
-    let light = row_parts(&t, d.layout.sliders[0], false).slider;
+    let light = row_parts(&t, d.layout.sliders[0]).slider;
     let from = light.center();
     d.on_gesture(&Gesture::Down(from));
     let moved = Point::new(from.x + t.px(20.), from.y);
@@ -332,7 +335,10 @@ fn connections_file_transfer_and_policy_keep_context_and_guard_unsupported_inten
     d.set_wifi_policy(&t, true, true, false);
     let target = d.connections.policy.hit_rect().center();
     assert_eq!(tap(&mut d, target), Some(DrawerEvent::AutomaticWifi(false)));
-    assert!(d.connections_open && d.policy.saved, "intent leaves panel and confirmed preference untouched");
+    assert!(
+        d.panel == DrawerPanel::Connections && d.policy.saved,
+        "intent leaves panel and confirmed preference untouched"
+    );
     d.set_wifi_policy(&t, true, false, false);
     assert_eq!(tap(&mut d, target), None);
     assert!(d.policy.saved);
