@@ -25,6 +25,7 @@ pub(in crate::screens) mod pagination;
 mod progress_import;
 mod progress_sync;
 mod reading;
+pub(super) use reading::{ZONE_NAMES, zone_index};
 mod report;
 mod save_failure;
 mod screen;

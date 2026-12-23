@@ -36,7 +36,7 @@ use crate::screens::folders::FolderPicker;
 use crate::screens::koreader_import::Flow;
 use crate::screens::reader::layout::{sample_data, sample_toc};
 use crate::screens::reader::page_layout::ReaderLayout;
-use crate::screens::settings::{pagination::Pages, setup_diagram};
+use crate::screens::settings::{ZONE_NAMES, pagination::Pages, setup_diagram, zone_index};
 use crate::screens::transfer::TransferScreen;
 use crate::screens::{Action, EventCx, RelayoutState, Screen, untested};
 use crate::store::{Settings, Store, TapZones};
@@ -108,6 +108,12 @@ const READY_EMPTY_GUIDANCE: &str = "You’re ready to read.\nBooks can be added 
 const COMPLETION_TITLE: &str = "Couldn't finish setup";
 
 const KOREADER_INTRO: &str = "Import reading progress, highlights, notes and bookmarks from KOReader.";
+
+struct ImportLayout {
+    intro: Rect,
+    status: Rect,
+    fits: bool,
+}
 
 pub struct SetupScreen {
     store: Store,
@@ -232,8 +238,7 @@ impl SetupScreen {
         let skip_setup = button("Skip setup", ButtonKind::Text, at(38., height - 66., width - 76., 44.));
         let start = button("Start setup", ButtonKind::Primary, at(38., height - 108., width - 76., 38.));
         let landscape = screen.w > screen.h;
-        let selected = TapZones::ALL.iter().position(|&z| z == settings.tap_zones).unwrap_or(0);
-        let mut zones = Segmented::texts(&["Standard", "Left-handed", "Halves"], selected);
+        let mut zones = Segmented::texts(&ZONE_NAMES, zone_index(settings.tap_zones));
         let (sketch, switches, caption) = if landscape {
             zones.place_tabs(at(304., 78., width - 320., 132.), true);
             (at(16., 64., 272., 204.), at(304., 222., width - 320., 44.), at(16., 270., 272., 32.))
@@ -402,7 +407,7 @@ impl SetupScreen {
         view.sheet.draw_border(cx);
     }
 
-    fn corner_px(&self, _t: &Theme) -> Option<i32> {
+    fn corner_px(&self) -> Option<i32> {
         self.corner.on.then_some(self.sketch.w * 12 / 100)
     }
 
@@ -437,7 +442,6 @@ impl SetupScreen {
             HAlign::Center,
         );
         self.start.draw(cx);
-        self.skip_setup.label = "Skip setup".into();
         draw_skip(&self.skip_setup, cx);
     }
 
@@ -451,17 +455,14 @@ impl SetupScreen {
         let v = ReferenceViewport::new(self.screen);
         let width = v.logical_width as f32;
         let y = v.logical_height as f32 - 108.;
-        if self.folders.no_books() {
+        let empty = self.folders.no_books();
+        if empty {
             let action = v.rect(width - 152., y, 136., 38.);
             self.transfer.place_with_hit(action, action.at_least(action.w, t.px(44.)));
             self.transfer.draw(cx);
         }
-        let add = v.rect(
-            16.,
-            y,
-            if self.folders.no_books() { 176. } else { self.add_folder.measured_width(cx.text, t) as f32 / v.scale },
-            44.,
-        );
+        let add =
+            v.rect(16., y, if empty { 176. } else { self.add_folder.measured_width(cx.text, t) as f32 / v.scale }, 44.);
         self.add_folder.content_padding(0);
         self.add_folder.place_with_hit(add, add);
         self.add_folder.enabled = !Store::library_folders_overridden();
@@ -500,7 +501,7 @@ impl SetupScreen {
     fn draw_turning(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         for (i, r) in self.zones.segments().enumerate() {
-            let mut segment = Button::choice(["Standard", "Left-handed", "Halves"][i], i == self.zones.selected);
+            let mut segment = Button::choice(ZONE_NAMES[i], i == self.zones.selected);
             segment.place_with_hit(r, r);
             segment.content_padding(0);
             segment.draw_with_style(cx, t.body.size(t.px_f32(11.)));
@@ -526,13 +527,11 @@ impl SetupScreen {
         let t = cx.theme;
         let c = self.body;
         let empty = self.folders.no_books();
-        let summary_h = if empty {
-            cx.text.measure(READY_EMPTY_GUIDANCE, t.body.size(t.px_f32(14.)).leading(1.5), Some(c.w as f32)).1.ceil()
-                as i32
-        } else {
-            0
-        };
-        let height = t.px(44. + 24. + 44. + 18.) + if empty { summary_h + t.px(16.) } else { 0 };
+        let guidance = t.body.size(t.px_f32(14.)).leading(1.5);
+        let summary_h =
+            if empty { cx.text.measure(READY_EMPTY_GUIDANCE, guidance, Some(c.w as f32)).1.ceil() as i32 } else { 0 };
+        let summary_space = if empty { summary_h + t.px(16.) } else { 0 };
+        let height = t.px(44. + 24. + 44. + 18.) + summary_space;
         let title = Rect::new(c.x, c.y + (c.h - height) / 2, c.w, t.px(44.));
         cx.line(
             "A page awaits.",
@@ -546,17 +545,12 @@ impl SetupScreen {
         if empty {
             cx.paragraph(
                 READY_EMPTY_GUIDANCE,
-                t.body.size(t.px_f32(14.)).leading(1.5),
+                guidance,
                 Rect { y: title.bottom() + t.px(16.), h: summary_h, ..title },
                 HAlign::Center,
             );
         }
-        let r = Rect::new(
-            c.x,
-            title.bottom() + t.px(24.) + if empty { summary_h + t.px(16.) } else { 0 },
-            c.w - t.px(46.),
-            t.px(44.),
-        );
+        let r = Rect::new(c.x, title.bottom() + t.px(24.) + summary_space, c.w - t.px(46.), t.px(44.));
         cx.line("Check for updates automatically", t.text(TypeRole::Label), r, HAlign::Left);
         self.auto_check.place_with_hit(
             c.right(),
@@ -614,7 +608,7 @@ impl SetupScreen {
         main: &str,
         note: &str,
         importable: bool,
-    ) -> (Rect, Rect) {
+    ) -> ImportLayout {
         let c = self.body;
         let h = text.measure(KOREADER_INTRO, t.small.gray(INK2), Some(c.w as f32)).1.ceil() as i32;
         let main_h = text.measure(main, t.body, Some(c.w as f32)).1.ceil() as i32;
@@ -624,23 +618,17 @@ impl SetupScreen {
         let status_h = (main_h + note_h).min((c.h - h - t.px(12.) - action_h).max(t.px(44.)));
         let group_h = h + t.px(12.) + status_h + action_h;
         let intro = Rect { y: c.y + (c.h - group_h) / 2, h, ..c };
-        (intro, Rect::new(c.x, intro.bottom() + t.px(12.), c.w, status_h))
+        let status = Rect::new(c.x, intro.bottom() + t.px(12.), c.w, status_h);
+        ImportLayout { intro, status, fits: main_h + note_h <= status.h }
     }
 
     fn draw_koreader(&mut self, cx: &mut DrawCx) {
         let t = cx.theme;
         let (main, note) = self.flow.as_ref().map_or(("Waiting for the library scan…".into(), ""), Flow::text);
         let importable = self.flow.as_ref().is_some_and(Flow::importable);
-        let (intro, text) = self.koreader_areas(cx.text, t, &main, note, importable);
+        let ImportLayout { intro, status: text, fits } = self.koreader_areas(cx.text, t, &main, note, importable);
         cx.paragraph(KOREADER_INTRO, t.small.gray(INK2), intro, HAlign::Left);
         let message = if note.is_empty() { main.clone() } else { format!("{main}\n\n{note}") };
-        let main_h = cx.text.measure(&main, t.body, Some(text.w as f32)).1.ceil() as i32;
-        let note_h = if note.is_empty() {
-            0
-        } else {
-            cx.text.measure(note, t.small, Some(text.w as f32)).1.ceil() as i32 + t.mm(3.)
-        };
-        let fits = main_h + note_h <= text.h;
         let old_footer = if self.import_text.len() > 1 { t.px(44.) } else { 0 };
         if self.import_message != message
             || self.import_text.is_empty()
@@ -707,8 +695,7 @@ impl SetupScreen {
             if self.save(cx, "tap zones", |s| s.tap_zones = TapZones::ALL[i]) {
                 self.tried = None;
             } else {
-                let current = self.store.settings().tap_zones;
-                self.zones.selected = TapZones::ALL.iter().position(|&z| z == current).unwrap_or(0);
+                self.zones.selected = zone_index(self.store.settings().tap_zones);
             }
         }
         if let Some(on) = self.corner.on_gesture(g)
@@ -719,7 +706,7 @@ impl SetupScreen {
         if let Some(PressEvent::Tap) = self.sketch_press.on_gesture(g, self.sketch) {
             let inner = self.sketch.inset(cx.theme.border);
             let zones = TapZones::ALL[self.zones.selected];
-            self.tried = Some(tap_zone(inner, g.pos(), zones, self.corner_px(cx.theme), false));
+            self.tried = Some(tap_zone(inner, g.pos(), zones, self.corner_px(), false));
         }
     }
 }
@@ -792,10 +779,30 @@ impl Screen for SetupScreen {
     #[cfg(feature = "desktop")]
     fn capture_state(&self) -> serde_json::Value {
         let rect = |r: Rect| [r.x, r.y, r.w, r.h];
-        serde_json::json!({"turning":(self.current()==Page::Turning).then(||serde_json::json!({"diagram":rect(self.sketch),"options":self.zones.segments().map(rect).collect::<Vec<_>>(),"bookmark":rect(self.switches),"feedback":rect(self.caption),"back":rect(self.back.hit_rect()),"next":rect(self.next.hit_rect())})),"screen":"SetupScreen","step":format!("{:?}",self.current()),"completion_failed":self.completion_failed,
-            "recovery":self.completion_recovery.as_ref().map(|v| serde_json::json!({"panel": [v.sheet.rect().x,v.sheet.rect().y,v.sheet.rect().w,v.sheet.rect().h],
-                "back":[v.buttons[0].rect().x,v.buttons[0].rect().y,v.buttons[0].rect().w,v.buttons[0].rect().h],
-                "retry":[v.buttons[1].rect().x,v.buttons[1].rect().y,v.buttons[1].rect().w,v.buttons[1].rect().h]}))})
+        let turning = (self.current() == Page::Turning).then(|| {
+            serde_json::json!({
+                "diagram": rect(self.sketch),
+                "options": self.zones.segments().map(rect).collect::<Vec<_>>(),
+                "bookmark": rect(self.switches),
+                "feedback": rect(self.caption),
+                "back": rect(self.back.hit_rect()),
+                "next": rect(self.next.hit_rect()),
+            })
+        });
+        let recovery = self.completion_recovery.as_ref().map(|view| {
+            serde_json::json!({
+                "panel": rect(view.sheet.rect()),
+                "back": rect(view.buttons[0].rect()),
+                "retry": rect(view.buttons[1].rect()),
+            })
+        });
+        serde_json::json!({
+            "screen": "SetupScreen",
+            "step": format!("{:?}", self.current()),
+            "turning": turning,
+            "completion_failed": self.completion_failed,
+            "recovery": recovery,
+        })
     }
     fn on_key(&mut self, key: crate::platform::KeyAction, cx: &mut EventCx) -> Action {
         if self.completion_failed {
@@ -854,9 +861,6 @@ impl SetupScreen {
         self.sync_nav_enabled();
         if page != Page::Ready {
             self.top.draw(cx);
-        }
-        if page != Page::Ready {
-            self.skip.label = "Skip setup".into();
             draw_skip(&self.skip, cx);
         }
         match page {
@@ -871,7 +875,6 @@ impl SetupScreen {
         self.back.draw(cx);
 
         if page == Page::Ready {
-            self.finish.label = "Start reading".into();
             self.finish.draw(cx)
         } else {
             self.next.draw(cx)
@@ -959,7 +962,7 @@ pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut TextRenderer) -> V
     let s = SetupScreen::build(t, screen, store, Waker::new(|| {}), None, false);
     let t = &s.theme;
     let (main, note) = crate::screens::koreader_import::fullest_text();
-    let (_, area) = s.koreader_areas(text, t, &main, note, true);
+    let area = s.koreader_areas(text, t, &main, note, true).status;
     let message = format!("{main}\n\n{note}");
     let pages = text.pages(&message, t.body, area.w, area.h - t.px(44.));
     let needed = pages.iter().map(|p| text_h(text, p.trim_end(), t.body, area.w)).max().unwrap_or(0);
@@ -1269,11 +1272,13 @@ mod tests {
                     ready_h <= t.px(if wide { 92. } else { 126. }),
                     "Ready guidance, serif={serif}, wide={wide}: {ready_h}"
                 );
-                let (intro, status) = s.koreader_areas(&mut text, t, "Waiting for the library scan…", "", false);
+                let ImportLayout { intro, status, fits } =
+                    s.koreader_areas(&mut text, t, "Waiting for the library scan…", "", false);
+                assert!(fits);
                 assert_eq!(intro.w, status.w);
                 assert!(intro.bottom() < status.y && status.bottom() <= s.body.bottom());
                 let (main, note) = crate::screens::koreader_import::fullest_text();
-                let (intro, area) = s.koreader_areas(&mut text, t, &main, note, true);
+                let ImportLayout { intro, status: area, .. } = s.koreader_areas(&mut text, t, &main, note, true);
                 assert!(s.body.contains_rect(&intro) && s.body.contains_rect(&area));
                 assert!(area.bottom() + t.px(16. + 44.) <= s.body.bottom());
                 let message = format!("{main}\n\n{note}");

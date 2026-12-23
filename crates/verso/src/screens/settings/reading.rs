@@ -18,7 +18,7 @@ use crate::ui::widgets::sheet::PanelGesture;
 use super::model::{Page, Row, RowEvent, RowId, Section};
 use super::{Env, PageId, join, save};
 
-const ZONE_NAMES: [&str; 3] = ["Standard", "Left-handed", "Halves"];
+pub(in crate::screens) const ZONE_NAMES: [&str; TapZones::ALL.len()] = ["Standard", "Left-handed", "Halves"];
 const PAGE_NUMBER_NAMES: [&str; 2] = ["Screen", "Book"];
 const SHAPING_NAMES: [&str; 3] = ["Full", "Light", "FreeType"];
 const STYLE_IDS: [RowId; 3] = ["highlight", "underline", "strikethrough"];
@@ -27,8 +27,12 @@ fn index<T: PartialEq>(all: &[T], value: &T) -> usize {
     all.iter().position(|v| v == value).unwrap_or(0)
 }
 
+pub(in crate::screens) fn zone_index(zones: TapZones) -> usize {
+    index(&TapZones::ALL, &zones)
+}
+
 pub(super) fn tap_zones_summary(s: &Settings) -> String {
-    ZONE_NAMES[index(&TapZones::ALL, &s.tap_zones)].into()
+    ZONE_NAMES[zone_index(s.tap_zones)].into()
 }
 
 pub(super) fn pages_summary(s: &Settings) -> String {
