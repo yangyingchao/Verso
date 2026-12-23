@@ -212,12 +212,7 @@ impl Screen for Books {
             }
             if self.search.is_some() {
                 self.draw_library_search(cx);
-                if self.show_sort() {
-                    self.sort_button.draw(cx);
-                }
-                self.browsing.overflow.draw(cx);
-            }
-            if !self.is_home() && self.search.is_none() {
+            } else {
                 if !self.is_top_level() && (self.selection.is_none() || self.carrying()) {
                     self.back.draw(cx);
                 }
@@ -255,19 +250,12 @@ impl Screen for Books {
                         HAlign::Left,
                     );
                 }
-                if self.show_sort() {
-                    self.sort_button.draw(cx);
-                }
-                if self.selection.is_none() || self.carrying() {
-                    self.browsing.overflow.draw(cx);
-                }
             }
-            if self.is_home() {
-                self.draw_continue(cx);
+            if self.show_sort() {
+                self.sort_button.draw(cx);
             }
-            if self.is_home() && !self.books.is_empty() {
-                let heading = if self.home.recents(1).is_empty() { "Start reading" } else { "Recent books" };
-                cx.line(heading, t.heading, self.header, HAlign::Left);
+            if self.search.is_some() || self.selection.is_none() || self.carrying() {
+                self.browsing.overflow.draw(cx);
             }
             let row_status = if self.list() { rows::status_width(cx) } else { 0 };
             // Keep book labels at a readable physical size on larger panels.
@@ -349,27 +337,19 @@ impl Screen for Books {
                 }
                 // While selecting, the cover takes the default grayscale mode; a
                 // Ui hint would override the fast tick box drawn over its corner.
-                let home_entry =
-                    self.is_home().then(|| self.home.books.iter().find(|e| e.book.id == book.id)).flatten();
-                let finished = state.map_or_else(|| home_entry.is_some_and(|e| e.status.finished), |s| s.done());
-                let did_not_finish = state.is_some_and(|s| s.did_not_finish);
                 if !selecting {
                     cover_draw::draw_library_state(cx, cover, state);
-                }
-                if home_entry.is_some_and(|e| e.is_pinned()) {
-                    draw_pinned_badge(cx, cover);
                 }
                 if let Some(number) = &number {
                     draw_number_badge(cx, cover, number);
                 }
-                let title_style = if finished || did_not_finish {
-                    t.small.weight(Weight::SemiBold).gray(FINISHED_TITLE)
+                let title_style = t.small.weight(Weight::SemiBold);
+                let title_style = if state.is_some_and(|s| s.done() || s.did_not_finish) {
+                    title_style.gray(FINISHED_TITLE)
                 } else {
-                    t.small.weight(Weight::SemiBold)
+                    title_style
                 };
-                // Home shows no progress bars or ticks.
-                let fill = progress::Fill::of(self.states.get(&book.id), self.progress).filter(|_| !self.is_home());
-                if let Some(fill) = fill {
+                if let Some(fill) = progress::Fill::of(state, self.progress) {
                     // A solid bar being read sits flush under the cover; a
                     // finished one, and dots always, leave a paper gap the
                     // outline's width so they stay apart from dark covers.
@@ -393,11 +373,11 @@ impl Screen for Books {
                     t.caption.gray(INK2).leading(1.12),
                     None,
                 );
-                if !self.is_home() && self.selection.is_some() {
+                if self.selection.is_some() {
                     self.draw_tick(cx, Target::Book(book.id.clone()), cell, cover);
                 }
             }
-            if !self.is_home() && self.books.is_empty() && self.folders.is_empty() && self.tiles.is_empty() {
+            if self.books.is_empty() && self.folders.is_empty() && self.tiles.is_empty() {
                 if self.search.is_none()
                     && self.scanning
                     && (self.in_groups() || (self.is_top_level() && !self.missing_shown()))
@@ -453,23 +433,13 @@ impl Screen for Books {
                     }
                 }
             }
-            if self.is_home() {
-                self.draw_home_footer(cx);
-            }
             if let Some(search) = &self.search {
                 search.keyboard.draw(cx);
             }
-        }
-        if !self.is_home() && self.search.is_none() && self.selection.is_none() {
-            let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
-            let mut hints = Vec::new();
-            let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
-            self.draw_primary_navigation(&mut local);
-            for hint in hints {
-                cx.hint(hint.rect, hint.mode);
+            if self.search.is_none() && self.selection.is_none() {
+                let t = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(self.screen));
+                self.draw_primary_navigation(&mut cx.with_theme(&t));
             }
-        }
-        if !self.is_home() {
             self.draw_browsing_panes(cx);
             let all_selected = self
                 .selection

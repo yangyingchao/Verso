@@ -398,14 +398,7 @@ impl Books {
     pub(super) fn draw_home(&mut self, cx: &mut DrawCx) {
         let v = ReferenceViewport::new(self.screen);
         let t = cx.theme.with_reference(v);
-        let mut hints = Vec::new();
-        let mut local = DrawCx::new(cx.canvas, cx.text, cx.icons, &t, &mut hints);
-        self.draw_home_reference(&mut local);
-        for hint in hints {
-            cx.hint(hint.rect, hint.mode);
-        }
-    }
-    fn draw_home_reference(&mut self, cx: &mut DrawCx) {
+        let cx = &mut cx.with_theme(&t);
         let t = cx.theme;
         let landscape = self.screen.w > self.screen.h;
         self.draw_books_top(cx);
@@ -490,7 +483,7 @@ impl Books {
         }
         cx.hline(v.rect(0., 45., 0., 0.).y, self.screen.x, self.screen.right(), t.hairline, DIVIDER);
     }
-    pub(super) fn draw_continue(&mut self, cx: &mut DrawCx) {
+    fn draw_continue(&mut self, cx: &mut DrawCx) {
         let Some(book) = self.featured_book().cloned() else {
             self.home_view.progress_hit = Rect::default();
             return;
@@ -623,7 +616,7 @@ impl Books {
             cx.fill(Rect::new(active.x + t.px(15.), active.bottom() - t.px(7.), active.w - t.px(30.), t.px(2.)), INK);
         }
     }
-    pub(super) fn draw_home_footer(&mut self, cx: &mut DrawCx) {
+    fn draw_home_footer(&mut self, cx: &mut DrawCx) {
         self.draw_primary_navigation(cx);
         let t = cx.theme;
         if let Some(message) = self.home_message() {
