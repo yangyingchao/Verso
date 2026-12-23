@@ -207,13 +207,8 @@ impl Screen for Books {
         } else {
             let paste_enabled = self.paste_reason().is_none();
             self.draw_books_top(cx);
-            let all_selected = self
-                .selection
-                .as_ref()
-                .is_some_and(|s| !s.items.is_empty() && s.items.len() == self.selectable().len());
             if let Some(selection) = &mut self.selection {
                 selection.paste.enabled = paste_enabled;
-                selection.all.label = if all_selected { "Clear all" } else { "Select all" }.into();
             }
             if self.search.is_some() {
                 self.draw_library_search(cx);
@@ -482,8 +477,12 @@ impl Screen for Books {
         }
         if !self.is_home() {
             self.draw_browsing_panes(cx);
+            let all_selected = self
+                .selection
+                .as_ref()
+                .is_some_and(|s| !s.items.is_empty() && s.items.len() == self.selectable().len());
             if let Some(selection) = &mut self.selection {
-                selection.draw(cx);
+                selection.draw(cx, all_selected);
             }
         }
         match &mut self.overlay {

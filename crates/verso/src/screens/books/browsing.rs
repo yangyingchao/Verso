@@ -112,6 +112,20 @@ impl Books {
         // Uncertain zero-count nodes are withheld, never called empty.
         self.folders.retain(|p| self.collections.folders[p].count > 0);
     }
+    /// An empty shelf can also mean hidden, incomplete or stale folder data.
+    pub(super) fn no_empty_folders_here(&self) -> bool {
+        self.browsing.show_empty
+            && self.search.is_none()
+            && !self.in_groups()
+            && self.browsing.empty_paths.is_empty()
+            && self.search_results_complete()
+            && self
+                .browsing
+                .publication
+                .as_ref()
+                .and_then(|p| p.collections.as_ref())
+                .is_some_and(|(roots, _)| roots == &self.roots)
+    }
     pub(super) fn layout_browsing(&mut self, base: &Theme) {
         let v = ReferenceViewport::new(self.screen);
         let t = self.library_theme(base);

@@ -1,5 +1,4 @@
-//! Opt-in 60A adaptive book action sheet. Legacy folder/sort popups retain
-//! their native routes. Whole rows and shared pagination own their input.
+//! Adaptive book and folder action sheets. Whole rows and shared pagination own their input.
 use super::*;
 use crate::ui::layout::ReferenceViewport;
 use crate::ui::theme::{DIVIDER, ROW, RULE, TypeRole};
@@ -147,15 +146,19 @@ impl PopupMenu {
         self.adaptive.as_ref().map_or(0, |a| a.collection.displayed)
     }
     pub(super) fn book_item_rect(&self, k: usize) -> Rect {
-        let a = self.adaptive.as_ref().unwrap();
+        self.action_rect(self.adaptive.as_ref().unwrap(), k)
+    }
+    fn action_rect(&self, a: &BookLayout, k: usize) -> Rect {
         let start = (a.collection.displayed - 1) * self.rows;
         if k < start || k >= start + self.rows {
             return Rect::default();
         }
         let count = (self.items.len() - start).min(self.rows) as i32;
         let slot = (k - start) as i32;
-        let y = a.body.y + a.body.h * slot / count;
-        let bottom = a.body.y + a.body.h * (slot + 1) / count;
+        // Spare space on a short last page still accepts swipes, never taps on actions.
+        let height = a.body.h.min(count * self.row_h);
+        let y = a.body.y + height * slot / count;
+        let bottom = a.body.y + height * (slot + 1) / count;
         Rect::new(a.body.x, y, a.body.w, bottom - y)
     }
     pub(super) fn book_gesture(&mut self, g: &Gesture) -> Option<MenuEvent> {
@@ -215,21 +218,25 @@ impl PopupMenu {
         local.line(&a.title, context_title(t, a.folder), a.header, HAlign::Left);
         let start = (a.collection.displayed - 1) * self.rows;
         for (row, k) in (start..self.items.len().min(start + self.rows)).enumerate() {
-            let r = Rect::new(a.body.x, a.body.y + row as i32 * self.row_h, a.body.w, self.row_h);
+            let r = self.action_rect(&a, k);
             if row > 0 {
                 local.fill(Rect { h: t.hairline, ..r }, RULE);
             }
             if self.pressed == Some(k) && self.press.is_down() {
                 local.fill(r, ROW);
             }
+            let (icon, label) = &self.items[k];
+            let fg = if self.enabled[k] { INK } else { crate::ui::theme::DISABLED_TEXT };
+            let mut content = r.inset_xy(t.px(10.), 0);
+            if let Some(icon) = icon {
+                local.icon(*icon, Rect { w: t.px(16.), ..content }, t.px(16.), fg);
+                content.x += t.px(26.);
+                content.w -= t.px(26.);
+            }
             local.line(
-                &self.items[k].1,
-                t.text(TypeRole::Body).size(t.px_f32(13.)).leading(18. / 13.).gray(if self.enabled[k] {
-                    INK
-                } else {
-                    crate::ui::theme::DISABLED_TEXT
-                }),
-                r.inset_xy(t.px(10.), 0),
+                label,
+                t.text(TypeRole::Body).size(t.px_f32(13.)).leading(18. / 13.).gray(fg),
+                content,
                 HAlign::Left,
             );
         }

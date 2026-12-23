@@ -112,7 +112,7 @@ impl Selection {
             }
         }
     }
-    pub(super) fn draw(&mut self, cx: &mut DrawCx) {
+    pub(super) fn draw(&mut self, cx: &mut DrawCx, all_selected: bool) {
         self.delete.enabled = !self.items.is_empty();
         self.move_items.enabled = self.can_move && !self.items.is_empty();
         if !self.carrying {
@@ -125,15 +125,18 @@ impl Selection {
                 HAlign::Left,
             );
         }
+        let landscape = self.count.w > cx.theme.px(350.);
         if self.carrying {
-            draw_action(cx, &self.paste, Some(Icon::FolderInput), true, self.count.w > cx.theme.px(350.));
+            draw_action(cx, &self.paste, Icon::FolderInput, true, landscape);
         } else {
-            let landscape = self.count.w > cx.theme.px(350.);
-            draw_action(cx, &self.all, None, false, landscape);
-            draw_action(cx, &self.move_items, Some(Icon::FolderInput), false, landscape);
-            draw_action(cx, &self.delete, Some(Icon::Trash), false, landscape);
+            let (label, icon) =
+                if all_selected { ("Clear all", Icon::ClearAll) } else { ("Select all", Icon::SelectAll) };
+            self.all.label = label.into();
+            draw_action(cx, &self.all, icon, false, landscape);
+            draw_action(cx, &self.move_items, Icon::FolderInput, false, landscape);
+            draw_action(cx, &self.delete, Icon::Trash, false, landscape);
         }
-        draw_action(cx, &self.cancel, Some(Icon::Close), false, self.count.w > cx.theme.px(350.));
+        draw_action(cx, &self.cancel, Icon::Close, false, landscape);
     }
 }
 impl Books {
@@ -434,7 +437,7 @@ pub(super) fn selection_delete_message(contents: &files::Contents, has_folders: 
 
 /// Paint the approved horizontal/vertical contextual controls over the same
 /// native Button owners and their disjoint 44 px input allocations.
-fn draw_action(cx: &mut DrawCx, button: &Button, icon: Option<Icon>, primary: bool, landscape: bool) {
+fn draw_action(cx: &mut DrawCx, button: &Button, icon: Icon, primary: bool, landscape: bool) {
     let t = cx.theme;
     let r = button.rect();
     let fg = if button.enabled { INK } else { crate::ui::theme::DISABLED_TEXT };
@@ -450,33 +453,14 @@ fn draw_action(cx: &mut DrawCx, button: &Button, icon: Option<Icon>, primary: bo
         cx.fill(r, crate::ui::theme::ROW);
     }
     let style = t.body.size(t.px_f32(10.)).gray(fg);
+    let gap = t.px(18.);
     let width = cx.text.width(&button.label, style).ceil() as i32;
-    if landscape {
-        if let Some(icon) = icon {
-            cx.icon(icon, Rect::new(r.x, r.y + t.px(5.), r.w, t.px(16.)), t.px(14.), fg);
-        }
-        cx.line(
-            &button.label,
-            style,
-            Rect::new(
-                r.x,
-                r.y + if icon.is_some() { t.px(22.) } else { 0 },
-                r.w,
-                if icon.is_some() { t.px(16.) } else { r.h },
-            ),
-            HAlign::Center,
-        );
+    if landscape || width + gap > r.w {
+        cx.icon(icon, Rect::new(r.x, r.y + t.px(5.), r.w, t.px(16.)), t.px(14.), fg);
+        cx.line(&button.label, style, Rect::new(r.x, r.y + t.px(22.), r.w, t.px(16.)), HAlign::Center);
     } else {
-        let group = width + if icon.is_some() { t.px(18.) } else { 0 };
-        let x = r.x + (r.w - group) / 2;
-        if let Some(icon) = icon {
-            cx.icon(icon, Rect::new(x, r.y, t.px(14.), r.h), t.px(13.), fg);
-        }
-        cx.line(
-            &button.label,
-            style,
-            Rect::new(x + if icon.is_some() { t.px(18.) } else { 0 }, r.y, width, r.h),
-            HAlign::Center,
-        );
+        let x = r.x + (r.w - width - gap) / 2;
+        cx.icon(icon, Rect::new(x, r.y, t.px(14.), r.h), t.px(13.), fg);
+        cx.line(&button.label, style, Rect::new(x + gap, r.y, width, r.h), HAlign::Center);
     }
 }

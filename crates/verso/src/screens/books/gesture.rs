@@ -492,7 +492,12 @@ impl Books {
                 match label.as_str() {
                     "Show empty folders" => {
                         match self.store.update_settings(|s| s.show_empty_folders = !s.show_empty_folders) {
-                            Ok(_) => self.refresh(cx.theme),
+                            Ok(_) => {
+                                self.refresh(cx.theme);
+                                if self.no_empty_folders_here() {
+                                    cx.contextual_toast("No empty folders here", None);
+                                }
+                            }
                             Err(e) => cx.toast(format!("Couldn't save Show empty folders: {e:#}"), None),
                         }
                     }

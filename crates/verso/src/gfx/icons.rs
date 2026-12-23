@@ -79,6 +79,8 @@ pub enum Icon {
     FolderMinus,
     Pencil,
     SquareCheck,
+    SelectAll,
+    ClearAll,
     FolderInput,
     ClipboardPaste,
     Search,
@@ -161,7 +163,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 127] = [
+    pub const ALL: [Icon; 129] = [
         Icon::SettingsReading,
         Icon::SettingsMonitor,
         Icon::SettingsLanguages,
@@ -230,6 +232,8 @@ impl Icon {
         Icon::FolderMinus,
         Icon::Pencil,
         Icon::SquareCheck,
+        Icon::SelectAll,
+        Icon::ClearAll,
         Icon::FolderInput,
         Icon::ClipboardPaste,
         Icon::Search,
@@ -374,6 +378,8 @@ impl Icon {
             Icon::FolderMinus => include_str!("../../../../assets/icons/folder-minus.svg"),
             Icon::Reread => include_str!("../../../../assets/icons/reread.svg"),
             Icon::FolderPlus => include_str!("../../../../assets/icons/folder-plus.svg"),
+            Icon::SelectAll => include_str!("../../../../assets/icons/select-all.svg"),
+            Icon::ClearAll => include_str!("../../../../assets/icons/clear-all.svg"),
             Icon::SquareCheck => include_str!("../../../../assets/icons/square-check.svg"),
             Icon::FolderInput => include_str!("../../../../assets/icons/folder-input.svg"),
             Icon::ClipboardPaste => include_str!("../../../../assets/icons/clipboard-paste.svg"),

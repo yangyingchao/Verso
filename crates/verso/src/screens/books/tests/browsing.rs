@@ -80,6 +80,7 @@ fn hybrid_counts_default_visibility_reclamation_and_conservative_provenance() ->
         }
         b.refresh(&t);
         assert!(b.browsing.empty_paths.is_empty());
+        assert!(!b.no_empty_folders_here());
         assert_eq!(b.browsing.empty.body, Rect::default());
         assert_eq!(b.grid.paging().per_page, 12);
     }
@@ -479,6 +480,98 @@ fn correction_restores_passive_bottom_docks_and_empty_shelf_capacity() -> anyhow
     }
     drop(b);
     drop(store);
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn empty_folder_notice_only_follows_enabling_in_a_verified_location() -> anyhow::Result<()> {
+    let (mut b, store, root, t, screen) = hybrid("empty-notice")?;
+    let toggle = |b: &mut Books, expect_notice: bool| {
+        with_cx(&t, screen, |cx| {
+            let trigger = b.browsing.overflow.rect().center();
+            tap(b, trigger, cx);
+            let Some(Overlay::LibraryOptions(menu)) = &b.overlay else { panic!("missing options") };
+            let index = menu.items.iter().position(|(_, label)| label == "Show empty folders").unwrap();
+            let row = menu.item_rects(&b.library_theme(&t))[index];
+            tap(b, row.center(), cx);
+            assert!(b.overlay.is_none());
+            if expect_notice {
+                let toast = cx.toast.as_ref().expect("local feedback");
+                assert!(toast.contextual);
+                assert_eq!(toast.text, "No empty folders here");
+            } else {
+                assert!(cx.toast.is_none());
+            }
+        });
+    };
+    toggle(&mut b, false);
+    toggle(&mut b, false);
+    assert_eq!(b.browsing.empty_paths.len(), 16);
+    with_cx(&t, screen, |cx| b.navigate(Some("/books/Stack 40".into()), cx));
+    toggle(&mut b, false);
+    toggle(&mut b, true);
+    assert!(store.settings().show_empty_folders);
+    toggle(&mut b, false);
+    b.scanning = true;
+    toggle(&mut b, false);
+    drop((b, store));
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn book_and_folder_actions_draw_icons_in_their_own_touch_rows() -> anyhow::Result<()> {
+    let (mut b, store, root, t, portrait) = hybrid("library-action-icons")?;
+    for screen in [portrait, Rect::new(0, 0, 1648, 1236)] {
+        b.screen = screen;
+        b.refresh(&t);
+        let theme = b.library_theme(&t);
+        for folder in [false, true] {
+            if folder {
+                b.open_folder_menu(b.browsing.empty_paths[0].clone(), screen.center(), &t);
+            } else {
+                b.open_menu(b.books[0].id.clone(), screen.center(), &t);
+            }
+            let Some(Overlay::Menu(_, menu)) = &mut b.overlay else { panic!("missing menu") };
+            let (mut canvas, mut text, mut icons) = renderers(screen.w, screen.h);
+            let mut next = 0;
+            while next < menu.items.len() {
+                menu.restore_action(next);
+                let mut hints = Vec::new();
+                canvas.fill(PAPER);
+                menu.draw_adaptive(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut hints));
+                let rows = menu.item_rects(&theme);
+                let start = next;
+                for (i, r) in rows.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
+                    assert_eq!(i, next);
+                    assert!(menu.items[i].0.is_some());
+                    assert!((r.h - theme.px(44.)).abs() <= 1);
+                    let y = r.center().y - theme.px(8.);
+                    let x = r.x + theme.px(10.);
+                    let ink = (y..y + theme.px(16.))
+                        .flat_map(|y| (x..x + theme.px(16.)).map(move |x| (y * screen.w + x) as usize))
+                        .map(|j| canvas.gray_data()[j])
+                        .min()
+                        .unwrap();
+                    assert_eq!(
+                        ink,
+                        if folder && i == 3 { crate::ui::theme::DISABLED_TEXT } else { INK },
+                        "{}",
+                        menu.items[i].1
+                    );
+                    let p = r.center();
+                    menu.on_gesture(&Gesture::Down(p), &theme);
+                    let event = menu.on_gesture(&Gesture::Tap(p), &theme);
+                    assert_eq!(event, if folder && i == 3 { None } else { Some(MenuEvent::Chosen(i)) });
+                    next += 1;
+                }
+                assert!(next > start);
+            }
+            b.overlay = None;
+        }
+    }
+    drop((b, store));
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
