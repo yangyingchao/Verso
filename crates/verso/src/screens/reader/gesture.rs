@@ -71,7 +71,8 @@ impl Reader {
                 }
             }
             if let Some(context) = self.selection_context() {
-                self.selection.on_gesture(g, context, &self.worker, cx);
+                let edges = self.turn_edges(cx.theme);
+                self.selection.on_gesture(g, context, &self.worker, Some(edges), cx);
                 self.selection_released(cx);
             }
             return Action::None;
@@ -217,7 +218,10 @@ impl Reader {
         }
         if matches!(self.overlay, Overlay::None)
             && let Some(context) = self.selection_context()
-            && self.selection.on_gesture(g, context, &self.worker, cx)
+            && {
+                let edges = self.turn_edges(cx.theme);
+                self.selection.on_gesture(g, context, &self.worker, Some(edges), cx)
+            }
         {
             if self.highlight.take().is_some() {
                 cx.redraw();

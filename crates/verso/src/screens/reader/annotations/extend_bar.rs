@@ -3,9 +3,14 @@
 use super::*;
 
 impl ExtendBar {
-    pub fn new(t: &Theme, screen: Rect) -> Self {
+    /// The bar's strip at the bottom of the screen.
+    pub(in crate::screens::reader) fn strip(t: &Theme, screen: Rect) -> Rect {
         let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
-        let rect = Rect::new(screen.x, screen.bottom() - t.px(56.), screen.w, t.px(56.));
+        Rect::new(screen.x, screen.bottom() - t.px(56.), screen.w, t.px(56.))
+    }
+    pub fn new(t: &Theme, screen: Rect) -> Self {
+        let rect = Self::strip(t, screen);
+        let t = t.with_reference(crate::ui::layout::ReferenceViewport::new(screen));
         let counter = Rect::new(rect.center().x - t.px(38.), rect.y, t.px(76.), rect.h);
         let slots = [
             Rect::new(counter.x - t.px(44.), rect.y + t.px(6.), t.px(44.), t.px(44.)),

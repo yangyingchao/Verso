@@ -1,5 +1,7 @@
 //! Temporary selection and touch capture. At most one engine request is in
-//! flight; movement while waiting replaces a single queued focus point.
+//! flight; movement while waiting replaces a single queued focus point. Holding
+//! a drag in the page's top or bottom edge band turns pages and extends the
+//! selection onto each new page.
 use crate::document::{
     Selection, SelectionQuery, TextRange,
     thread::{Command, SelectionRequest, Worker},
@@ -8,12 +10,66 @@ use crate::geom::{Point, Rect};
 use crate::platform::RefreshMode;
 use crate::screens::EventCx;
 use crate::ui::{gesture::Gesture, widget::DrawCx};
+use std::time::{Duration, Instant};
 
 /// A selection's range, text and anchor from before `fit` changed them.
 struct Fitted {
     range: TextRange,
     text: String,
     anchor: Option<TextRange>,
+}
+
+/// Height of the top and bottom edge bands that turn pages during a drag, in
+/// millimetres.
+pub(super) const TURN_EDGE_MM: f32 = 10.0;
+/// Delay before an automatic turn, and between one page and the next, so a
+/// finger that only passes the edge does not turn a page.
+const TURN_DELAY: Duration = Duration::from_millis(350);
+
+/// The page edge bands of a selection drag, and the text box edges a new
+/// page's selection extends to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TurnEdges {
+    /// A finger at or above this y turns back.
+    pub top: i32,
+    /// A finger from `bottom` up to `bottom_limit` turns forward.
+    pub bottom: i32,
+    pub bottom_limit: i32,
+    pub text_top: i32,
+    pub text_bottom: i32,
+}
+impl TurnEdges {
+    fn dir(&self, p: Point) -> Option<isize> {
+        if p.y <= self.top {
+            Some(-1)
+        } else if p.y >= self.bottom && p.y < self.bottom_limit {
+            Some(1)
+        } else {
+            None
+        }
+    }
+    /// The last line going forward or the first line going back, at `x`.
+    fn extend_point(&self, dir: isize, x: i32) -> Point {
+        let y = if dir > 0 { self.text_bottom - 1 } else { self.text_top + 1 };
+        Point::new(x, y)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AutoTurn {
+    dir: isize,
+    /// The finger's x on the new page, in window coordinates.
+    x: i32,
+    phase: AutoPhase,
+}
+#[derive(Clone, Copy, Debug)]
+enum AutoPhase {
+    /// Turn at the given time, or wait for the in-flight request when `None`.
+    Ready(Option<Instant>),
+    /// A page was turned; its geometry has not arrived yet.
+    Turning,
+    /// The selection was extended to the new page's edge; waiting for the reply.
+    Extending,
 }
 
 #[derive(Default)]
@@ -36,6 +92,10 @@ pub(super) struct SelectionState {
     /// dictionary match (`fit`): its reply keeps the text and context. With
     /// it, the range, text and anchor to restore if the engine finds nothing.
     fitting: Option<(u64, Fitted)>,
+    /// The band the finger is in during a drag, armed or not.
+    edge: Option<isize>,
+    /// The automatic page turn a held drag in an edge band drives.
+    auto: Option<AutoTurn>,
 }
 
 impl SelectionState {
@@ -67,11 +127,48 @@ impl SelectionState {
         self.queued = None;
         self.dragging = false;
         self.released = false;
+        self.edge = None;
+        self.auto = None;
     }
 
     pub fn preserves_page_selection(&self) -> bool {
-        self.extending || self.restoring
+        self.extending || self.dragging || self.restoring
     }
+    /// Whether the selection stays on the book while a page turns: while
+    /// extending, or while the finger is still dragging it.
+    pub fn across_pages(&self) -> bool {
+        self.extending || self.dragging
+    }
+
+    /// When `auto_tick` wants to be called (while a drag is held at an edge).
+    pub fn auto_deadline(&self) -> Option<Instant> {
+        match self.auto {
+            Some(AutoTurn { phase: AutoPhase::Ready(Some(at)), .. }) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// The automatic page turn due at `now`, if the selection is idle enough
+    /// to send one. At most one turn is allowed before its geometry lands.
+    pub fn auto_tick(&mut self, now: Instant) -> Option<isize> {
+        let auto = self.auto.as_mut()?;
+        let AutoPhase::Ready(Some(at)) = auto.phase else { return None };
+        if now < at {
+            return None;
+        }
+        if self.pending.is_some() {
+            auto.phase = AutoPhase::Ready(None);
+            return None;
+        }
+        auto.phase = AutoPhase::Turning;
+        Some(auto.dir)
+    }
+
+    /// The turn could not be made (start or end of the book): stop trying.
+    pub fn auto_turn_failed(&mut self) {
+        self.auto = None;
+    }
+
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -173,7 +270,7 @@ impl SelectionState {
             }
             return;
         }
-        if !self.extending {
+        if !self.across_pages() {
             self.clear();
             return;
         }
@@ -288,20 +385,54 @@ impl SelectionState {
         }
     }
 
+    /// Follows the finger into, within or out of a page edge band. Arms the
+    /// automatic turn only when the finger enters a band, so a drag that
+    /// started inside one does not turn before leaving it.
+    fn track_edge(&mut self, p: Point, edges: TurnEdges, now: Instant) {
+        let dir = edges.dir(p);
+        if dir != self.edge {
+            self.edge = dir;
+            self.auto = dir.map(|dir| AutoTurn { dir, x: p.x, phase: AutoPhase::Ready(Some(now + TURN_DELAY)) });
+        } else if let Some(auto) = &mut self.auto {
+            auto.x = p.x;
+        }
+    }
+
+    /// Wakes an automatic turn that waited for an in-flight selection request.
+    fn rearm_auto(&mut self, now: Instant) {
+        if let Some(auto) = &mut self.auto
+            && matches!(auto.phase, AutoPhase::Ready(None))
+            && self.pending.is_none()
+        {
+            auto.phase = AutoPhase::Ready(Some(now));
+        }
+    }
+
     /// Returns true for every event in a touch owned by selection, including
     /// touches dismissing a selection and blank-area long presses.
-    pub fn on_gesture(&mut self, g: Gesture, context: SelectionRequest, worker: &Worker, cx: &mut EventCx) -> bool {
+    pub fn on_gesture(
+        &mut self,
+        g: Gesture,
+        context: SelectionRequest,
+        worker: &Worker,
+        edges: Option<TurnEdges>,
+        cx: &mut EventCx,
+    ) -> bool {
         // A timer missed until finger-up can deliver LongPress without End.
         // Every fresh Down still starts a fresh contact.
         if matches!(g, Gesture::Down(_)) {
             self.captured = false;
             self.dragging = false;
+            self.auto = None;
+            self.edge = None;
         }
         match g {
             Gesture::Down(p) if self.selected.is_some() || self.pending.is_some() => {
                 self.captured = true;
                 self.dragging = false;
                 self.moved = false;
+                self.auto = None;
+                self.edge = edges.and_then(|e| e.dir(p));
                 let reference = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.screen));
                 let radius = reference.px(4.5).max(2);
                 let handle = self.handles(radius, None).and_then(|handles| {
@@ -337,12 +468,16 @@ impl SelectionState {
                 self.dragging = true;
                 self.moved = false;
                 self.offset = Point::default();
+                self.edge = edges.and_then(|e| e.dir(p));
                 self.request(context, SelectionQuery::Word(p), worker);
                 true
             }
             Gesture::Move(p) if self.captured => {
                 if self.dragging {
                     self.moved = true;
+                    if let Some(edges) = edges {
+                        self.track_edge(p, edges, cx.now);
+                    }
                     self.focus(p, context, worker);
                 }
                 true
@@ -355,6 +490,8 @@ impl SelectionState {
                     }
                     self.dragging = false;
                     self.captured = false;
+                    self.auto = None;
+                    self.edge = None;
                     self.finish(context, worker);
                 }
                 true
@@ -368,6 +505,7 @@ impl SelectionState {
         request: SelectionRequest,
         result: Result<Option<Selection>, String>,
         context: Option<SelectionRequest>,
+        edges: Option<TurnEdges>,
         worker: &Worker,
         cx: &mut EventCx,
     ) {
@@ -377,6 +515,7 @@ impl SelectionState {
             return;
         }
         self.pending = None;
+        let got = matches!(&result, Ok(Some(_)));
         let fitted = self.fitting.take().filter(|(id, _)| *id == request.id).map(|(_, previous)| previous);
         if !matches!(result, Ok(Some(_)))
             && let Some(previous) = fitted.as_ref()
@@ -411,12 +550,42 @@ impl SelectionState {
                 cx.contextual_toast("Couldn't select text", None);
             }
         }
-        if let Some(focus) = self.queued.take()
+        let phase = self.auto.map(|a| a.phase);
+        let mut sent_edge = false;
+        if matches!(phase, Some(AutoPhase::Turning)) {
+            // The new page's geometry arrived: extend the selection to its
+            // last line going forward or its first line going back.
+            let target = match (got, self.dragging, edges, self.auto) {
+                (true, true, Some(edges), Some(auto)) => Some(edges.extend_point(auto.dir, auto.x)),
+                _ => None,
+            };
+            match (target, self.anchor.clone()) {
+                (Some(focus), Some(anchor)) => {
+                    self.queued = None;
+                    self.request(request, SelectionQuery::Extend { anchor, focus }, worker);
+                    if let Some(auto) = &mut self.auto {
+                        auto.phase = AutoPhase::Extending;
+                    }
+                    sent_edge = true;
+                }
+                _ => self.auto = None,
+            }
+        }
+        if !sent_edge
+            && let Some(focus) = self.queued.take()
             && let Some(anchor) = self.anchor.clone()
         {
             self.request(request, SelectionQuery::Extend { anchor, focus }, worker);
         }
+        if matches!(phase, Some(AutoPhase::Extending))
+            && let Some(auto) = &mut self.auto
+        {
+            // The extension to the new page's edge landed: wait before the
+            // next turn, so pages stay readable and requests do not stack.
+            auto.phase = AutoPhase::Ready(Some(cx.now + TURN_DELAY));
+        }
         self.finish(request, worker);
+        self.rearm_auto(cx.now);
     }
 }
 
@@ -465,29 +634,56 @@ mod tests {
             _ => panic!("expected selection request"),
         }
     }
+    fn edges() -> TurnEdges {
+        TurnEdges { top: 120, bottom: 680, bottom_limit: 800, text_top: 60, text_bottom: 740 }
+    }
+    /// Answers the one selection request in flight with `word`, returning its query.
+    fn settle(
+        state: &mut SelectionState,
+        worker: &Worker,
+        commands: &std::sync::mpsc::Receiver<Command>,
+        cx: &mut EventCx,
+    ) -> SelectionQuery {
+        let (request, query) = next(commands);
+        state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
+        query
+    }
+    fn extending(
+        state: &mut SelectionState,
+        worker: &Worker,
+        commands: &std::sync::mpsc::Receiver<Command>,
+        cx: &mut EventCx,
+    ) {
+        let word = selected("word");
+        state.selected = Some(word.clone());
+        state.extend();
+        assert!(state.on_gesture(Gesture::Down(Point::new(120, 300)), CONTEXT, worker, Some(edges()), cx));
+        settle(state, worker, commands, cx);
+    }
+
 
     #[test]
     fn movement_before_word_reply_is_bounded_and_release_keeps_final_focus() {
         with_context(|state, worker, commands, cx| {
-            assert!(state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, None, cx));
             let (word, _) = next(commands);
             for x in 121..300 {
-                assert!(state.on_gesture(Gesture::Move(Point::new(x, 110)), CONTEXT, worker, cx));
+                assert!(state.on_gesture(Gesture::Move(Point::new(x, 110)), CONTEXT, worker, None, cx));
             }
             assert!(commands.try_recv().is_err(), "only one request can be in flight");
-            assert!(state.on_gesture(Gesture::End(Point::new(310, 110)), CONTEXT, worker, cx));
-            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
+            assert!(state.on_gesture(Gesture::End(Point::new(310, 110)), CONTEXT, worker, None, cx));
+            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, None, cx);
             let (extension, query) = next(commands);
             assert!(matches!(query, SelectionQuery::Extend { focus: Point { x: 310, y: 110 }, .. }));
             assert_eq!((extension.generation, extension.page), (7, 3));
             assert!(extension.id > word.id);
-            state.receive(word, Ok(Some(selected("obsolete"))), Some(CONTEXT), worker, cx);
+            state.receive(word, Ok(Some(selected("obsolete"))), Some(CONTEXT), worker, None, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "word");
-            state.receive(extension, Ok(Some(selected("passage"))), Some(CONTEXT), worker, cx);
+            state.receive(extension, Ok(Some(selected("passage"))), Some(CONTEXT), worker, None, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage");
             let (quote, query) = next(commands);
             assert!(matches!(query, SelectionQuery::Range(_)));
-            state.receive(quote, Ok(Some(selected("passage"))), Some(CONTEXT), worker, cx);
+            state.receive(quote, Ok(Some(selected("passage"))), Some(CONTEXT), worker, None, cx);
             assert!(!state.busy());
         });
     }
@@ -497,9 +693,9 @@ mod tests {
         with_context(|state, worker, commands, cx| {
             state.selected = Some(selected("passage"));
             let end = state.handles(cx.theme.mm(1.2), None).unwrap()[1].0;
-            assert!(state.on_gesture(Gesture::Down(end), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Down(end), CONTEXT, worker, None, cx));
             let to = Point::new(end.x - 250, end.y);
-            assert!(state.on_gesture(Gesture::Move(to), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Move(to), CONTEXT, worker, None, cx));
             let (request, query) = next(commands);
             match query {
                 SelectionQuery::Extend { anchor, focus } => {
@@ -509,15 +705,15 @@ mod tests {
                 }
                 _ => panic!("expected handle adjustment"),
             }
-            assert!(state.on_gesture(Gesture::Swipe { dir: Direction::Left, from: end, to }, CONTEXT, worker, cx));
-            state.receive(request, Ok(None), Some(CONTEXT), worker, cx);
+            assert!(state.on_gesture(Gesture::Swipe { dir: Direction::Left, from: end, to }, CONTEXT, worker, None, cx));
+            state.receive(request, Ok(None), Some(CONTEXT), worker, None, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage", "blank drag preserves selection");
             let outside = Point::new(590, 600);
-            assert!(state.on_gesture(Gesture::Down(outside), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Down(outside), CONTEXT, worker, None, cx));
             assert!(state.selected.is_none());
-            assert!(state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, cx));
-            assert!(!state.on_gesture(Gesture::Down(outside), CONTEXT, worker, cx));
-            assert!(!state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, None, cx));
+            assert!(!state.on_gesture(Gesture::Down(outside), CONTEXT, worker, None, cx));
+            assert!(!state.on_gesture(Gesture::Tap(outside), CONTEXT, worker, None, cx));
 
             // An RTL start handle drags its line's right edge and keeps the end
             // fixed; a drag reply (no text) moves the end handle to the edge its
@@ -528,8 +724,8 @@ mod tests {
             let first = state.selected.as_ref().unwrap().rects[0];
             let start = state.handles(cx.theme.mm(1.2), None).unwrap()[0].0;
             assert_eq!(start.x, first.right());
-            assert!(state.on_gesture(Gesture::Down(start), CONTEXT, worker, cx));
-            assert!(state.on_gesture(Gesture::Move(Point::new(start.x - 100, start.y)), CONTEXT, worker, cx));
+            assert!(state.on_gesture(Gesture::Down(start), CONTEXT, worker, None, cx));
+            assert!(state.on_gesture(Gesture::Move(Point::new(start.x - 100, start.y)), CONTEXT, worker, None, cx));
             let (request, query) = next(commands);
             match query {
                 SelectionQuery::Extend { anchor, focus } => {
@@ -539,7 +735,7 @@ mod tests {
                 _ => panic!("expected handle adjustment"),
             }
             let reply = Selection { text: String::new(), start_rtl: true, end_rtl: true, ..selected("") };
-            state.receive(request, Ok(Some(reply)), Some(CONTEXT), worker, cx);
+            state.receive(request, Ok(Some(reply)), Some(CONTEXT), worker, None, cx);
             assert_eq!(state.handles(cx.theme.mm(1.2), None).unwrap()[1].0.x, first.x, "end handle follows the reply");
         });
     }
@@ -548,28 +744,28 @@ mod tests {
     fn obsolete_book_layout_page_request_and_sleep_replies_are_ignored() {
         with_context(|state, worker, commands, cx| {
             let press = Gesture::LongPress(Point::new(120, 110));
-            state.on_gesture(press, CONTEXT, worker, cx);
+            state.on_gesture(press, CONTEXT, worker, None, cx);
             let (request, _) = next(commands);
             for context in [
                 None,
                 Some(SelectionRequest { page: 4, ..CONTEXT }),
                 Some(SelectionRequest { generation: 8, ..CONTEXT }),
             ] {
-                state.receive(request, Ok(Some(selected("wrong"))), context, worker, cx);
+                state.receive(request, Ok(Some(selected("wrong"))), context, worker, None, cx);
                 assert!(state.selected.is_none());
             }
             state.sleep();
-            state.receive(request, Ok(Some(selected("slept"))), Some(CONTEXT), worker, cx);
+            state.receive(request, Ok(Some(selected("slept"))), Some(CONTEXT), worker, None, cx);
             assert!(state.selected.is_none());
-            state.on_gesture(press, CONTEXT, worker, cx);
+            state.on_gesture(press, CONTEXT, worker, None, cx);
             let (new, _) = next(commands);
             assert!(new.id > request.id, "IDs must not be reused after sleep");
-            state.receive(request, Ok(Some(selected("old"))), Some(CONTEXT), worker, cx);
+            state.receive(request, Ok(Some(selected("old"))), Some(CONTEXT), worker, None, cx);
             assert!(state.selected.is_none());
-            state.receive(new, Ok(Some(selected("new"))), Some(CONTEXT), worker, cx);
+            state.receive(new, Ok(Some(selected("new"))), Some(CONTEXT), worker, None, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "new");
             state.clear(); // Same path used by typography, displayed-page changes, and close.
-            state.receive(new, Ok(Some(selected("late"))), Some(CONTEXT), worker, cx);
+            state.receive(new, Ok(Some(selected("late"))), Some(CONTEXT), worker, None, cx);
             assert!(state.selected.is_none());
         });
     }
@@ -578,11 +774,11 @@ mod tests {
     fn blank_long_press_with_a_missed_release_does_not_capture_the_next_touch() {
         with_context(|state, worker, commands, cx| {
             let p = Point::new(590, 10);
-            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, None, cx);
             let (request, _) = next(commands);
-            state.receive(request, Ok(None), Some(CONTEXT), worker, cx);
-            assert!(!state.on_gesture(Gesture::Down(p), CONTEXT, worker, cx));
-            assert!(!state.on_gesture(Gesture::Tap(p), CONTEXT, worker, cx));
+            state.receive(request, Ok(None), Some(CONTEXT), worker, None, cx);
+            assert!(!state.on_gesture(Gesture::Down(p), CONTEXT, worker, None, cx));
+            assert!(!state.on_gesture(Gesture::Tap(p), CONTEXT, worker, None, cx));
         });
     }
 
@@ -590,12 +786,12 @@ mod tests {
     fn release_waits_for_the_final_reply_and_is_consumed_once() {
         with_context(|state, worker, commands, cx| {
             let p = Point::new(120, 110);
-            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, None, cx);
             let (request, _) = next(commands);
             assert!(state.take_released().is_none());
-            state.on_gesture(Gesture::End(p), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::End(p), CONTEXT, worker, None, cx);
             assert!(state.take_released().is_none());
-            state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
+            state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), worker, None, cx);
             assert_eq!(state.take_released().as_deref(), Some("word"));
             assert!(state.take_released().is_none());
             state.sleep();
@@ -619,21 +815,127 @@ mod tests {
             let mut visible = initial.clone();
             visible.start_visible = false;
             visible.text.clear();
-            state.receive(geometry, Ok(Some(visible)), Some(next_page), worker, cx);
+            state.receive(geometry, Ok(Some(visible)), Some(next_page), worker, None, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage");
             assert!(state.handles(3, None).unwrap()[0].0.x < 0);
             let last = *state.selected.as_ref().unwrap().rects.last().unwrap();
             assert!(state.handles(3, None).unwrap()[1].0.x >= 0);
             assert!(state.handles(3, Some(last)).unwrap()[1].0.x < 0, "its line is under an overlay");
-            state.on_gesture(Gesture::Down(Point::new(350, 110)), next_page, worker, cx);
+            state.on_gesture(Gesture::Down(Point::new(350, 110)), next_page, worker, None, cx);
             let (request, query) = next(commands);
             assert!(matches!(query,SelectionQuery::Extend{anchor,..} if anchor==initial.range));
-            state.receive(request, Ok(Some(selected("wrong"))), Some(CONTEXT), worker, cx);
+            state.receive(request, Ok(Some(selected("wrong"))), Some(CONTEXT), worker, None, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage");
             state.sleep();
             assert!(!state.extending);
-            state.receive(request, Ok(Some(selected("late"))), Some(next_page), worker, cx);
+            state.receive(request, Ok(Some(selected("late"))), Some(next_page), worker, None, cx);
             assert!(state.selected.is_none());
+        });
+    }
+
+    #[test]
+    fn edge_band_arms_on_entry_disarms_on_leave_and_ignores_a_drag_started_inside() {
+        with_context(|state, worker, commands, cx| {
+            let band = edges();
+            // A drag begun inside a band does not turn until it leaves and re-enters.
+            assert!(state.on_gesture(Gesture::LongPress(Point::new(120, 700)), CONTEXT, worker, Some(band), cx));
+            let (word, _) = next(commands);
+            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
+            assert!(state.on_gesture(Gesture::Move(Point::new(150, 710)), CONTEXT, worker, Some(band), cx));
+            settle(state, worker, commands, cx);
+            assert_eq!(state.auto_deadline(), None, "starting in the band does not arm a turn");
+            assert!(state.on_gesture(Gesture::Move(Point::new(150, 300)), CONTEXT, worker, Some(band), cx));
+            settle(state, worker, commands, cx);
+            assert!(state.on_gesture(Gesture::Move(Point::new(150, 700)), CONTEXT, worker, Some(band), cx));
+            settle(state, worker, commands, cx);
+            assert!(state.auto_deadline().is_some(), "entering the band arms a turn");
+            assert!(state.on_gesture(Gesture::Move(Point::new(150, 400)), CONTEXT, worker, Some(band), cx));
+            settle(state, worker, commands, cx);
+            assert_eq!(state.auto_deadline(), None, "leaving the band stops it");
+            assert!(state.on_gesture(Gesture::Move(Point::new(150, 50)), CONTEXT, worker, Some(band), cx));
+            settle(state, worker, commands, cx);
+            let at = state.auto_deadline().expect("upper band arms turning back");
+            assert_eq!(state.auto_tick(at), Some(-1));
+        });
+    }
+
+    #[test]
+    fn automatic_turn_waits_for_the_timer_then_extends_to_the_new_page_edge() {
+        with_context(|state, worker, commands, cx| {
+            extending(state, worker, commands, cx);
+            let band = edges();
+            assert!(state.on_gesture(Gesture::Move(Point::new(150, 700)), CONTEXT, worker, Some(band), cx));
+            let _ = settle(state, worker, commands, cx);
+            let at = state.auto_deadline().expect("armed");
+            assert_eq!(state.auto_tick(at - Duration::from_millis(1)), None);
+            assert_eq!(state.auto_tick(at), Some(1));
+            assert_eq!(state.auto_deadline(), None, "one turn until its page lands");
+            assert_eq!(state.auto_tick(at + Duration::from_secs(1)), None);
+            let next_page = SelectionRequest { page: 4, ..CONTEXT };
+            state.page(next_page, worker);
+            let (geometry, query) = next(commands);
+            assert!(matches!(query, SelectionQuery::Geometry(_)));
+            state.receive(geometry, Ok(Some(selected("word"))), Some(next_page), Some(band), worker, cx);
+            let (extend, query) = next(commands);
+            assert!(
+                matches!(query, SelectionQuery::Extend { focus: Point { x: 150, y: 739 }, .. }),
+                "extends to the last line at the finger's x"
+            );
+            state.receive(extend, Ok(Some(selected("word"))), Some(next_page), Some(band), worker, cx);
+            assert_eq!(state.auto_deadline(), Some(cx.now + TURN_DELAY));
+        });
+    }
+
+    #[test]
+    fn automatic_turn_back_extends_to_the_first_line_of_the_new_page() {
+        with_context(|state, worker, commands, cx| {
+            extending(state, worker, commands, cx);
+            let band = edges();
+            assert!(state.on_gesture(Gesture::Move(Point::new(210, 50)), CONTEXT, worker, Some(band), cx));
+            let _ = settle(state, worker, commands, cx);
+            let at = state.auto_deadline().expect("armed");
+            assert_eq!(state.auto_tick(at), Some(-1));
+            let previous = SelectionRequest { page: 2, ..CONTEXT };
+            state.page(previous, worker);
+            let (geometry, _) = next(commands);
+            state.receive(geometry, Ok(Some(selected("word"))), Some(previous), Some(band), worker, cx);
+            let (_, query) = next(commands);
+            assert!(
+                matches!(query, SelectionQuery::Extend { focus: Point { x: 210, y: 61 }, .. }),
+                "extends to the first line at the finger's x"
+            );
+        });
+    }
+
+    #[test]
+    fn busy_selection_defers_the_turn_without_sending_more_requests() {
+        with_context(|state, worker, commands, cx| {
+            extending(state, worker, commands, cx);
+            let band = edges();
+            assert!(state.on_gesture(Gesture::Move(Point::new(150, 700)), CONTEXT, worker, Some(band), cx));
+            // The drag's extension is still in flight when the timer is due.
+            let (extend, _) = next(commands);
+            let at = state.auto_deadline().expect("armed");
+            assert_eq!(state.auto_tick(at), None);
+            assert_eq!(state.auto_deadline(), None, "nothing is scheduled while busy");
+            assert!(commands.try_recv().is_err(), "no turn request is queued");
+            state.receive(extend, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
+            assert_eq!(state.auto_deadline(), Some(cx.now), "the turn is due as soon as the reply lands");
+            assert_eq!(state.auto_tick(cx.now), Some(1));
+        });
+    }
+
+    #[test]
+    fn releasing_at_the_edge_stops_automatic_turns() {
+        with_context(|state, worker, commands, cx| {
+            extending(state, worker, commands, cx);
+            let band = edges();
+            assert!(state.on_gesture(Gesture::Move(Point::new(150, 700)), CONTEXT, worker, Some(band), cx));
+            let _ = settle(state, worker, commands, cx);
+            let at = state.auto_deadline().expect("armed");
+            assert!(state.on_gesture(Gesture::End(Point::new(150, 700)), CONTEXT, worker, Some(band), cx));
+            assert_eq!(state.auto_deadline(), None);
+            assert_eq!(state.auto_tick(at), None);
         });
     }
 
@@ -643,13 +945,13 @@ mod tests {
             let mut canvas = crate::gfx::Canvas::new(600, 800);
             let mut text = crate::gfx::TextRenderer::new();
             let mut icons = crate::gfx::IconRenderer::default();
-            state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, None, cx);
             let (word, _) = next(commands);
-            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, cx);
+            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, None, cx);
             let mut hints = Vec::new();
             state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast), "dragging should hint Fast refresh");
-            state.on_gesture(Gesture::End(Point::new(120, 110)), CONTEXT, worker, cx);
+            state.on_gesture(Gesture::End(Point::new(120, 110)), CONTEXT, worker, None, cx);
             hints.clear();
             state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.is_empty(), "releasing should stop hinting Fast refresh");
