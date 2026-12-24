@@ -126,6 +126,7 @@ impl SelectionState {
         self.anchor = None;
         self.queued = None;
         self.dragging = false;
+        self.moved = false;
         self.released = false;
         self.edge = None;
         self.auto = None;
@@ -178,12 +179,14 @@ impl SelectionState {
         self.selected.is_some() || self.busy() || self.dragging
     }
 
-    pub fn take_released(&mut self) -> Option<String> {
+    /// The released selection's text and whether the touch never dragged it,
+    /// i.e. it is still the word the long press selected.
+    pub fn take_released(&mut self) -> Option<(String, bool)> {
         if !self.released || self.busy() {
             return None;
         }
         self.released = false;
-        self.selected.as_ref().map(|s| s.text.clone())
+        self.selected.as_ref().map(|s| (s.text.clone(), !self.moved))
     }
 
     pub fn adjusting(&self, g: Gesture, theme: &crate::ui::theme::Theme, cover: Option<Rect>) -> bool {
@@ -672,18 +675,18 @@ mod tests {
             }
             assert!(commands.try_recv().is_err(), "only one request can be in flight");
             assert!(state.on_gesture(Gesture::End(Point::new(310, 110)), CONTEXT, worker, None, cx));
-            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, None, cx);
+            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
             let (extension, query) = next(commands);
             assert!(matches!(query, SelectionQuery::Extend { focus: Point { x: 310, y: 110 }, .. }));
             assert_eq!((extension.generation, extension.page), (7, 3));
             assert!(extension.id > word.id);
-            state.receive(word, Ok(Some(selected("obsolete"))), Some(CONTEXT), worker, None, cx);
+            state.receive(word, Ok(Some(selected("obsolete"))), Some(CONTEXT), None, worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "word");
-            state.receive(extension, Ok(Some(selected("passage"))), Some(CONTEXT), worker, None, cx);
+            state.receive(extension, Ok(Some(selected("passage"))), Some(CONTEXT), None, worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage");
             let (quote, query) = next(commands);
             assert!(matches!(query, SelectionQuery::Range(_)));
-            state.receive(quote, Ok(Some(selected("passage"))), Some(CONTEXT), worker, None, cx);
+            state.receive(quote, Ok(Some(selected("passage"))), Some(CONTEXT), None, worker, cx);
             assert!(!state.busy());
         });
     }
@@ -706,7 +709,7 @@ mod tests {
                 _ => panic!("expected handle adjustment"),
             }
             assert!(state.on_gesture(Gesture::Swipe { dir: Direction::Left, from: end, to }, CONTEXT, worker, None, cx));
-            state.receive(request, Ok(None), Some(CONTEXT), worker, None, cx);
+            state.receive(request, Ok(None), Some(CONTEXT), None, worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage", "blank drag preserves selection");
             let outside = Point::new(590, 600);
             assert!(state.on_gesture(Gesture::Down(outside), CONTEXT, worker, None, cx));
@@ -735,7 +738,7 @@ mod tests {
                 _ => panic!("expected handle adjustment"),
             }
             let reply = Selection { text: String::new(), start_rtl: true, end_rtl: true, ..selected("") };
-            state.receive(request, Ok(Some(reply)), Some(CONTEXT), worker, None, cx);
+            state.receive(request, Ok(Some(reply)), Some(CONTEXT), None, worker, cx);
             assert_eq!(state.handles(cx.theme.mm(1.2), None).unwrap()[1].0.x, first.x, "end handle follows the reply");
         });
     }
@@ -751,21 +754,21 @@ mod tests {
                 Some(SelectionRequest { page: 4, ..CONTEXT }),
                 Some(SelectionRequest { generation: 8, ..CONTEXT }),
             ] {
-                state.receive(request, Ok(Some(selected("wrong"))), context, worker, None, cx);
+                state.receive(request, Ok(Some(selected("wrong"))), context, None, worker, cx);
                 assert!(state.selected.is_none());
             }
             state.sleep();
-            state.receive(request, Ok(Some(selected("slept"))), Some(CONTEXT), worker, None, cx);
+            state.receive(request, Ok(Some(selected("slept"))), Some(CONTEXT), None, worker, cx);
             assert!(state.selected.is_none());
             state.on_gesture(press, CONTEXT, worker, None, cx);
             let (new, _) = next(commands);
             assert!(new.id > request.id, "IDs must not be reused after sleep");
-            state.receive(request, Ok(Some(selected("old"))), Some(CONTEXT), worker, None, cx);
+            state.receive(request, Ok(Some(selected("old"))), Some(CONTEXT), None, worker, cx);
             assert!(state.selected.is_none());
-            state.receive(new, Ok(Some(selected("new"))), Some(CONTEXT), worker, None, cx);
+            state.receive(new, Ok(Some(selected("new"))), Some(CONTEXT), None, worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "new");
             state.clear(); // Same path used by typography, displayed-page changes, and close.
-            state.receive(new, Ok(Some(selected("late"))), Some(CONTEXT), worker, None, cx);
+            state.receive(new, Ok(Some(selected("late"))), Some(CONTEXT), None, worker, cx);
             assert!(state.selected.is_none());
         });
     }
@@ -776,7 +779,7 @@ mod tests {
             let p = Point::new(590, 10);
             state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, None, cx);
             let (request, _) = next(commands);
-            state.receive(request, Ok(None), Some(CONTEXT), worker, None, cx);
+            state.receive(request, Ok(None), Some(CONTEXT), None, worker, cx);
             assert!(!state.on_gesture(Gesture::Down(p), CONTEXT, worker, None, cx));
             assert!(!state.on_gesture(Gesture::Tap(p), CONTEXT, worker, None, cx));
         });
@@ -791,8 +794,8 @@ mod tests {
             assert!(state.take_released().is_none());
             state.on_gesture(Gesture::End(p), CONTEXT, worker, None, cx);
             assert!(state.take_released().is_none());
-            state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), worker, None, cx);
-            assert_eq!(state.take_released().as_deref(), Some("word"));
+            state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
+            assert_eq!(state.take_released().map(|(text, _)| text).as_deref(), Some("word"));
             assert!(state.take_released().is_none());
             state.sleep();
             assert!(state.take_released().is_none());
@@ -815,7 +818,7 @@ mod tests {
             let mut visible = initial.clone();
             visible.start_visible = false;
             visible.text.clear();
-            state.receive(geometry, Ok(Some(visible)), Some(next_page), worker, None, cx);
+            state.receive(geometry, Ok(Some(visible)), Some(next_page), None, worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage");
             assert!(state.handles(3, None).unwrap()[0].0.x < 0);
             let last = *state.selected.as_ref().unwrap().rects.last().unwrap();
@@ -824,11 +827,11 @@ mod tests {
             state.on_gesture(Gesture::Down(Point::new(350, 110)), next_page, worker, None, cx);
             let (request, query) = next(commands);
             assert!(matches!(query,SelectionQuery::Extend{anchor,..} if anchor==initial.range));
-            state.receive(request, Ok(Some(selected("wrong"))), Some(CONTEXT), worker, None, cx);
+            state.receive(request, Ok(Some(selected("wrong"))), Some(CONTEXT), None, worker, cx);
             assert_eq!(state.selected.as_ref().unwrap().text, "passage");
             state.sleep();
             assert!(!state.extending);
-            state.receive(request, Ok(Some(selected("late"))), Some(next_page), worker, None, cx);
+            state.receive(request, Ok(Some(selected("late"))), Some(next_page), None, worker, cx);
             assert!(state.selected.is_none());
         });
     }
@@ -947,7 +950,7 @@ mod tests {
             let mut icons = crate::gfx::IconRenderer::default();
             state.on_gesture(Gesture::LongPress(Point::new(120, 110)), CONTEXT, worker, None, cx);
             let (word, _) = next(commands);
-            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), worker, None, cx);
+            state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
             let mut hints = Vec::new();
             state.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, cx.theme, &mut hints), None);
             assert!(hints.iter().any(|h| h.mode == RefreshMode::Fast), "dragging should hint Fast refresh");
