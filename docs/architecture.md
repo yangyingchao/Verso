@@ -278,6 +278,11 @@ light columns). A dark `Clean` is partial by default (`Changed`), flashing with
 `WFM_GLKW16` flash. `FlashFence` gates on `Clean` and `Full`. Only `Full` is the whole-screen clean: `refresh_all(Full)`
 drops queued refreshes and fast debt.
 
+- **REAGL is FULL:** `Page` on mono panels sends `WFM_REAGL` with
+  `UPDATE_MODE_FULL` (`is_flashing`): FBInk requires REAGL to be flashing on
+  Kindles, and sent partial it clears the old page slowly while the new one
+  draws. It still avoids a `GC16` flash. Color `Page` (`WFM_GLRC16`) stays
+  partial.
 - **Non-blocking flashes (`platform/flash.rs`):** `Display::present` records
   FBInk's refresh marker in `FlashFence` instead of blocking ~300 ms immediately,
   and awaits it lazily right before the next framebuffer write or
