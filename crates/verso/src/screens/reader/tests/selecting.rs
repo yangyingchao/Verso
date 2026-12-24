@@ -952,6 +952,9 @@ fn extending_drag_at_the_bottom_edge_turns_a_page_and_extends_to_it() {
         start_page: 0,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
+        context: None,
     };
     r.selection.selected = Some(initial.clone());
     r.selection.extend();
@@ -1020,6 +1023,9 @@ fn edge_turn_ignores_the_bar_strip_and_stops_at_the_last_page() {
         start_page: 0,
         start_visible: true,
         end_visible: true,
+        start_rtl: false,
+        end_rtl: false,
+        context: None,
     };
     r.selection.selected = Some(initial.clone());
     r.selection.extend();
