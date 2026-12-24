@@ -100,5 +100,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: release-package
-          path: target/package/${{ needs.preflight.outputs.version }}/*
+          path: target/package/${{ needs.preflight.outputs.version }}/verso-${{ needs.preflight.outputs.version }}.zip
           retention-days: 1
