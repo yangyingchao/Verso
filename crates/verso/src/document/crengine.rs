@@ -14,6 +14,14 @@ use crengine_sys as sys;
 
 const MARKDOWN_CSS: &str = include_str!("markdown.css");
 
+/// On monochrome panels the book's own colours are forced to solid black on
+/// white, keeping its fonts, sizes, spacing and indents. Gray book text
+/// (`#1a1a1a` on `#fefefe` and the like) leaves a much heavier ghost while a
+/// REAGL page turn clears the old page.
+const MONO_COLOR_CSS: &str = "\
+html, body { color: #000000 !important; background-color: #ffffff !important; }
+* { color: #000000 !important; background-color: #ffffff !important; }";
+
 use super::{
     Alignment, Document, FontFace, Layout, Link, Metadata, Note, Opening, PageInfo, PageMap, PageMapEntry, Paragraphs,
     Paths, Position, SearchBatch, SearchHit, SearchStatus, Selection, SelectionQuery, TextRange, TextShaping, TocEntry,
@@ -337,6 +345,12 @@ impl CreEngine {
                 let md_css = CString::new(MARKDOWN_CSS)?;
                 if sys::verso_cre_append_stylesheet(raw, md_css.as_ptr()) != 0 {
                     log::warn!("could not append Markdown stylesheet");
+                }
+            }
+            if layout.mono {
+                let mono_css = CString::new(MONO_COLOR_CSS)?;
+                if sys::verso_cre_append_stylesheet(raw, mono_css.as_ptr()) != 0 {
+                    log::warn!("could not append the monochrome colour stylesheet");
                 }
             }
             sys::verso_cre_set_shaping(

@@ -799,6 +799,7 @@ mod tests {
             font_size: 42,
             shaping: TextShaping::Light,
             hanging_punctuation: true,
+            mono: true,
         };
         let (t, p) = (Typography::default(), PageLayout::default());
         let k = key(&layout, &t, &p, 300, 7);

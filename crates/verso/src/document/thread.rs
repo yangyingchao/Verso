@@ -266,6 +266,7 @@ pub struct Worker {
     fonts: RefCell<Vec<FontFace>>,
     shared_fonts: SharedFonts,
     dark: Arc<AtomicBool>,
+    color: ColorMode,
 }
 impl Worker {
     pub fn new(paths: Paths, dpi: u32, color: ColorMode, waker: Waker) -> Self {
@@ -913,7 +914,7 @@ impl Worker {
                 prelayout.shutdown();
             })
             .expect("start book thread");
-        Self { waker, tx, rx: RefCell::new(rx), join: Some(join), fonts: RefCell::new(Vec::new()), shared_fonts, dark }
+        Self { waker, tx, rx: RefCell::new(rx), join: Some(join), fonts: RefCell::new(Vec::new()), shared_fonts, dark, color }
     }
     #[cfg(test)]
     pub fn stub() -> Self {
@@ -932,12 +933,17 @@ impl Worker {
                 fonts: RefCell::new(Vec::new()),
                 shared_fonts: Arc::new(Mutex::new(Some(Vec::new()))),
                 dark: Arc::new(AtomicBool::new(false)),
+                color: ColorMode::Gray8,
             },
             commands,
         )
     }
     pub fn shared_fonts(&self) -> SharedFonts {
         self.shared_fonts.clone()
+    }
+    /// The panel shows only grays; the engine drops the book's own colours.
+    pub fn mono(&self) -> bool {
+        self.color == ColorMode::Gray8
     }
     pub fn set_dark(&self, dark: bool) {
         self.dark.store(dark, Ordering::Release);

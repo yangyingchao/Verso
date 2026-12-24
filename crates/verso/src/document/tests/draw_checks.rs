@@ -89,6 +89,21 @@ pub(super) fn color_draw_checks(engine: &CreEngine, layout: &Layout) {
         assert_eq!(info.images.len(), images as usize, "page {page}");
     }
     drop(doc);
+    // A monochrome panel drops the book's colours: the red heading and blue
+    // link become black while the picture keeps its colour.
+    let mono = Layout { mono: true, ..layout.clone() };
+    let mut doc = engine.open(&path, &mono, None).unwrap();
+    let mut rgba = vec![0xAAu8; layout.width as usize * layout.height as usize * 4];
+    doc.draw_rgba(&mut rgba, layout.width as usize * 4, false).unwrap();
+    let pixels = rgba.as_chunks::<4>().0;
+    let reds = pixels.iter().filter(|p| p[0] > 160 && p[1] < 80 && p[2] < 80).count();
+    let blues = pixels.iter().filter(|p| p[2] > 160 && p[0] < 80 && p[1] < 100).count();
+    let greens = pixels.iter().filter(|p| p[1] > 150 && p[0] < 60 && p[2] < 80).count();
+    assert_eq!((reds, blues), (0, 0), "mono panels drop the book's colours");
+    assert!(greens > 2000, "picture colour stays, got {greens}");
+    let ink = pixels.iter().filter(|p| p[0] < 80 && p[1] < 80 && p[2] < 80).count();
+    assert!(ink > 20, "text still drawn, got {ink}");
+    drop(doc);
     let _ = std::fs::remove_file(&path);
 }
 

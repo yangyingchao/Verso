@@ -65,6 +65,9 @@ pub struct Layout {
     /// Punctuation hangs into the margin. Settings → Advanced; doesn't move
     /// page breaks, so it isn't part of the pre-layout key.
     pub hanging_punctuation: bool,
+    /// A panel that shows only grays: the engine drops the book's own colours,
+    /// so its gray text doesn't ghost in REAGL page turns.
+    pub mono: bool,
 }
 
 /// How the engine shapes text: a trade between layout speed and typography.

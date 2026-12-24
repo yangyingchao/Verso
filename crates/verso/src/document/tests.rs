@@ -155,6 +155,7 @@ fn opens_draws_and_relays_out_a_book() {
         font_size: 30,
         shaping: TextShaping::Full,
         hanging_punctuation: true,
+        mono: false,
     };
     let mut doc = engine.open(&book, &layout, None).expect("book opens");
     let pages = doc.page_count();
