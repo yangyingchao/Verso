@@ -65,7 +65,8 @@ impl Reader {
             }
             Reply::Selection { request, result } => {
                 let context = self.selection_context();
-                self.selection.receive(request, result, context, &self.worker, cx);
+                let edges = self.turn_edges(cx.theme);
+                self.selection.receive(request, result, context, Some(edges), &self.worker, cx);
                 self.selection_released(cx);
             }
             Reply::Jumped { jump, page } if page.generation == self.cache.generation => {
@@ -353,7 +354,7 @@ impl Reader {
         }
         self.bars.stepping = false;
         self.bars.live_due = true;
-        if !self.selection.extending {
+        if !self.selection.across_pages() {
             self.selection.clear();
         }
         self.highlight = None;
@@ -375,7 +376,7 @@ impl Reader {
         }
         self.shown = Some(page.clone());
         self.pill_shown(cx);
-        if self.selection.extending
+        if self.selection.across_pages()
             && let Some(context) = self.selection_context()
         {
             self.selection.page(context, &self.worker);

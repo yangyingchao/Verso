@@ -3,6 +3,16 @@
 
 use super::*;
 
+fn next_select(commands: &std::sync::mpsc::Receiver<Command>) -> (SelectionRequest, SelectionQuery) {
+    commands
+        .try_iter()
+        .find_map(|command| match command {
+            Command::Select { request, query } => Some((request, query)),
+            _ => None,
+        })
+        .expect("a selection request")
+}
+
 #[test]
 fn extension_bar_never_takes_a_selection_handle_or_a_drag_through_its_strip() {
     use crate::{
@@ -679,4 +689,127 @@ fn a_style_picked_in_the_details_is_saved_remembered_and_used_by_the_next_highli
     assert_eq!((next.style, next.color), (Style::Underline, Color::Yellow));
     r.annotations.service = None;
     let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
+
+#[test]
+fn extending_drag_at_the_bottom_edge_turns_a_page_and_extends_to_it() {
+    use crate::document::{Selection, SelectionQuery, TextRange};
+    use crate::geom::{Point, Rect};
+
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("selection-edge-turn");
+    r.pages = 3;
+    r.target = 0;
+    r.laying_out = false;
+    r.opening_notice_at = None;
+    r.shown = Some(test_page(1, 0));
+    let initial = Selection {
+        range: TextRange { start: Position("a".into()), end: Position("b".into()) },
+        text: "two words".into(),
+        rects: vec![Rect::new(100, 100, 200, 30)],
+        start_page: 0,
+        start_visible: true,
+        end_visible: true,
+    };
+    r.selection.selected = Some(initial.clone());
+    r.selection.extend();
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
+    let reply = |r: &mut Reader, cx: &mut EventCx, request: SelectionRequest| {
+        r.receive(Reply::Selection { request, result: Ok(Some(initial.clone())) }, cx);
+    };
+    let down = Point::new(200, 300);
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(down), cx);
+    });
+    let (request, _) = next_select(&commands);
+    test_cx(&theme, |cx| reply(&mut r, cx, request));
+    let bar_top = r.screen.bottom() - theme.mm(annotations::EXTEND_BAR_MM);
+    let edge = Point::new(220, bar_top - theme.mm(2.0));
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Move(edge), cx);
+    });
+    let deadline = r.deadline().expect("the edge band arms the turn timer");
+    let (request, _) = next_select(&commands);
+    test_cx(&theme, |cx| reply(&mut r, cx, request));
+    assert_eq!(r.deadline(), Some(deadline));
+    at(deadline, &theme, |cx| {
+        r.on_tick(cx);
+    });
+    assert_eq!(r.target, 1);
+    assert_eq!(r.deadline(), None, "waiting for the new page");
+    test_cx(&theme, |cx| r.display(test_page(1, 1), cx));
+    let (geometry, query) = next_select(&commands);
+    assert!(matches!(query, SelectionQuery::Geometry(_)));
+    test_cx(&theme, |cx| reply(&mut r, cx, geometry));
+    let (extend, query) = next_select(&commands);
+    let text_bottom = r.screen.bottom() - r.page_geometry(theme.dpi).bottom;
+    match query {
+        SelectionQuery::Extend { anchor, focus } => {
+            assert_eq!(anchor, initial.range);
+            assert_eq!(focus, Point::new(edge.x, text_bottom - 1));
+        }
+        _ => panic!("expected the selection to extend to the new page edge"),
+    }
+    test_cx(&theme, |cx| reply(&mut r, cx, extend));
+    assert!(r.deadline().is_some(), "the next turn is scheduled");
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::End(edge), cx);
+    });
+    assert_eq!(r.selection.auto_deadline(), None);
+    assert_eq!(r.deadline(), None, "lifting the finger stops automatic turns");
+}
+
+#[test]
+fn edge_turn_ignores_the_bar_strip_and_stops_at_the_last_page() {
+    use crate::document::{Selection, TextRange};
+    use crate::geom::{Point, Rect};
+
+    let theme = Theme::for_dpi(150);
+    let (mut r, commands) = test_reader("selection-edge-end");
+    r.pages = 1;
+    r.target = 0;
+    r.laying_out = false;
+    r.opening_notice_at = None;
+    r.shown = Some(test_page(1, 0));
+    let initial = Selection {
+        range: TextRange { start: Position("a".into()), end: Position("b".into()) },
+        text: "two words".into(),
+        rects: vec![Rect::new(100, 100, 200, 30)],
+        start_page: 0,
+        start_visible: true,
+        end_visible: true,
+    };
+    r.selection.selected = Some(initial.clone());
+    r.selection.extend();
+    r.extension = Some(annotations::ExtendBar::new(&theme, r.screen));
+    let reply = |r: &mut Reader, cx: &mut EventCx, request: SelectionRequest| {
+        r.receive(Reply::Selection { request, result: Ok(Some(initial.clone())) }, cx);
+    };
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Down(Point::new(200, 300)), cx);
+    });
+    let (request, _) = next_select(&commands);
+    test_cx(&theme, |cx| reply(&mut r, cx, request));
+    let bar_top = r.screen.bottom() - theme.mm(annotations::EXTEND_BAR_MM);
+    // The extension bar's own strip is not a turn band.
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Move(Point::new(220, bar_top + theme.mm(2.0))), cx);
+    });
+    assert_eq!(r.deadline(), None);
+    let (request, _) = next_select(&commands);
+    test_cx(&theme, |cx| reply(&mut r, cx, request));
+    // Just above the bar turns, unless the book has no page left to turn to.
+    test_cx(&theme, |cx| {
+        r.on_gesture(Gesture::Move(Point::new(220, bar_top - theme.mm(2.0))), cx);
+    });
+    let deadline = r.deadline().expect("the band above the bar turns");
+    let (request, _) = next_select(&commands);
+    test_cx(&theme, |cx| reply(&mut r, cx, request));
+    at(deadline, &theme, |cx| {
+        r.on_tick(cx);
+    });
+    assert!(matches!(r.overlay, Overlay::None), "no end-of-book sheet over a drag");
+    assert_eq!(r.target, 0);
+    assert_eq!(r.selection.auto_deadline(), None);
+    assert_eq!(r.deadline(), None, "the turn failed at the last page");
 }

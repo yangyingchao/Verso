@@ -363,6 +363,7 @@ impl Screen for Reader {
             step,
             self.opening_notice_at,
             opening_dots,
+            self.selection.auto_deadline(),
             self.dictionary_prepare_at,
             self.language.detect_at,
             self.settings_save_at,
@@ -378,6 +379,11 @@ impl Screen for Reader {
         if let Overlay::Lookup(lookup) = &mut self.overlay { lookup.on_idle(text) } else { false }
     }
     fn on_tick(&mut self, cx: &mut EventCx) -> Action {
+        if let Some(dir) = self.selection.auto_tick(cx.now)
+            && !self.turn_from_edge(dir, cx)
+        {
+            self.selection.auto_turn_failed();
+        }
         let typography = self.settings.typography.clone();
         if let Overlay::Text(s) = &mut self.overlay
             && s.on_tick(cx.now, &mut self.settings.typography)

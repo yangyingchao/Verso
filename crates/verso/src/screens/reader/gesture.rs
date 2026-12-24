@@ -35,7 +35,8 @@ impl Reader {
             }
             if let Some(context) = self.selection_context() {
                 let lexicon = matches!(g, Gesture::LongPress(_)).then(|| self.selection_lexicon()).flatten();
-                self.selection.on_gesture(g, context, &self.worker, lexicon, cx);
+                let edges = self.turn_edges(cx.theme);
+                self.selection.on_gesture(g, context, &self.worker, lexicon, Some(edges), cx);
                 self.selection_released(cx);
             }
             return Action::None;
@@ -194,7 +195,8 @@ impl Reader {
             && let Some(context) = self.selection_context()
             && {
                 let lexicon = matches!(g, Gesture::LongPress(_)).then(|| self.selection_lexicon()).flatten();
-                self.selection.on_gesture(g, context, &self.worker, lexicon, cx)
+                let edges = self.turn_edges(cx.theme);
+                self.selection.on_gesture(g, context, &self.worker, lexicon, Some(edges), cx)
             }
         {
             if self.highlight.take().is_some() {

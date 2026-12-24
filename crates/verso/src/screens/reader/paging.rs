@@ -23,6 +23,23 @@ impl Reader {
             self.go_to_part(page, part, true, cx);
         }
     }
+    /// A turn requested by a drag held at a page edge. False at either end of
+    /// the book, so the end sheet never opens over a selection.
+    pub(super) fn turn_from_edge(&mut self, dir: isize, cx: &mut EventCx) -> bool {
+        if self.laying_out || self.layout_at.is_some() || self.pages == 0 {
+            return false;
+        }
+        let can = if dir > 0 {
+            !self.at_end() && self.neighbour(true).is_some()
+        } else {
+            self.neighbour(false).is_some()
+        };
+        if !can {
+            return false;
+        }
+        self.step(dir, cx);
+        true
+    }
     /// The last page is on screen, laid out, with no turn under way.
     fn at_end(&self) -> bool {
         !self.laying_out

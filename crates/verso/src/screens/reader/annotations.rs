@@ -1410,6 +1410,8 @@ impl View {
         None
     }
 }
+/// Height of the extension bar's strip at the bottom of the screen.
+pub(super) const EXTEND_BAR_MM: f32 = 13.0;
 pub(super) struct ExtendBar {
     buttons: Vec<Button>,
     rect: Rect,
@@ -1418,7 +1420,7 @@ pub(super) struct ExtendBar {
 }
 impl ExtendBar {
     pub fn new(t: &Theme, screen: Rect) -> Self {
-        let rect = screen.split_bottom(t.mm(13.0)).0;
+        let rect = screen.split_bottom(t.mm(EXTEND_BAR_MM)).0;
         let gap = t.mm(2.0);
         let w = (rect.w - 2 * t.margin - 3 * gap) / 4;
         let buttons = ["Previous", "Next", "Done", "Cancel"]

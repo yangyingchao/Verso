@@ -112,4 +112,20 @@ impl Reader {
             id: 0,
         })
     }
+    /// The page-edge bands that turn pages during a selection drag: the top
+    /// of the text column and, with the extension bar over the bottom, the
+    /// strip just above the bar.
+    pub(super) fn turn_edges(&self, t: &Theme) -> selection::TurnEdges {
+        let geometry = self.page_geometry(t.dpi);
+        let band = t.mm(selection::TURN_EDGE_MM);
+        let text_top = self.screen.y + geometry.top;
+        let text_bottom = self.screen.bottom() - geometry.bottom;
+        let (bottom, bottom_limit) = if self.extension.is_some() {
+            let bar_top = self.screen.bottom() - t.mm(annotations::EXTEND_BAR_MM);
+            (bar_top - band, bar_top)
+        } else {
+            (text_bottom - band, self.screen.bottom() + 1)
+        };
+        selection::TurnEdges { top: text_top + band, bottom, bottom_limit, text_top, text_bottom }
+    }
 }
