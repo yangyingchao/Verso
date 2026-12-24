@@ -86,6 +86,8 @@ pub(super) struct SelectionState {
     captured: bool,
     dragging: bool,
     moved: bool,
+    /// Where the current drag began, for `moved`'s tap-slop threshold.
+    drag_start: Option<Point>,
     offset: Point,
     released: bool,
     /// The `Geometry` request that resizes a long-pressed word to a
@@ -127,6 +129,7 @@ impl SelectionState {
         self.queued = None;
         self.dragging = false;
         self.moved = false;
+        self.drag_start = None;
         self.released = false;
         self.edge = None;
         self.auto = None;
@@ -426,6 +429,7 @@ impl SelectionState {
         if matches!(g, Gesture::Down(_)) {
             self.captured = false;
             self.dragging = false;
+            self.drag_start = None;
             self.auto = None;
             self.edge = None;
         }
@@ -436,6 +440,7 @@ impl SelectionState {
                 self.moved = false;
                 self.auto = None;
                 self.edge = edges.and_then(|e| e.dir(p));
+                self.drag_start = Some(p);
                 let reference = cx.theme.with_reference(crate::ui::layout::ReferenceViewport::new(cx.screen));
                 let radius = reference.px(4.5).max(2);
                 let handle = self.handles(radius, None).and_then(|handles| {
@@ -470,6 +475,7 @@ impl SelectionState {
                 self.captured = true;
                 self.dragging = true;
                 self.moved = false;
+                self.drag_start = Some(p);
                 self.offset = Point::default();
                 self.edge = edges.and_then(|e| e.dir(p));
                 self.request(context, SelectionQuery::Word(p), worker);
@@ -477,7 +483,13 @@ impl SelectionState {
             }
             Gesture::Move(p) if self.captured => {
                 if self.dragging {
-                    self.moved = true;
+                    // Same tap slop as GestureConfig: a long press only counts
+                    // as a drag past 3 mm.
+                    if let Some(start) = self.drag_start
+                        && start.distance(p) > 3.0 * cx.theme.dpi / 25.4
+                    {
+                        self.moved = true;
+                    }
                     if let Some(edges) = edges {
                         self.track_edge(p, edges, cx.now);
                     }
@@ -801,6 +813,34 @@ mod tests {
             assert!(state.take_released().is_none());
         });
     }
+    #[test]
+    fn tiny_drift_keeps_a_long_press_word_and_a_drag_past_slop_clears_it() {
+        with_context(|state, worker, commands, cx| {
+            let p = Point::new(120, 110);
+            let press = |state: &mut SelectionState,
+                         dx: i32,
+                         worker: &Worker,
+                         commands: &std::sync::mpsc::Receiver<Command>,
+                         cx: &mut EventCx| {
+                state.on_gesture(Gesture::LongPress(p), CONTEXT, worker, None, cx);
+                let (word, _) = next(commands);
+                let end = Point::new(p.x + dx, p.y);
+                state.on_gesture(Gesture::Move(end), CONTEXT, worker, None, cx);
+                state.on_gesture(Gesture::End(end), CONTEXT, worker, None, cx);
+                state.receive(word, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
+                while let Ok(Command::Select { request, .. }) = commands.try_recv() {
+                    state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
+                }
+                state.take_released()
+            };
+            // Within tap slop (3 mm at 150 dpi ≈ 18 px): still the pressed word.
+            assert_eq!(press(state, 5, worker, commands, cx), Some(("word".into(), true)));
+            while commands.try_recv().is_ok() {}
+            // Past the slop: a drag, which the passage bar takes.
+            assert_eq!(press(state, 30, worker, commands, cx), Some(("word".into(), false)));
+        });
+    }
+
     #[test]
     fn extending_pages_preserves_endpoints_hides_false_and_covered_handles_and_rejects_old_replies() {
         with_context(|state, worker, commands, cx| {
