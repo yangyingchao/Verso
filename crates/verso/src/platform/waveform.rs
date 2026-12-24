@@ -226,11 +226,6 @@ pub struct RefreshPlan {
 
 /// Picks the waveform, update mode and flash-fence flag for `mode`.
 ///
-/// `REAGL` (`Page` on mono panels) is sent as `UPDATE_MODE_FULL`: FBInk
-/// requires REAGL to be flashing on Kindles, and a partial REAGL page turn
-/// clears the old page slowly while the new one draws. It stays a light
-/// update, not a GC16 flash.
-///
 /// On monochrome i.MX (`!is_mtk`), `GL16` is strictly from-white-to-any and
 /// leaves gray halos on antialiased text transitioning to dark UI fills, so the
 /// light `Ui` mode uses non-flashing `GC16` (from-any-to-any 16-level gray).
@@ -287,8 +282,7 @@ pub fn plan_refresh(
                 RefreshMode::Clean | RefreshMode::Full => Waveform::Gc16,
             }
         };
-        let is_flashing =
-            mode == RefreshMode::Full || mode == RefreshMode::Clean && !is_dark || waveform == Waveform::Reagl;
+        let is_flashing = mode == RefreshMode::Full || mode == RefreshMode::Clean && !is_dark;
         return RefreshPlan { waveform, is_flashing, mark_flash_fence };
     }
 
@@ -637,7 +631,7 @@ mod tests {
                         vec![
                             RefreshPlan { waveform: Waveform::Du, is_flashing: false, mark_flash_fence: false },
                             RefreshPlan { waveform: ui, is_flashing: false, mark_flash_fence: false },
-                            RefreshPlan { waveform: Waveform::Reagl, is_flashing: true, mark_flash_fence: false },
+                            RefreshPlan { waveform: Waveform::Reagl, is_flashing: false, mark_flash_fence: false },
                             RefreshPlan { waveform: Waveform::Gc16, is_flashing: true, mark_flash_fence: true },
                             RefreshPlan { waveform: Waveform::Gc16, is_flashing: true, mark_flash_fence: true },
                         ]
