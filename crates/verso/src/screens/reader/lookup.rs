@@ -81,11 +81,11 @@ impl Reader {
         cx.redraw();
     }
     pub(super) fn selection_released(&mut self, cx: &mut EventCx) {
-        if let Some(text) = self.selection.take_released() {
+        if let Some((text, word)) = self.selection.take_released() {
             if self.selection.extending {
                 return;
             }
-            if text.split_whitespace().count() == 1 && text.trim().chars().count() <= LONGEST_WORD {
+            if word && text.split_whitespace().count() == 1 && text.trim().chars().count() <= LONGEST_WORD {
                 self.lookup(&text, Tab::Dictionary, cx);
             } else {
                 self.open_passage_actions(cx);

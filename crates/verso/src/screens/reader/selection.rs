@@ -94,6 +94,7 @@ impl SelectionState {
         self.anchor = None;
         self.queued = None;
         self.dragging = false;
+        self.moved = false;
         self.released = false;
         self.edge = None;
         self.auto = None;
@@ -138,12 +139,14 @@ impl SelectionState {
         self.auto = None;
     }
 
-    pub fn take_released(&mut self) -> Option<String> {
+    /// The released selection's text and whether the touch never dragged it,
+    /// i.e. it is still the word the long press selected.
+    pub fn take_released(&mut self) -> Option<(String, bool)> {
         if !self.released || self.busy() {
             return None;
         }
         self.released = false;
-        self.selected.as_ref().map(|s| s.text.clone())
+        self.selected.as_ref().map(|s| (s.text.clone(), !self.moved))
     }
 
     pub fn adjusting(&self, g: Gesture, theme: &crate::ui::theme::Theme, cover: Option<Rect>) -> bool {
@@ -653,7 +656,7 @@ mod tests {
             state.on_gesture(Gesture::End(p), CONTEXT, worker, None, None, cx);
             assert!(state.take_released().is_none());
             state.receive(request, Ok(Some(selected("word"))), Some(CONTEXT), None, worker, cx);
-            assert_eq!(state.take_released().as_deref(), Some("word"));
+            assert_eq!(state.take_released().map(|(text, _)| text).as_deref(), Some("word"));
             assert!(state.take_released().is_none());
             state.sleep();
             assert!(state.take_released().is_none());
