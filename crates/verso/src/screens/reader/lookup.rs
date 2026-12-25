@@ -61,7 +61,6 @@ impl Reader {
         }
     }
     pub(in crate::screens) fn lookup(&mut self, query: &str, tab: Tab, cx: &mut EventCx) {
-        self.dictionary_prepare_at = None;
         let service = self.dictionary_service().clone();
         let settings = self.store.settings();
         // Without the word, the card takes its place at the bottom.

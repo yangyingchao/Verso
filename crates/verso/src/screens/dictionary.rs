@@ -167,6 +167,12 @@ pub struct Lookup {
     /// No frame has been drawn for the current request yet; only that draw
     /// waits briefly for its reply.
     first_frame: bool,
+    /// When the current request was sent; the search status appears only
+    /// after a short delay so a fast reply does not refresh the status strip.
+    request_at: std::time::Instant,
+    /// The search-status suffix last drawn, compared with the next one when a
+    /// reply arrives so only a visible change asks for a redraw.
+    suffix_shown: Option<&'static str>,
     pages: Option<StyledPagination>,
     /// When the current pagination started and the layout time spent on it,
     /// for the completion debug log.
@@ -272,6 +278,8 @@ impl Lookup {
             state: State::NoResult,
             pending_save_error: None,
             first_frame: true,
+            request_at: std::time::Instant::now(),
+            suffix_shown: None,
             pages: None,
             layout_timing: (std::time::Instant::now(), std::time::Duration::ZERO),
             layout_error: None,

@@ -125,27 +125,26 @@ fn missing_or_corrupt_packs_keep_exact_lookup_and_rescan_recovers() {
 }
 
 #[test]
-fn russian_base_forms_keep_preference_first_precedence() {
+fn exact_entries_stop_before_earlier_base_forms() {
     let f = Fixture::new();
     russian_pack(&f);
     install(&f.join("dictionaries/a.ifo"), "A", "кошка");
     install(&f.join("dictionaries/b.ifo"), "B", "кошки");
     install_entries(&f.join("dictionaries/c.ifo"), "C", &[("кошка", "base"), ("кошки", "exact")], &[]);
-    // The preferred dictionary's base form beats a later exact entry, which
-    // is still one of the matches.
+    // Every exact lookup runs before base forms; b's exact entry ends the
+    // search before a's base form is tried.
     let reply = f.lookup("кошки");
-    assert_eq!(reply.selected.as_deref(), Some("a.ifo"));
-    assert_eq!(definition(&reply), (vec!["кошка"], Some(1)));
-    let counts: Vec<_> = reply.matches.iter().map(|m| (m.dictionary.as_str(), m.hits.forms)).collect();
-    assert_eq!(counts, [("a.ifo", Some(1)), ("b.ifo", None), ("c.ifo", None)]);
-    f.worker.open("b.ifo");
-    assert_eq!(definition(&f.reply(reply.id).0), (vec!["кошки"], None));
-    // An exact entry beats base forms in the same dictionary.
-    edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "a.ifo".into(), disabled: true });
+    assert_eq!(reply.selected.as_deref(), Some("b.ifo"));
+    assert_eq!(definition(&reply), (vec!["кошки"], None));
+    assert_eq!(reply.matches.len(), 1);
     edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true });
     let reply = f.lookup("кошки");
-    assert_eq!(reply.selected.as_deref(), Some("c.ifo"));
+    assert_eq!(reply.selected.as_deref(), Some("c.ifo"), "a later exact entry still wins");
     assert_eq!(definition(&reply), (vec!["кошки"], None));
+    edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "c.ifo".into(), disabled: true });
+    let reply = f.lookup("кошки");
+    assert_eq!(reply.selected.as_deref(), Some("a.ifo"), "base forms answer only when every exact lookup misses");
+    assert_eq!(definition(&reply), (vec!["кошка"], Some(1)));
 }
 
 #[test]

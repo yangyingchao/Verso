@@ -1,5 +1,4 @@
-//! The dictionary picker: paging matches, switching sets and late first
-//! results.
+//! The dictionary picker: switching sets and late first results.
 
 use super::*;
 use crate::screens::dictionary::content::content;
@@ -11,7 +10,7 @@ fn picker_row(lookup: &Lookup, i: i32, t: &Theme) -> crate::geom::Point {
 }
 
 #[test]
-fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts() {
+fn picker_switches_sets_and_preserves_pages_on_final_replies() {
     for (w, h, dpi) in
         [(1272, 1696, 300), (1696, 1272, 300), (1072, 1448, 300), (1448, 1072, 300), (600, 800, 167), (800, 600, 167)]
     {
@@ -22,15 +21,10 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         let mut lookup =
             Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
         wait(&mut lookup, &t, screen);
-        assert_eq!(lookup.matches.len(), 13);
+        assert_eq!(lookup.matches.len(), 1, "the first exact hit stops the search");
         capture(&mut lookup, &t, screen, "lookup");
-        assert_eq!(lookup.selected.as_deref(), Some("00.ifo"));
-        assert!(lookup.matches[0].hits.forms.is_some());
-        lookup.cycle(-1);
-        assert!(!lookup.pending, "no wrap at the first dictionary");
-        lookup.cycle(1);
-        wait(&mut lookup, &t, screen);
         assert_eq!(lookup.selected.as_deref(), Some("01.ifo"));
+        assert!(lookup.matches[0].hits.forms.is_none());
         let mut text = TextRenderer::new();
         let mut canvas = Canvas::new(w as u32, h as u32);
         let mut icons = IconRenderer::default();
@@ -41,7 +35,6 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         assert!(lookup.pager.pages > 1);
         lookup.pager.page = 1;
         let final_reply = reply(&lookup);
-        lookup.matches.truncate(2);
         lookup.complete = false;
         capture(&mut lookup, &t, screen, "searching");
         lookup.preparing = Some("02.ifo".into());
@@ -51,34 +44,14 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         assert_eq!(lookup.pager.page, 1, "final count retains the definition page");
         assert!(lookup.pages.is_some());
         assert_eq!(lookup.selected.as_deref(), Some("01.ifo"));
-        assert_eq!(lookup.status(), "2 / 13");
+        assert_eq!(lookup.status(), "1 / 1");
         lookup.open_picker(&t);
         capture(&mut lookup, &t, screen, "picker");
         let p = lookup.picker.as_ref().unwrap();
-        assert!(p.pager.pages > 1);
-        assert!(p.list.paging().per_page >= 1);
         assert!(p.back.rect().bottom() <= screen.bottom());
         assert!(lookup.body.h > t.target);
-        assert!(p.list.rows[0].sub.as_ref().unwrap().contains("base form"));
-        let swipe = Gesture::Swipe { dir: Direction::Left, from: lookup.body.center(), to: lookup.body.center() };
-        cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
-        assert_eq!(lookup.picker.as_ref().unwrap().list.page, 1);
-        capture(&mut lookup, &t, screen, "picker-second");
-        let index = lookup.picker.as_ref().unwrap().list.paging().range(1).start;
-        let row = picker_row(&lookup, 0, &t);
-        tap(&mut lookup, row, &t, screen);
-        assert!(lookup.picker.is_none());
-        wait(&mut lookup, &t, screen);
-        assert_eq!(lookup.selected, Some(format!("{index:02}.ifo")));
-        lookup.choose(12);
-        wait(&mut lookup, &t, screen);
-        lookup.cycle(1);
-        assert!(!lookup.pending, "no wrap at the last dictionary");
-        // Returning from management without edits keeps both selection and page.
-        lookup.returning = true;
-        cx(&t, screen, |cx| lookup.receive(cx));
-        assert_eq!(lookup.selected.as_deref(), Some("12.ifo"));
-        lookup.open_picker(&t);
+        assert_eq!(p.list.rows.len(), 1);
+        assert!(p.list.rows[0].sub.as_ref().unwrap().contains("1 entry"));
         let set_button = lookup.picker.as_ref().unwrap().set.rect().center();
         tap(&mut lookup, set_button, &t, screen);
         assert!(lookup.picker.as_ref().unwrap().sets);
@@ -90,6 +63,7 @@ fn picker_pages_only_matches_switches_sets_and_preserves_pages_on_final_counts()
         assert_eq!(lookup.active_set, "english");
         capture(&mut lookup, &t, screen, "switched-set");
         assert_eq!(lookup.matches.len(), 1);
+        assert_eq!(lookup.selected.as_deref(), Some("01.ifo"));
         assert_eq!(lookup.selection.book_set.as_deref(), Some("english"));
         // Settings edits invalidate a retained lookup without rebuilding the reader.
         let settings = Worker::new(store.clone(), Waker::new(|| {}));
@@ -134,13 +108,19 @@ fn a_late_first_result_cannot_replace_a_new_picker_choice_or_show_diagnostics_be
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);
-    let old = reply(&lookup);
-    // Model the two publications with an intervening user choice.
-    lookup.selected = Some("01.ifo".into());
+    let mut old = reply(&lookup);
+    // Model a reply with two matches and a newer picker choice, even though
+    // a stopped search now produces one match.
+    let mut second = old.matches[0].clone();
+    second.dictionary = "02.ifo".into();
+    old.matches.push(second);
+    old.selected = Some("01.ifo".into());
+    lookup.matches = old.matches.clone();
+    lookup.selected = Some("02.ifo".into());
     lookup.pending = true;
     worker.result_for_test(old);
     cx(&t, screen, |cx| lookup.receive(cx));
-    assert_eq!(lookup.selected.as_deref(), Some("01.ifo"));
+    assert_eq!(lookup.selected.as_deref(), Some("02.ifo"));
     assert!(lookup.pending);
     let blocks = content(&lookup.state, false, false, &["Broken dictionary".into()], false, &t);
     assert!(blocks.iter().all(

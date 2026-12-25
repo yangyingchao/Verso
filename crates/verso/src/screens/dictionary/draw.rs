@@ -5,6 +5,10 @@
 use super::*;
 use content::content;
 
+/// How long a search runs before its status suffix shows; a reply that lands
+/// sooner then changes no visible pixel and saves a status-strip refresh.
+const SEARCH_STATUS_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
 impl Lookup {
     /// The name, plus its source when another dictionary has the same name.
     pub(super) fn title(&self, d: &Dictionary) -> String {
@@ -53,6 +57,13 @@ impl Lookup {
         }
         pages.is_complete() || !had_next && self.pager.page + 1 < pages.pages().len()
     }
+    /// The quiet suffix while a search is still running.
+    pub(super) fn status_suffix(&self) -> Option<&'static str> {
+        if self.complete || (self.preparing.is_none() && self.request_at.elapsed() < SEARCH_STATUS_DELAY) {
+            return None;
+        }
+        Some(if self.preparing.is_some() { "Preparing…" } else { "Searching…" })
+    }
     /// The switcher's counter ("2 / 13"), with a quiet suffix while the
     /// search is still running.
     pub(super) fn status(&self) -> String {
@@ -63,8 +74,8 @@ impl Lookup {
             None if n > 0 || self.complete => parts.push(format!("{n} found")),
             None => {}
         }
-        if !self.complete {
-            parts.push(if self.preparing.is_some() { "Preparing…" } else { "Searching…" }.to_owned());
+        if let Some(suffix) = self.status_suffix() {
+            parts.push(suffix.to_owned());
         }
         parts.join(" · ")
     }
@@ -299,6 +310,7 @@ impl Lookup {
         // The reply may change which rows show.
         self.place(t);
         let status = self.status();
+        self.suffix_shown = self.status_suffix();
         log::debug!("dictionary status draw: {status}, set {}", self.active_set);
         self.draw_header(cx);
         if !self.keyboard.visible {

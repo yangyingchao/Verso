@@ -425,6 +425,7 @@ mod tests {
             word_count: None,
             error: None,
             disabled: false,
+            info: None,
         };
         let mut p = Preferences::default();
         p.discover(&[dictionary("A"), dictionary("B"), dictionary("C")]);

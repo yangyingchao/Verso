@@ -88,7 +88,7 @@ fn tabs_ask_when_first_shown_and_once_per_word() {
     assert_eq!(hits(), 4);
     go(&mut lookup, Tab::Dictionary);
     wait(&mut lookup, &t, screen);
-    assert_eq!(lookup.matches.len(), 13);
+    assert_eq!(lookup.matches.len(), 1);
     // Left before its answer, a request is cancelled (it holds Wi-Fi too)
     // and asked again if its tab shows again.
     let mut lookup =

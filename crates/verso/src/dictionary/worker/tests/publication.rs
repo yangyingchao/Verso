@@ -35,22 +35,23 @@ fn publications(f: &Fixture, delay: impl Fn(&Mailbox) -> bool) -> Vec<Reply> {
 }
 
 #[test]
-fn fast_search_publishes_first_definition_then_final_count() {
+fn fast_search_publishes_first_definition_then_final_reply() {
     let f = Fixture::new();
     install(&f.join("dictionaries/a.ifo"), "A", "box");
     install(&f.join("dictionaries/b.ifo"), "B", "boxes");
     let fast = publications(&f, |_| false);
     assert_eq!(fast.len(), 2);
     assert!(!fast[0].complete && fast[0].matches.len() == 1);
+    assert_eq!(fast[0].selected.as_deref(), Some("b.ifo"), "the exact hit stops before a's base form");
     assert!(matches!(fast[0].state, Some(State::Definition { .. })));
-    assert!(fast[1].complete && fast[1].matches.len() == 2);
+    assert!(fast[1].complete && fast[1].matches.len() == 1);
     let delayed = publications(&f, |m| m.session.lock().unwrap().as_ref().is_some_and(|s| s.matches.len() == 1));
     assert_eq!(delayed.len(), 2);
     assert!(!delayed[0].complete);
     assert_eq!(delayed[0].matches.len(), 1);
     assert!(matches!(delayed[0].state, Some(State::Definition { .. })));
     assert!(delayed[1].complete);
-    assert_eq!(delayed[1].matches.len(), 2);
+    assert_eq!(delayed[1].matches.len(), 1);
     assert_eq!(delayed[0].state, delayed[1].state);
     assert_eq!(delayed[0].selected, delayed[1].selected);
 }

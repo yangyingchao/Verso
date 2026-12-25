@@ -258,17 +258,18 @@ impl<F: Fn() -> bool> Scan<'_, F> {
                         companion(&base, "dict", "dict.dz")?;
                         Ok(i)
                     });
-                    let (name, word_count, error) = match info {
-                        Ok(i) => (i.name, Some(i.count), None),
+                    let (name, word_count, error, info) = match info {
+                        Ok(i) => (i.name.clone(), Some(i.count), None, Some(i)),
                         Err(e) => (
                             base.file_name().unwrap_or_default().to_string_lossy().into(),
                             None,
                             Some(format!("{e:#}")),
+                            None,
                         ),
                     };
                     let disabled = self.preferences.iter().any(|p| p.id == id && p.disabled);
                     let relative = relative.to_owned();
-                    self.found.push(Dictionary { id, name, path, relative, source, word_count, error, disabled });
+                    self.found.push(Dictionary { id, name, path, relative, source, word_count, error, disabled, info });
                 }
             }
         }

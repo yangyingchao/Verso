@@ -54,6 +54,8 @@ pub struct Dictionary {
     pub word_count: Option<u32>,
     pub error: Option<String>,
     pub disabled: bool,
+    /// The metadata read during discovery, reused when opening the probe.
+    pub info: Option<Info>,
 }
 /// A bounded UTF-8 file, such as dictionary preferences.
 fn bounded_read(path: &Path, limit: usize) -> Result<String> {
@@ -106,10 +108,23 @@ pub struct Probe {
     types: String,
 }
 impl Probe {
-    fn open_progress(path: &Path, cache: &Path, current: &impl Fn() -> bool, preparing: &impl Fn()) -> Result<Self> {
-        let info = Info::read(path)?;
-        let index = Index::open(path, cache, &info, || Ok(open_definitions(path)?.len), current, preparing)?;
-        Ok(Self { index, types: info.types })
+    fn open_progress(
+        path: &Path,
+        cache: &Path,
+        info: Option<&Info>,
+        current: &impl Fn() -> bool,
+        preparing: &impl Fn(),
+    ) -> Result<Self> {
+        let read;
+        let info = match info {
+            Some(info) => info,
+            None => {
+                read = Info::read(path)?;
+                &read
+            }
+        };
+        let index = Index::open(path, cache, info, || Ok(open_definitions(path)?.len), current, preparing)?;
+        Ok(Self { index, types: info.types.clone() })
     }
     fn find(&mut self, query: &str, current: &impl Fn() -> bool) -> Result<Hits> {
         let mut records = self.index.find(query, current)?;

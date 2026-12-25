@@ -29,30 +29,74 @@ pub struct Lexicon {
 impl Lexicon {
     /// Builds the lexicon from a dictionary's headwords.
     pub fn new(words: impl IntoIterator<Item = String>) -> Self {
-        let mut words: Vec<String> = words.into_iter().filter(|word| han_char_count(word).is_some()).collect();
+        Self::new_checked(words, &|| true).expect("uncancelled lexicon")
+    }
+
+    /// [`Self::new`], returning `None` when `current` turns false while
+    /// collecting or building the word list.
+    pub fn new_checked(source: impl IntoIterator<Item = String>, current: &impl Fn() -> bool) -> Option<Self> {
+        let mut words: Vec<String> = Vec::new();
+        for (i, word) in source.into_iter().enumerate() {
+            if i.is_multiple_of(4096) && !current() {
+                return None;
+            }
+            if han_char_count(&word).is_some() {
+                words.push(word);
+            }
+        }
+        if !current() {
+            return None;
+        }
         words.sort_unstable();
+        if !current() {
+            return None;
+        }
         words.dedup();
         let references: Vec<&str> = words.iter().map(String::as_str).collect();
-        Self::from_sorted(&references)
+        Self::from_sorted(&references, current)
     }
 
     /// The union of several lexicons, sorted and deduplicated.
     pub fn union<'a>(lexicons: impl IntoIterator<Item = &'a Lexicon>) -> Self {
-        let mut words: Vec<&str> = lexicons.into_iter().flat_map(|lexicon| lexicon.iter()).collect();
-        words.sort_unstable();
-        words.dedup();
-        Self::from_sorted(&words)
+        Self::union_checked(lexicons, &|| true).expect("uncancelled union")
     }
 
-    fn from_sorted(words: &[&str]) -> Self {
+    /// [`Self::union`], returning `None` when `current` turns false while
+    /// collecting or building the merged word list.
+    pub fn union_checked<'a>(
+        source: impl IntoIterator<Item = &'a Lexicon>,
+        current: &impl Fn() -> bool,
+    ) -> Option<Self> {
+        let mut words: Vec<&str> = Vec::new();
+        for lexicon in source {
+            if !current() {
+                return None;
+            }
+            words.extend(lexicon.iter());
+        }
+        if !current() {
+            return None;
+        }
+        words.sort_unstable();
+        if !current() {
+            return None;
+        }
+        words.dedup();
+        Self::from_sorted(&words, current)
+    }
+
+    fn from_sorted(words: &[&str], current: &impl Fn() -> bool) -> Option<Self> {
         let mut text = String::with_capacity(words.iter().map(|word| word.len()).sum());
         let mut offsets = Vec::with_capacity(words.len() + 1);
-        for word in words {
+        for (i, word) in words.iter().enumerate() {
+            if i.is_multiple_of(4096) && !current() {
+                return None;
+            }
             offsets.push(text.len() as u32);
             text.push_str(word);
         }
         offsets.push(text.len() as u32);
-        Self { text, offsets }
+        Some(Self { text, offsets })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -271,5 +315,7 @@ mod tests {
         assert!(union.contains("中国"));
         assert!(union.contains("人民"));
         assert!(union.contains("人"));
+        assert!(Lexicon::new_checked(["中国".to_owned()], &|| false).is_none());
+        assert!(Lexicon::union_checked([&first], &|| false).is_none());
     }
 }

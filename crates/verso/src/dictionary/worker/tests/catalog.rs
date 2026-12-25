@@ -123,23 +123,21 @@ fn preferences_survive_source_removal_and_re_adding() {
 }
 
 #[test]
-fn preferred_base_form_beats_lower_exact_and_selection_and_disabled_are_respected() {
+fn exact_hit_stops_before_earlier_base_forms_and_selection_and_disabled_are_respected() {
     let f = Fixture::new();
     install(&f.join("dictionaries/a.ifo"), "A", "box");
     install(&f.join("dictionaries/b.ifo"), "B", "boxes");
     let reply = f.lookup("boxes");
-    assert_eq!(reply.selected.as_deref(), Some("a.ifo"));
-    assert!(matches!(reply.state, Some(State::Definition { base_forms: Some(_), .. })));
-    f.worker.open("b.ifo");
-    let reply = f.reply(reply.id).0;
-    assert_eq!(reply.selected.as_deref(), Some("b.ifo"));
+    assert_eq!(reply.selected.as_deref(), Some("b.ifo"), "an exact hit ends the search before a base form");
     assert!(matches!(reply.state, Some(State::Definition { base_forms: None, .. })));
+    assert_eq!(reply.matches.len(), 1);
     edit(&f.worker, Edit::MoveDictionary { set: DEFAULT.into(), dictionary: "b.ifo".into(), position: 0 });
     assert_eq!(f.lookup("boxes").selected.as_deref(), Some("b.ifo"), "preference changes apply immediately");
     edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true });
     let reply = f.lookup("boxes");
-    assert_eq!(reply.selected.as_deref(), Some("a.ifo"), "disabled dictionaries are not searched");
+    assert_eq!(reply.selected.as_deref(), Some("a.ifo"), "base forms answer when every exact lookup misses");
     assert_eq!(reply.matches.len(), 1);
+    assert!(matches!(reply.state, Some(State::Definition { base_forms: Some(_), .. })));
     edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "a.ifo".into(), disabled: true });
     assert_eq!(f.lookup("boxes").state, Some(State::Disabled));
 }
@@ -227,6 +225,7 @@ fn forms_search_dictionary_order_and_passages_get_no_base_forms() {
     install(&f.join("dictionaries/b.ifo"), "B", "thunder");
     let reply = f.lookup("THUNDERS");
     assert_eq!(reply.selected.as_deref(), Some("a.ifo"));
+    assert_eq!(reply.matches.len(), 1, "the first base-form hit stops the search");
     assert!(
         matches!(reply.state, Some(State::Definition { base_forms: Some(ref forms), .. }) if forms.query == "THUNDERS")
     );
@@ -322,9 +321,11 @@ fn unreadable_definition_keeps_its_index_hit_and_management_diagnostic() {
     assert!(reply.dictionaries[0].error.is_some());
     install(&f.join("dictionaries/b.ifo"), "B", "thunder");
     let reply = f.reply(f.worker.lookup("thunders".into(), true)).0;
-    assert_eq!(reply.selected.as_deref(), Some("b.ifo"));
-    assert_eq!(reply.matches.len(), 2);
-    assert!(matches!(reply.state, Some(State::Definition { .. })));
+    assert_eq!(reply.selected.as_deref(), Some("a.ifo"), "the first index hit stops the search even unreadable");
+    assert!(matches!(reply.state, Some(State::Error(_))));
+    assert_eq!(reply.matches.len(), 1);
+    assert!(reply.dictionaries[0].error.is_some());
+    assert!(reply.dictionaries[1].error.is_none(), "b was never searched");
 }
 
 #[test]
@@ -352,7 +353,7 @@ fn open_indexes_outlive_the_lookup_and_definitions_open_only_to_show_one() {
     assert_eq!(inner.lookup("thunder", &|| true).0.as_deref(), Some("b.ifo"));
     assert_eq!(inner.probes.len(), 2);
     assert_eq!(inner.definitions.as_ref().map(|(id, _)| id.as_str()), Some("b.ifo"));
-    // Closing the sheet releases the definitions file but keeps the indexes.
+    // Releasing the definitions file keeps the indexes.
     inner.definitions = None;
     // A's files are gone: reopening its index or definitions would fail.
     let base = basename(&a).unwrap();
@@ -379,9 +380,9 @@ fn prepare_opens_the_searched_indexes_and_stops_when_asked() {
     let mut inner = inner(&f);
     inner.edit_preferences(Edit::Disabled { set: DEFAULT.into(), dictionary: "c.ifo".into(), disabled: true }).unwrap();
     // Cancelled before the first index: nothing opens.
-    inner.prepare(&Selection::default(), &|| false);
+    inner.prepare(&Selection::default(), &|| false, &|| true);
     assert!(inner.probes.is_empty());
-    inner.prepare(&Selection::default(), &|| true);
+    inner.prepare(&Selection::default(), &|| true, &|| true);
     let mut open: Vec<_> = inner.probes.keys().cloned().collect();
     open.sort();
     assert_eq!(open, ["a.ifo", "b.ifo"], "only dictionaries some set searches");
@@ -391,6 +392,22 @@ fn prepare_opens_the_searched_indexes_and_stops_when_asked() {
         fs::remove_file(e.unwrap().path()).unwrap();
     }
     assert_eq!(inner.lookup("thunder", &|| true).0.as_deref(), Some("a.ifo"));
+}
+
+#[test]
+fn prepare_finishes_an_index_build_when_a_lookup_cancels_it() {
+    let f = Fixture::new();
+    install(&f.join("dictionaries/a.ifo"), "A", "thunder");
+    let mut inner = inner(&f);
+    let cache = f.store.dictionary_cache();
+    // Cancellation starts as soon as the build's temporary file exists.
+    let current = || {
+        !fs::read_dir(&cache)
+            .is_ok_and(|mut files| files.any(|e| e.unwrap().path().extension().is_some_and(|ext| ext == "tmp")))
+    };
+    inner.prepare(&Selection::default(), &current, &|| true);
+    assert!(inner.probes.contains_key("a.ifo"), "the index build finished despite cancellation");
+    assert!(fs::read_dir(&cache).unwrap().all(|e| e.unwrap().path().extension().unwrap() != "tmp"));
 }
 
 #[test]

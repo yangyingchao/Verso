@@ -8,7 +8,7 @@ use std::{
 };
 
 /// A dictionary's `.ifo` fields that reading it needs.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Info {
     pub name: String,
     pub count: u32,
@@ -19,7 +19,9 @@ pub struct Info {
 }
 fn bounded_text(source: impl std::io::Read, limit: usize) -> Result<String> {
     use std::io::Read;
-    let mut data = Vec::new();
+    // `.ifo` files are a few hundred bytes. Preallocating reads the file in
+    // one fill (plus the EOF check) instead of growing the buffer from 32 bytes.
+    let mut data = Vec::with_capacity(1024.min(limit + 1));
     source.take(limit as u64 + 1).read_to_end(&mut data)?;
     ensure!(data.len() <= limit, "File is too large");
     Ok(String::from_utf8(data)?)

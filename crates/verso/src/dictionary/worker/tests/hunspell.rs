@@ -17,6 +17,23 @@ fn lookup_client(client: &Worker, query: &str, language: &str) -> Reply {
         }
     }
 }
+/// Warms `language` on `client` through the prepare command and waits for it
+/// to finish without sending another command, which would cancel it.
+fn warm(client: &Worker, language: &str) {
+    client.looked_up.store(true, Ordering::Relaxed);
+    let (done, wait) = mpsc::channel();
+    let ticket = client.service.sent.load(Ordering::Relaxed);
+    client
+        .service
+        .tx
+        .send(Command::Prepare {
+            ticket,
+            selection: Selection { book_set: None, language: language.into() },
+            done: Some(done),
+        })
+        .unwrap();
+    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+}
 /// Whether each Hunspell language's dictionary is loaded, from a catalog.
 fn loaded(reply: &Reply) -> Vec<(&str, bool)> {
     reply
@@ -45,6 +62,7 @@ fn hunspell_gives_book_language_forms_and_english_and_russian_keep_theirs() {
         &[],
     );
     // Tagged or detected German: the reader passes the resolved language.
+    warm(&f.worker, "de");
     for (query, expected) in [("Häuser", "Haus"), ("Kindes", "Kind"), ("HÄUSER", "Haus")] {
         let reply = lookup_book(&f, query, None, "de");
         assert_eq!(definition(&reply), (vec![expected], Some(1)), "{query}");
@@ -79,9 +97,11 @@ fn one_hunspell_dictionary_is_open_and_closing_the_reader_frees_it() {
     install_entries(&f.join("dictionaries/a.ifo"), "A", &[("Haus", "house"), ("cheval", "horse")], &[]);
     assert_eq!(loaded(&f.catalog()), [("fr", false), ("de", false)], "Settings only checks them");
     let (reader, _) = Fixture::worker(&f.store);
+    warm(&reader, "de");
     assert_eq!(definition(&lookup_client(&reader, "Häuser", "de")), (vec!["Haus"], Some(1)));
     assert_eq!(loaded(&f.catalog()), [("fr", false), ("de", true)]);
     // Another language replaces it.
+    warm(&reader, "fr");
     assert_eq!(definition(&lookup_client(&reader, "chevaux", "fr")), (vec!["cheval"], Some(1)));
     assert_eq!(loaded(&f.catalog()), [("fr", true), ("de", false)]);
     // Closing a screen that never looked words up keeps it.
@@ -92,8 +112,11 @@ fn one_hunspell_dictionary_is_open_and_closing_the_reader_frees_it() {
     // Closing the reader frees it.
     drop(reader);
     assert_eq!(loaded(&f.catalog()), [("fr", false), ("de", false)]);
-    // The next book's first miss opens it again.
+    // A lookup alone never loads Hunspell; prepare does.
     let (reader, _) = Fixture::worker(&f.store);
+    assert_eq!(lookup_client(&reader, "Häuser", "de").state, Some(State::NoResult));
+    assert_eq!(loaded(&f.catalog()), [("fr", false), ("de", false)]);
+    warm(&reader, "de");
     assert_eq!(definition(&lookup_client(&reader, "Häuser", "de")), (vec!["Haus"], Some(1)));
     assert_eq!(loaded(&f.catalog()), [("fr", false), ("de", true)]);
     drop(reader);
@@ -101,7 +124,7 @@ fn one_hunspell_dictionary_is_open_and_closing_the_reader_frees_it() {
 }
 
 #[test]
-fn a_shown_definition_does_not_wait_for_a_hunspell_dictionary_to_load() {
+fn exact_hits_do_not_load_hunspell_and_prepare_enables_base_forms() {
     let f = Fixture::new();
     hunspell(&f, "de_DE");
     install(&f.join("dictionaries/a.ifo"), "A", "Häuser");
@@ -111,11 +134,19 @@ fn a_shown_definition_does_not_wait_for_a_hunspell_dictionary_to_load() {
     let matched: Vec<_> = reply.matches.iter().map(|m| m.dictionary.as_str()).collect();
     assert_eq!(matched, ["a.ifo"]);
     assert_eq!(loaded(&f.catalog()), [("de", false)]);
-    // Loaded by a miss in both, it gives the later dictionary's base form too.
+    // A miss does not load Hunspell inline either.
     assert_eq!(lookup_client(&reader, "Mäuse", "de").state, Some(State::NoResult));
+    assert_eq!(loaded(&f.catalog()), [("de", false)]);
+    warm(&reader, "de");
     assert_eq!(loaded(&f.catalog()), [("de", true)]);
+    // An exact hit still stops at the first dictionary.
     let matched: Vec<_> = lookup_client(&reader, "Häuser", "de").matches.into_iter().map(|m| m.dictionary).collect();
-    assert_eq!(matched, ["a.ifo", "b.ifo"]);
+    assert_eq!(matched, ["a.ifo"]);
+    // Without the exact entry, the warmed base form reaches b.
+    edit(&reader, Edit::Disabled { set: DEFAULT.into(), dictionary: "a.ifo".into(), disabled: true });
+    let reply = lookup_client(&reader, "Häuser", "de");
+    assert_eq!(reply.selected.as_deref(), Some("b.ifo"));
+    assert_eq!(definition(&reply), (vec!["Haus"], Some(1)));
 }
 
 #[test]
@@ -127,24 +158,24 @@ fn prepare_warms_the_book_languages_hunspell_dictionary() {
     let mut inner = inner(&f);
     let book =
         |set: Option<&str>, language: &str| Selection { book_set: set.map(str::to_owned), language: language.into() };
-    inner.prepare(&book(None, "deu-DE"), &|| false);
+    inner.prepare(&book(None, "deu-DE"), &|| false, &|| true);
     assert_eq!(inner.word_forms.open_language(), None, "cancelled");
     for language in ["en", "ru", "it", ""] {
-        inner.prepare(&book(None, language), &|| true);
+        inner.prepare(&book(None, language), &|| true, &|| true);
         assert_eq!(inner.word_forms.open_language(), None, "{language:?}");
     }
-    inner.prepare(&book(None, "deu-DE"), &|| true);
+    inner.prepare(&book(None, "deu-DE"), &|| true, &|| true);
     assert_eq!(inner.word_forms.open_language(), Some("de"));
     // A set chosen for the book replaces the book's language.
     inner.edit_preferences(Edit::Create { id: "french".into(), name: "French".into() }).unwrap();
     inner
         .edit_preferences(Edit::Languages { set: "french".into(), languages: vec!["it".into(), "fr".into()] })
         .unwrap();
-    inner.prepare(&book(Some("french"), "de"), &|| true);
+    inner.prepare(&book(Some("french"), "de"), &|| true, &|| true);
     assert_eq!(inner.word_forms.open_language(), Some("fr"));
     // So does a set assigned the book's language.
     inner.word_forms.release();
-    inner.prepare(&book(None, "it"), &|| true);
+    inner.prepare(&book(None, "it"), &|| true, &|| true);
     assert_eq!(inner.word_forms.open_language(), Some("fr"));
 }
 
@@ -167,6 +198,7 @@ fn broken_hunspell_dictionaries_keep_exact_lookup_and_rescan_recovers() {
     };
     // English rules, the next language, don't know these words either.
     for (language, query) in [("fr", "chevaux"), ("de", "Mäuse"), ("it", "case")] {
+        warm(&f.worker, language);
         assert_eq!(definition(&lookup_book(&f, "Häuser", None, language)), (vec!["Häuser"], None), "{language}");
         let reply = lookup_book(&f, query, None, language);
         assert_eq!(reply.state, Some(State::NoResult), "{language}");
@@ -180,11 +212,14 @@ fn broken_hunspell_dictionaries_keep_exact_lookup_and_rescan_recovers() {
     hunspell(&f, "fr_FR");
     hunspell(&f, "de_DE");
     // Settled until a rescan.
+    warm(&f.worker, "fr");
     assert_eq!(lookup_book(&f, "chevaux", None, "fr").state, Some(State::NoResult));
     let reply = f.reply(f.worker.catalog(true)).0;
     assert!(matches!(source(&reply, "fr"), WordFormsSource::Hunspell { .. }));
     assert!(matches!(source(&reply, "de"), WordFormsSource::Hunspell { .. }));
+    warm(&f.worker, "fr");
     assert_eq!(definition(&lookup_book(&f, "chevaux", None, "fr")), (vec!["cheval"], Some(1)));
+    warm(&f.worker, "de");
     assert_eq!(definition(&lookup_book(&f, "Mäuse", None, "de")), (vec!["Maus"], Some(1)));
 }
 
@@ -194,21 +229,19 @@ const DUTCH_AFF: &str =
 const DUTCH_DIC: &str = "4\nsta/A\nst/B\ns/C\ntan/P\n";
 
 #[test]
-fn hunspell_forms_keep_exact_first_precedence_and_the_three_form_cap() {
+fn hunspell_exact_entries_stop_before_earlier_base_forms_and_forms_cap_at_three() {
     let f = Fixture::new();
     forms::write_hunspell(&f.store.hunspell_dir(), "nl_NL", DUTCH_AFF, DUTCH_DIC);
     hunspell(&f, "de_DE");
     install(&f.join("dictionaries/a.ifo"), "A", "Haus");
     install(&f.join("dictionaries/b.ifo"), "B", "Häuser");
     install_entries(&f.join("dictionaries/c.ifo"), "C", &[("Haus", "base"), ("Häuser", "exact")], &[]);
-    // The preferred dictionary's base form beats a later exact entry.
+    warm(&f.worker, "de");
+    // Exact lookups run before any base forms, and the first exact hit stops.
     let reply = lookup_book(&f, "Häuser", None, "de");
-    assert_eq!(reply.selected.as_deref(), Some("a.ifo"));
-    assert_eq!(definition(&reply), (vec!["Haus"], Some(1)));
-    let counts: Vec<_> = reply.matches.iter().map(|m| (m.dictionary.as_str(), m.hits.forms)).collect();
-    assert_eq!(counts, [("a.ifo", Some(1)), ("b.ifo", None), ("c.ifo", None)]);
-    // An exact entry beats base forms in the same dictionary.
-    edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "a.ifo".into(), disabled: true });
+    assert_eq!(reply.selected.as_deref(), Some("b.ifo"));
+    assert_eq!(definition(&reply), (vec!["Häuser"], None));
+    assert_eq!(reply.matches.len(), 1);
     edit(&f.worker, Edit::Disabled { set: DEFAULT.into(), dictionary: "b.ifo".into(), disabled: true });
     let reply = lookup_book(&f, "Häuser", None, "de");
     assert_eq!((reply.selected.as_deref(), definition(&reply)), (Some("c.ifo"), (vec!["Häuser"], None)));
@@ -220,6 +253,7 @@ fn hunspell_forms_keep_exact_first_precedence_and_the_three_form_cap() {
         hunspell_sys::Hunspell::open(&dir.join("nl_NL.aff"), &dir.join("nl_NL.dic")).unwrap().stem("stan")
     };
     assert_eq!(stems.len(), 4, "{stems:?}");
+    warm(&f.worker, "nl");
     let reply = lookup_book(&f, "stan", None, "nl");
     let (headwords, count) = definition(&reply);
     assert_eq!((headwords, count), (stems[..3].iter().map(String::as_str).collect(), Some(3)));
@@ -233,6 +267,7 @@ fn hunspell_forms_cancel_at_any_point_without_errors() {
     install(&f.join("dictionaries/a.ifo"), "A", "anderes");
     install_entries(&f.join("dictionaries/b.ifo"), "B", &[("Kind", "child")], &[]);
     let mut inner = inner(&f);
+    inner.prepare(&Selection { book_set: None, language: "de".into() }, &|| true, &|| true);
     for n in 0.. {
         assert!(n < 1000, "the lookup never completed");
         let checks = Cell::new(0);

@@ -301,11 +301,12 @@ fn edits_and_retries_publish_a_fresh_catalog_after_folder_changes() {
 }
 
 #[test]
-fn sessions_count_index_hits_without_reading_other_definitions() {
+fn sessions_stop_at_the_first_hit_without_reading_other_definitions() {
     let f = Fixture::new();
     install_entries(&f.join("dictionaries/a.ifo"), "A", &[("box", "first"), ("box", "second")], &[("box", 0)]);
     install(&f.join("dictionaries/b.ifo"), "B", "boxes");
-    // A text read would fail; counting its index hit must succeed.
+    // A text read would fail; its index hit still stops the search and stays
+    // a match to open on the error page.
     fs::write(f.join("dictionaries/b.dict"), [0xff; 6]).unwrap();
     install(&f.join("dictionaries/c.ifo"), "C", "absent");
     install(&f.join("dictionaries/d.ifo"), "D", "boxes");
@@ -313,21 +314,19 @@ fn sessions_count_index_hits_without_reading_other_definitions() {
     fs::write(&path, fs::read_to_string(&path).unwrap().replace("sametypesequence=m", "sametypesequence=W")).unwrap();
     let reply = f.lookup("boxes");
     assert!(reply.complete);
-    assert_eq!(reply.matches.len(), 2);
+    assert_eq!(reply.matches.len(), 1, "b's exact hit stops before c and d");
+    assert_eq!(reply.matches[0].dictionary, "b.ifo");
+    assert_eq!(reply.matches[0].hits.forms, None);
+    assert!(matches!(reply.state, Some(State::Error(_))));
+    assert!(reply.dictionaries[1].error.is_some());
+    assert!(reply.dictionaries[2].error.is_none(), "c was never searched");
+    assert!(reply.dictionaries[3].error.is_none(), "d was never searched");
+    // A base form is not tried while a later exact entry can answer.
+    let reply = f.lookup("box");
+    assert_eq!(reply.matches.len(), 1);
+    assert_eq!(reply.matches[0].dictionary, "a.ifo");
     assert_eq!(reply.matches[0].hits.records.len(), 2, "alias is deduplicated");
-    assert_eq!(reply.matches[0].hits.forms, Some(1));
     assert_eq!(reply.matches[0].headwords(), ["box"]);
-    assert_eq!(reply.matches[1].hits.forms, None);
-    assert!(reply.dictionaries[1].error.is_none(), "unopened definition has not failed");
-    let session = reply.id;
-    f.worker.open("b.ifo");
-    let opened = f.reply(session).0;
-    assert_eq!(opened.matches, reply.matches);
-    assert!(matches!(opened.state, Some(State::Error(_))));
-    assert!(opened.dictionaries[1].error.is_some());
-    f.worker.open("a.ifo");
-    let opened = f.reply(session).0;
-    assert!(matches!(opened.state, Some(State::Definition { entries, .. }) if entries.len() == 2));
     let reply = f.lookup("absent");
     assert_eq!(reply.matches.len(), 1);
     assert_eq!(reply.matches[0].dictionary, "c.ifo");

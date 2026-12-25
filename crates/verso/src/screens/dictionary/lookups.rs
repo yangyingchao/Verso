@@ -9,7 +9,10 @@
 use super::*;
 use content::same_query;
 
-const FIRST_DRAW_WAIT: std::time::Duration = std::time::Duration::from_millis(12);
+/// How long the first draw waits for a definition already on its way before
+/// showing the "Looking up…" placeholder. One e-ink refresh costs more than
+/// this wait on the Kindle.
+const FIRST_DRAW_WAIT: std::time::Duration = std::time::Duration::from_millis(120);
 /// Earlier lookups Back can return to in a chain of looked-up words.
 const HISTORY: usize = 24;
 /// The most recent of them keep their reply, so Back shows them at once.
@@ -189,6 +192,7 @@ impl Lookup {
         self.pending = true;
         self.complete = false;
         self.first_frame = true;
+        self.request_at = std::time::Instant::now();
         self.matches.clear();
         self.selected = None;
         self.preparing = None;
@@ -219,6 +223,13 @@ impl Lookup {
         if let Some(reply) = reply
             && reply.id == self.request
         {
+            let suffix_before = self.suffix_shown;
+            let pending_before = self.pending;
+            let selected_before = self.selected.clone();
+            let warnings_before = self.warnings.clone();
+            let matches_before = self.matches.clone();
+            let active_set_before = self.active_set.clone();
+            let mut state_changed = false;
             self.complete = reply.complete;
             self.preparing = reply.preparing;
             self.catalog = reply.dictionaries;
@@ -241,6 +252,7 @@ impl Lookup {
                 && let Some(state) = reply.state
             {
                 let changed = self.selected != reply.selected || self.state != state || self.pending;
+                state_changed = changed;
                 self.pending = !self.complete && !matches!(&state, State::Definition { .. });
                 self.selected = reply.selected;
                 self.state = state;
@@ -252,7 +264,13 @@ impl Lookup {
                 self.pending_save_error = Some(error);
             }
             self.refresh_picker(t);
-            true
+            state_changed
+                || pending_before != self.pending
+                || selected_before != self.selected
+                || warnings_before != self.warnings
+                || matches_before != self.matches
+                || active_set_before != self.active_set
+                || suffix_before != self.status_suffix()
         } else {
             false
         }
@@ -408,6 +426,7 @@ impl Lookup {
         self.restore_page = None;
         self.pending = true;
         self.first_frame = true;
+        self.request_at = std::time::Instant::now();
         self.reset_layout();
     }
     pub(super) fn cycle(&mut self, delta: isize) {

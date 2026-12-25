@@ -164,11 +164,8 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     let mut lookup =
         Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
     wait(&mut lookup, &t, screen);
-    lookup.cycle(1);
-    assert!(lookup.first_frame, "the next draw waits briefly for the definition");
-    wait(&mut lookup, &t, screen);
     let chosen = lookup.selected.clone();
-    assert!(chosen.is_some());
+    assert_eq!(chosen.as_deref(), Some("01.ifo"));
     draw_hints(&mut lookup, &t, screen, &mut text);
     let swipe = Gesture::Swipe { dir: Direction::Left, from: screen.center(), to: screen.center() };
     for _ in 0..2 {
@@ -203,19 +200,6 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     draw_hints(&mut lookup, &t, screen, &mut text);
     assert_eq!(lookup.pager.page, 2);
     assert!(lookup.actions_divider.is_some() && lookup.back.rect().w == 0);
-    // Switching dictionaries after that asks the worker again for this word.
-    lookup.cycle(1);
-    wait(&mut lookup, &t, screen);
-    assert_ne!(lookup.selected, chosen);
-    assert!(matches!(&lookup.state, State::Definition { entries, .. } if entries[0].headword == "boxes"));
-    lookup.cycle(-1);
-    wait(&mut lookup, &t, screen);
-    assert_eq!(lookup.selected, chosen);
-    draw_hints(&mut lookup, &t, screen, &mut text);
-    for _ in 0..2 {
-        cx(&t, screen, |cx| lookup.on_gesture(&swipe, cx));
-        draw_hints(&mut lookup, &t, screen, &mut text);
-    }
     // After a dictionary change the kept reply is stale: Back asks again,
     // then restores the dictionary and the page.
     lookup.look_up_word("box".into());

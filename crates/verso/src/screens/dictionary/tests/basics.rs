@@ -206,9 +206,9 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
     lookup.catalog.pop();
     assert_eq!(copy.location(&lookup.sources), format!("Verso · {}", copy.id));
     let initial = lookup.selected.clone();
+    assert_eq!(lookup.matches.len(), 1, "the first exact hit stops the search");
     lookup.cycle(1);
-    wait(&mut lookup, &mut cx);
-    assert_ne!(lookup.selected, initial);
+    assert_eq!(lookup.selected, initial, "there is no next dictionary once one hit ends the search");
     // A field edit leaves the source selection/query untouched until submit.
     lookup.field.focused = true;
     lookup.keyboard.visible = true;

@@ -143,8 +143,9 @@ enum Command {
     Prepare {
         ticket: u64,
         selection: Selection,
+        #[cfg(test)]
+        done: Option<mpsc::Sender<()>>,
     },
-    Release,
     Unload,
     Close {
         id: String,
@@ -246,7 +247,8 @@ struct Inner {
     /// lexicon so a rebuild doesn't rescan a dictionary already read.
     lexicons: std::collections::HashMap<String, Arc<Lexicon>>,
     /// The one open definitions file, for the dictionary last shown; it keeps
-    /// up to eight decompressed blocks. Closing the lookup releases it.
+    /// up to eight decompressed blocks. Reused by the next lookup until
+    /// another dictionary is shown or this one is reloaded/removed.
     definitions: Option<(String, Definitions)>,
     save_error: Option<String>,
     /// The query that failed in each dictionary, with its word-form languages.
@@ -449,13 +451,12 @@ impl Inner {
         self.active_set = set.id.clone();
         set.apply(&mut self.catalog.dictionaries);
     }
-    /// Search every enabled index in set order, keeping only compact index
-    /// hits; opening another dictionary later never repeats the search.
+    /// Search the enabled dictionaries in set order, stopping at the first
+    /// dictionary that has an exact hit. Only when every dictionary misses
+    /// the exact word are base forms tried, again stopping at the first hit.
     ///
-    /// Publish the first usable definition as soon as it is ready, while
-    /// counting other dictionaries. Long searches also publish preparation
-    /// progress after `PROGRESS_DELAY`; more matches alone wait for the
-    /// final count to keep e-ink redraws few.
+    /// Publish the first usable definition as soon as it is ready. Long
+    /// searches also publish preparation progress after `PROGRESS_DELAY`.
     fn lookup_session(&mut self, request: &Request, query: &str, book_language: &str, current: &impl Fn() -> bool) {
         use std::{cell::RefCell, time::Instant};
         let started = Instant::now();
@@ -496,46 +497,21 @@ impl Inner {
             valid
         };
         let progress = || publish_snapshot(false);
-        // Generated on the first miss, once per query, so a pack opens only
-        // when a dictionary lacks the exact word.
-        let mut forms: Option<Option<forms::Candidates>> = None;
         if verso_dict::query_fits(query) {
-            for id in ids {
+            let mut missed = Vec::new();
+            let mut found = false;
+            for id in &ids {
                 if !progress() {
                     return;
                 }
                 let preparing = || snapshot.borrow_mut().preparing = Some(id.clone());
                 // Opened once; `probes` is borrowed alone so word forms stay usable.
-                let outcome = self.open_probe(&id, &progress, &preparing).map(|_| ()).and_then(|()| {
-                    let probe = self.probes.get_mut(&id).expect("opened above");
+                let outcome = self.open_probe(id, &progress, &preparing).map(|_| ()).and_then(|()| {
+                    let probe = self.probes.get_mut(id).expect("opened above");
                     if !probe.displayable() {
                         return Ok(Hits { records: vec![], forms: None });
                     }
-                    let hits = probe.find(query, &progress)?;
-                    if !hits.records.is_empty() {
-                        return Ok(hits);
-                    }
-                    let forms = forms.get_or_insert_with(|| {
-                        let generating = Instant::now();
-                        // After a definition is shown, a later dictionary's
-                        // base forms don't wait for a Hunspell dictionary to load.
-                        let forms = if snapshot.borrow().selected.is_some() {
-                            self.word_forms.loaded_candidates(&languages, query)
-                        } else {
-                            self.word_forms.candidates(&languages, query)
-                        };
-                        log::debug!(
-                            "dictionary query: languages {languages:?}, {} generated candidates in {:?}",
-                            forms.as_ref().map_or(0, forms::Candidates::count),
-                            generating.elapsed()
-                        );
-                        forms
-                    });
-                    let Some(forms) = forms else { return Ok(hits) };
-                    let checking = Instant::now();
-                    let hits = probe.find_forms(forms, &progress);
-                    log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
-                    hits
+                    probe.find(query, &progress)
                 });
                 snapshot.borrow_mut().preparing = None;
                 if !current() {
@@ -546,11 +522,74 @@ impl Inner {
                     Ok(hits) => {
                         // A readable index clears an earlier failure, as before
                         // sessions; an unreadable entry below records it again.
-                        self.clear_error(&id);
-                        if !hits.records.is_empty() {
+                        self.clear_error(id);
+                        if hits.records.is_empty() {
+                            missed.push(id.clone());
+                        } else {
+                            found = true;
                             let matched = Match { dictionary: id.clone(), hits };
-                            // Only the first usable definition is rendered during search.
-                            if snapshot.borrow().selected.is_none() {
+                            match self.render_match(&matched, query, current) {
+                                Ok(definition) => {
+                                    log::debug!("dictionary first definition: {:?}", started.elapsed());
+                                    let mut snapshot = snapshot.borrow_mut();
+                                    snapshot.selected = Some(id.clone());
+                                    snapshot.state = Some(definition);
+                                    first_definition = true;
+                                }
+                                Err(error) if current() => self.read_error(id, query, &languages, error),
+                                Err(_) => return,
+                            }
+                            if let Some(session) = request.mailbox.session.lock().unwrap().as_mut() {
+                                session.matches.push(matched);
+                            }
+                        }
+                    }
+                    Err(error) => self.read_error(id, query, &languages, error),
+                }
+                // Keep the snapshot's errors in step without cloning the catalog.
+                let error = self.catalog.dictionaries.iter().find(|d| d.id == *id).and_then(|d| d.error.clone());
+                if let Some(d) = snapshot.borrow_mut().dictionaries.iter_mut().find(|d| d.id == *id) {
+                    d.error = error;
+                }
+                if first_definition && !publish_snapshot(true) {
+                    return;
+                }
+                if found {
+                    break;
+                }
+            }
+            if !found && !missed.is_empty() {
+                let generating = Instant::now();
+                // Never load Hunspell inline: loading takes seconds on the
+                // Kindle. Prepare warms it in the background.
+                let forms = self.word_forms.loaded_candidates(&languages, query);
+                log::debug!(
+                    "dictionary query: languages {languages:?}, {} generated candidates in {:?}",
+                    forms.as_ref().map_or(0, forms::Candidates::count),
+                    generating.elapsed()
+                );
+                if let Some(forms) = forms {
+                    for id in &missed {
+                        if !progress() {
+                            return;
+                        }
+                        let Some(probe) = self.probes.get_mut(id) else { continue };
+                        if !probe.displayable() {
+                            continue;
+                        }
+                        let checking = Instant::now();
+                        let outcome = probe.find_forms(&forms, &progress);
+                        log::debug!("dictionary base forms checked: {:?}", checking.elapsed());
+                        if !current() {
+                            return;
+                        }
+                        let mut first_definition = false;
+                        let mut found = false;
+                        match outcome {
+                            Ok(hits) if !hits.records.is_empty() => {
+                                self.clear_error(id);
+                                found = true;
+                                let matched = Match { dictionary: id.clone(), hits };
                                 match self.render_match(&matched, query, current) {
                                     Ok(definition) => {
                                         log::debug!("dictionary first definition: {:?}", started.elapsed());
@@ -559,24 +598,28 @@ impl Inner {
                                         snapshot.state = Some(definition);
                                         first_definition = true;
                                     }
-                                    Err(error) if current() => self.read_error(&id, query, &languages, error),
+                                    Err(error) if current() => self.read_error(id, query, &languages, error),
                                     Err(_) => return,
                                 }
+                                if let Some(session) = request.mailbox.session.lock().unwrap().as_mut() {
+                                    session.matches.push(matched);
+                                }
                             }
-                            if let Some(session) = request.mailbox.session.lock().unwrap().as_mut() {
-                                session.matches.push(matched);
-                            }
+                            Ok(_) => self.clear_error(id),
+                            Err(error) => self.read_error(id, query, &languages, error),
+                        }
+                        let error =
+                            self.catalog.dictionaries.iter().find(|d| d.id == *id).and_then(|d| d.error.clone());
+                        if let Some(d) = snapshot.borrow_mut().dictionaries.iter_mut().find(|d| d.id == *id) {
+                            d.error = error;
+                        }
+                        if first_definition && !publish_snapshot(true) {
+                            return;
+                        }
+                        if found {
+                            break;
                         }
                     }
-                    Err(error) => self.read_error(&id, query, &languages, error),
-                }
-                // Keep the snapshot's errors in step without cloning the catalog.
-                let error = self.catalog.dictionaries.iter().find(|d| d.id == id).and_then(|d| d.error.clone());
-                if let Some(d) = snapshot.borrow_mut().dictionaries.iter_mut().find(|d| d.id == id) {
-                    d.error = error;
-                }
-                if first_definition && !publish_snapshot(true) {
-                    return;
                 }
             }
         }
@@ -605,8 +648,10 @@ impl Inner {
     /// Opens (building if needed) the index of every dictionary that some
     /// set searches, the word-form packs, and the Hunspell dictionary the
     /// book's words will use. Failures are left for the next lookup to find
-    /// and report.
-    fn prepare(&mut self, selection: &Selection, current: &impl Fn() -> bool) {
+    /// and report. `current` stops the work for a newer request between
+    /// steps; `alive` lets an index build in progress finish so a waiting
+    /// lookup reuses it instead of rebuilding it from scratch.
+    fn prepare(&mut self, selection: &Selection, current: &impl Fn() -> bool, alive: &impl Fn() -> bool) {
         let started = std::time::Instant::now();
         let searched =
             |id: &str| self.preferences.sets.iter().any(|s| s.dictionaries.iter().any(|p| p.id == id && !p.disabled));
@@ -622,7 +667,7 @@ impl Inner {
             if !current() {
                 return;
             }
-            match self.open_probe(&id, current, &|| {}) {
+            match self.open_probe(&id, alive, &|| {}) {
                 Ok(_) => opened += 1,
                 Err(e) => log::debug!("dictionary prepare: {id}: {e:#}"),
             }
@@ -647,15 +692,24 @@ impl Inner {
             return;
         }
         self.prepare_lexicon(selection, current);
+        if !current() {
+            return;
+        }
         log::info!("dictionary prepare: {opened} indexes opened in {:?}", started.elapsed());
     }
     /// Builds and publishes the Chinese word list for `selection`: the union
     /// of the enabled dictionaries' han headwords. Selection code reads it
     /// without copying; an empty list leaves word selection as it was.
     fn prepare_lexicon(&mut self, selection: &Selection, current: &impl Fn() -> bool) {
-        let ids: Vec<String> = self
-            .preferences
-            .choose(selection, "")
+        let set = self.preferences.choose(selection, "");
+        let wants_han = |language: &str| {
+            super::languages::language_scripts(&super::languages::normalize_language(language))
+                .contains(&super::languages::Script::Cjk)
+        };
+        if !wants_han(&selection.language) && !set.languages.iter().any(|language| wants_han(language)) {
+            return;
+        }
+        let ids: Vec<String> = set
             .dictionaries
             .iter()
             .filter(|preference| !preference.disabled)
@@ -687,7 +741,8 @@ impl Inner {
             }
             match read {
                 Ok(()) => {
-                    let lexicon = Arc::new(Lexicon::new(words));
+                    let Some(lexicon) = Lexicon::new_checked(words, current) else { return };
+                    let lexicon = Arc::new(lexicon);
                     report.push(format!("{id} {}", lexicon.len()));
                     self.lexicons.insert(id.clone(), lexicon.clone());
                     sources.push(lexicon);
@@ -702,7 +757,18 @@ impl Inner {
         if report.is_empty() {
             report.push("no dictionary".into());
         }
-        let lexicon = Arc::new(Lexicon::union(sources.iter().map(|lexicon| &**lexicon)));
+        if !current() {
+            return;
+        }
+        let mut nonempty: Vec<Arc<Lexicon>> = sources.into_iter().filter(|lexicon| !lexicon.is_empty()).collect();
+        let lexicon = match nonempty.len() {
+            0 => Arc::new(Lexicon::default()),
+            1 => nonempty.pop().unwrap(),
+            _ => match Lexicon::union_checked(nonempty.iter().map(|lexicon| &**lexicon), current) {
+                Some(lexicon) => Arc::new(lexicon),
+                None => return,
+            },
+        };
         let text = format!("{} words · {}", lexicon.len(), report.join(", "));
         *self.lexicon_report.lock().unwrap() = Some(text);
         *self.lexicon.write().unwrap() = Some((selection.clone(), lexicon));
@@ -737,7 +803,16 @@ impl Inner {
         preparing: &impl Fn(),
     ) -> anyhow::Result<&mut Probe> {
         if !self.probes.contains_key(id) {
-            let probe = Probe::open_progress(&self.path(id)?, &self.store.dictionary_cache(), current, preparing)?;
+            let (path, info) = {
+                let dictionary = self
+                    .catalog
+                    .dictionaries
+                    .iter()
+                    .find(|d| d.id == id)
+                    .ok_or_else(|| anyhow::anyhow!("Dictionary disappeared"))?;
+                (dictionary.path.clone(), dictionary.info.clone())
+            };
+            let probe = Probe::open_progress(&path, &self.store.dictionary_cache(), info.as_ref(), current, preparing)?;
             self.probes.insert(id.into(), probe);
         }
         Ok(self.probes.get_mut(id).unwrap())
@@ -904,7 +979,8 @@ impl Inner {
             if d.error.is_none() {
                 self.failed_queries.remove(dictionary);
                 if let Ok(info) = super::Info::read(&d.path) {
-                    d.name = info.name;
+                    d.name = info.name.clone();
+                    d.info = Some(info);
                 }
             }
         }
@@ -974,21 +1050,24 @@ impl Service {
                             inner.open(&request, dictionary, &|| is_current(&request) && unchanged(&request));
                         }
                         // Any command sent after it moves the send count on and stops it.
-                        Command::Prepare { ticket, selection } => {
+                        Command::Prepare {
+                            ticket,
+                            selection,
+                            #[cfg(test)]
+                            done,
+                        } => {
                             let current = || alive() && sent_seen.load(Ordering::Relaxed) == ticket;
-                            if inner.ensure_catalog(false, &current) {
-                                inner.prepare(&selection, &current);
+                            if inner.ensure_catalog(false, &alive) {
+                                inner.prepare(&selection, &current, &alive);
+                            }
+                            #[cfg(test)]
+                            if let Some(done) = done {
+                                let _ = done.send(());
                             }
                         }
                         // A client that looked words up closed (the reader):
                         // free the Hunspell dictionary.
                         Command::Unload => inner.word_forms.release(),
-                        Command::Release => {
-                            // A queued request from another client reopens what it needs.
-                            // Open indexes stay: they are file handles, and the next
-                            // lookup would otherwise reopen every one.
-                            inner.definitions = None;
-                        }
                         Command::Close { id, done } => {
                             inner.close(&id);
                             inner.fresh = false;
@@ -1205,7 +1284,12 @@ impl Worker {
     pub fn prepare(&self, selection: Selection) {
         self.looked_up.store(true, Ordering::Relaxed);
         let ticket = self.service.sent.load(Ordering::Relaxed);
-        let _ = self.service.tx.send(Command::Prepare { ticket, selection });
+        let _ = self.service.tx.send(Command::Prepare {
+            ticket,
+            selection,
+            #[cfg(test)]
+            done: None,
+        });
     }
     pub fn receive(&self) -> Option<Reply> {
         self.mailbox.result.lock().unwrap().take().filter(|r| r.id == self.mailbox.latest.load(Ordering::Relaxed))
@@ -1232,7 +1316,6 @@ impl Worker {
         self.mailbox.latest.fetch_add(1, Ordering::Relaxed);
         *self.mailbox.result.lock().unwrap() = None;
         *self.mailbox.session.lock().unwrap() = None;
-        self.service.send(Command::Release);
     }
     /// Waits until every edit sent so far is saved, retrying a failed save.
     /// With none pending and the last save fine it returns at once: closing

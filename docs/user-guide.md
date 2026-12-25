@@ -673,10 +673,12 @@ headwords automatically:
 
 ### Using the lookup card
 
-Tap the word in the card's header to edit it. Use `‹` and `›`, or tap the
-dictionary's name, to switch between matches. In portrait, `⤢` expands the
-card. **Tap any word in a definition** to look that word up too, up to 24 levels
-deep; `←` steps back.
+Tap the word in the card's header to edit it. Dictionaries are searched in your
+set order: the first dictionary with an entry is shown and the others are not
+searched. When none has the exact word, inflected base forms are tried the same
+way. Tap the dictionary's name to see the current set or switch sets. In
+portrait, `⤢` expands the card. **Tap any word in a definition** to look that
+word up too, up to 24 levels deep; `←` steps back.
 
 The card first opens expanded. After that, it opens at the size you last chose
 with `⤢`. The small card stays at the bottom of the screen (on the right in
