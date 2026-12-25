@@ -6,7 +6,12 @@
 ### Changed
 ### Fixed
 
-- 字典查询在首个命中词典后停止，减少准备与词形查找开销，快速查询不再多刷一次屏幕
+## [v0.3.5] - 2026-12-25
+
+### Changed
+
+- 字典查询在首个命中词典后停止，减少准备与词形查找开销，快速查询不再多刷一次屏幕 (ed33757a)
+- 发布产物只上传安装 zip (8b133c57)
 
 ## [v0.3.4] - 2026-12-24
 
@@ -20,6 +25,7 @@
 
 - 回退把 REAGL 翻页作为 full update 发送的改动 (0178577b)
 
-[Unreleased]: https://github.com/yangyingchao/Verso/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/yangyingchao/Verso/compare/v0.3.5...HEAD
+[v0.3.5]: https://github.com/yangyingchao/Verso/compare/v0.3.4...v0.3.5
 [v0.3.4]: https://github.com/yangyingchao/Verso/compare/v0.3.3...v0.3.4
 [v0.3.3]: https://github.com/yangyingchao/Verso/compare/v0.3.2...v0.3.3

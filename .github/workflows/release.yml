@@ -49,6 +49,18 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 1
 
+      - name: Verify tag matches Cargo.toml
+        id: verify
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          VERSION="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          [ -n "$VERSION" ] || { echo "Could not read workspace version from Cargo.toml" >&2; exit 1; }
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "Tag $TAG does not match Cargo.toml version $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
   validate:
     name: Desktop tests, lint & format
     needs: preflight

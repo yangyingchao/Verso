@@ -44,9 +44,55 @@ out_abs="$(realpath -m "$OUT")"
 case "$ROOT/target/package/stage/" in
 "$out_abs"/*) die "refusing to replace $OUT: it holds the checkout or the staged files" ;;
 esac
-NOTES="${NOTES:-dist/release-notes/$VERSION.txt}"
-mkdir -p "${NOTES%/*}"
-echo "whatever" >> "${NOTES}"
+if [ -z "$NOTES" ]; then
+    NOTES="dist/release-notes/$VERSION.txt"
+    mkdir -p "${NOTES%/*}"
+    python3 - "$VERSION" > "$NOTES" <<'PY'
+import os
+import re
+import sys
+
+version = sys.argv[1]
+names = (f"v{version}", version)
+link = re.compile(r"^\[[^\]]+\]:")
+
+
+def is_head(line, name):
+    if not line.startswith("## "):
+        return False
+    rest = line[3:].strip()
+    if rest.startswith("["):
+        return rest.startswith(f"[{name}]")
+    return rest == name or rest.startswith(name + " -")
+
+
+body = []
+if os.path.exists("CHANGELOG.md"):
+    with open("CHANGELOG.md", encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if any(is_head(line, name) for name in names):
+            start = index + 1
+            break
+    if start is not None:
+        for line in lines[start:]:
+            if line.startswith("## ") or link.match(line):
+                break
+            if line.startswith("### "):
+                line = "## " + line[4:]
+            body.append(line)
+        while body and not body[0].strip():
+            body.pop(0)
+        while body and not body[-1].strip():
+            body.pop()
+if body and any(line.startswith("- ") for line in body):
+    print("\n".join(body))
+PY
+    if ! grep -q '^- ' "$NOTES"; then
+        echo "whatever" > "$NOTES"
+    fi
+fi
 [ -f "$NOTES" ] || die "write the release notes for $VERSION in $NOTES first"
 RELEASED="${VERSO_RELEASED:-$(date -u +%F)}"
 
