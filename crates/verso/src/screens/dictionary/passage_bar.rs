@@ -187,10 +187,9 @@ impl SelectionActions {
         let (icon, gap) = (t.icon_small, t.mm(0.9));
         let label_h = label_style.line_height().ceil() as i32;
         for (i, ((glyph, label, _), cell)) in SELECTION_ACTIONS.iter().zip(self.cells).enumerate() {
-            let primary = i == 0;
             let pressed = self.pressed == Some(i) && self.press.is_down();
             // Pressed cells invert, like buttons.
-            let fg = if primary != pressed {
+            let fg = if pressed {
                 Self::fill_cell(cx, i, cell, INK_FILL);
                 PAPER
             } else if self.enabled(i) {

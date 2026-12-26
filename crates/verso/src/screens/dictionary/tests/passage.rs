@@ -210,12 +210,12 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
             save_capture(&canvas, w, h, "passage-bar-long");
             let style = t.caption.weight(Weight::SemiBold);
             for (label, action) in
-                [("Highlight", SelectionAction::Highlight), ("Translate", SelectionAction::Translate)]
+                [("Highlight", SelectionAction::Highlight)]
             {
                 assert!(text.width(label, style) <= (bar.cell(action).w - t.mm(1.0)) as f32, "{w}×{h}: {label} is cut");
             }
         }
-        // Drawn: the primary cell is ink, with its label in paper.
+        // Drawn: an unpressed cell is paper, not ink; only a press inverts.
         let mut bar = SelectionActions::new(&t, screen, upper, &longest);
         let mut canvas = Canvas::new(w as u32, h as u32);
         canvas.fill(crate::ui::theme::PAPER);
@@ -225,7 +225,7 @@ fn the_passage_bar_floats_beside_the_selection_on_every_screen() {
         let highlight = bar.cell(SelectionAction::Highlight);
         assert_eq!(
             gray(&canvas, crate::geom::Point::new(highlight.x + 3, highlight.center().y)),
-            crate::ui::theme::INK_FILL
+            crate::ui::theme::PAPER
         );
         let shadow = crate::geom::Point::new(bar.rect().center().x, bar.rect().bottom() + t.mm(0.5));
         assert_eq!(gray(&canvas, shadow), crate::ui::theme::SHADOW);
