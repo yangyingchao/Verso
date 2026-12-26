@@ -1,7 +1,7 @@
 //! Settings: a list of eight categories (`list`), each a page of its own,
 //! with deeper pages under some (Text, Page layout, Page numbers, Tap zones, Highlights,
 //! Progress sync, Interface, Dark mode, Sleep screen, Top Drawer, Interface font, Keyboard layouts,
-//! Translate, Library folders, Home, Progress bars, Text files). A page is data (`model`): sections of rows rebuilt from
+//! Library folders, Home, Progress bars, Text files). A page is data (`model`): sections of rows rebuilt from
 //! the stored settings on every draw, laid out (`layout`) and shown by
 //! `SettingsPage` (`screen`). Every page is an ordinary screen on the app
 //! stack, so Back and links from elsewhere work like the rest of the app,
@@ -33,7 +33,6 @@ mod search;
 mod sleep;
 mod text;
 mod text_files;
-mod translate;
 mod updates;
 mod wifi;
 
@@ -62,7 +61,6 @@ pub enum PageId {
     Advanced,
     DarkMode,
     SleepScreen,
-    Translate,
     LibraryFolders,
     Home,
     Covers,
@@ -96,7 +94,7 @@ impl PageId {
     ];
 
     /// The categories, then the deeper pages.
-    pub const ALL: [PageId; 28] = [
+    pub const ALL: [PageId; 27] = [
         Self::Reading,
         Self::Display,
         Self::Library,
@@ -107,7 +105,6 @@ impl PageId {
         Self::Advanced,
         Self::DarkMode,
         Self::SleepScreen,
-        Self::Translate,
         Self::LibraryFolders,
         Self::Home,
         Self::Covers,
@@ -132,14 +129,13 @@ impl PageId {
             Self::Reading => "Reading",
             Self::Display => "Display",
             Self::Library => "Library",
-            Self::Lookup => "Dictionaries & translation",
+            Self::Lookup => "Dictionaries",
             Self::Wifi => "Wi-Fi & transfer",
             Self::Updates => "Updates & downloads",
             Self::Help => "Help",
             Self::Advanced => "Advanced",
             Self::DarkMode => "Dark mode",
             Self::SleepScreen => "Sleep screen",
-            Self::Translate => "Translate",
             Self::LibraryFolders => "Library folders",
             Self::Home => "Home",
             Self::Covers => "Covers",
@@ -187,7 +183,6 @@ impl PageId {
             Self::Advanced => Icon::Settings,
             Self::DarkMode => Icon::Moon,
             Self::SleepScreen => Icon::Portrait,
-            Self::Translate => Icon::Globe,
             Self::TopDrawer | Self::Interface | Self::KeyboardLayouts => Icon::Menu,
             Self::Highlights => Icon::Highlighter,
         }
@@ -198,7 +193,6 @@ impl PageId {
         match self {
             Self::SleepScreen | Self::Interface => Some(Self::Display),
             Self::DarkMode | Self::TopDrawer | Self::InterfaceFont | Self::KeyboardLayouts => Some(Self::Interface),
-            Self::Translate => Some(Self::Lookup),
             Self::LibraryFolders | Self::Home | Self::Covers | Self::ProgressBars | Self::TextFiles => {
                 Some(Self::Library)
             }
@@ -233,7 +227,6 @@ impl PageId {
             Self::Help => &["support", "bug"],
             Self::DarkMode => &["night", "invert"],
             Self::SleepScreen => &["screensaver", "wallpaper"],
-            Self::Translate => &["deepl", "google"],
             Self::TopDrawer => &["tiles", "quick settings"],
             Self::Home => &["recent", "stats", "reading stats", "start reading"],
             Self::Covers => &["thumbnails", "badges", "stretch", "aspect ratio", "margins"],
@@ -294,7 +287,6 @@ impl PageId {
             Self::Advanced => "advanced",
             Self::DarkMode => "dark-mode",
             Self::SleepScreen => "sleep-screen",
-            Self::Translate => "translate",
             Self::LibraryFolders => "library-folders",
             Self::Home => "home",
             Self::Covers => "covers",
@@ -331,7 +323,6 @@ impl PageId {
             Self::DarkMode if !s.dark_mode => "Off".into(),
             Self::DarkMode => dark_mode::dark_summary(&s, store.has_eclipse_waveforms()).into(),
             Self::SleepScreen => sleep::sleep_summary(&s).into(),
-            Self::Translate => translate::translate_summary(&s),
             Self::LibraryFolders => library::folders_summary(store.library_folders().len()),
             Self::Home => library::home_summary(&s),
             Self::Covers => library::covers_summary(&s),
@@ -380,7 +371,6 @@ impl PageId {
             Self::Advanced => page!(advanced::AdvancedPage::new(store)),
             Self::DarkMode => page!(dark_mode::DarkModePage::new(store)),
             Self::SleepScreen => page!(sleep::SleepPage::new(store)),
-            Self::Translate => page!(translate::TranslatePage::new(t, screen, store, env.waker.clone())),
             Self::LibraryFolders => Box::new(library::FoldersScreen::new(t, screen, store, env.waker.clone())),
             Self::Home => page!(library::HomePage::new(store)),
             Self::Covers => page!(library::CoversPage::new(store)),
@@ -417,7 +407,6 @@ impl PageId {
             Self::Advanced => advanced::AdvancedPage::new(store).sections(),
             Self::DarkMode => dark_mode::DarkModePage::new(store).sections(),
             Self::SleepScreen => sleep::SleepPage::new(store).sections(),
-            Self::Translate => translate::TranslatePage::new(t, screen, store, env.waker.clone()).sections(),
             Self::Home => library::HomePage::new(store).sections(),
             Self::Covers => library::CoversPage::new(store).sections(),
             Self::ProgressBars => library::ProgressBarsPage::new(store).sections(),
@@ -518,14 +507,13 @@ fn join(parts: &[Option<String>]) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-/// The problem report sheet and the panels for typing a DeepL key and the
-/// text files' minimum size, for
+/// The problem report sheet and the panels for typing the text files'
+/// minimum size, for
 /// `screens/fit_tests.rs`. Pages have their own sweep
 /// (`every_page_fits_every_screen`).
 #[cfg(test)]
 pub(super) fn fit_samples(t: &Theme, screen: Rect, text: &mut crate::gfx::TextRenderer) -> Vec<crate::ui::fit::Parts> {
     let mut samples = report::fit_samples(t, screen, text);
-    samples.extend(translate::fit_samples(t, screen));
     samples.extend(text_files::fit_samples(t, screen));
     samples
 }

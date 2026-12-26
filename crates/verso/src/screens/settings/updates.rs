@@ -425,10 +425,13 @@ mod tests {
         draw(&mut page, &t, screen);
         let check = page.control("check");
         assert!(check.y > page.control("version").bottom());
-        let whats_new = page.control("whats_new");
-        tap(&mut page, &t, screen, whats_new);
-        assert!(page.page.whats_new_sheet.is_some() && !page.can_auto_turn());
-        page.page.whats_new_sheet = None;
+        // What's new shows only when the build carries notes for its version.
+        if page.page.has_notes {
+            let whats_new = page.control("whats_new");
+            tap(&mut page, &t, screen, whats_new);
+            assert!(page.page.whats_new_sheet.is_some() && !page.can_auto_turn());
+            page.page.whats_new_sheet = None;
+        }
         let back = page.control("go_back");
         tap(&mut page, &t, screen, back);
         assert!(page.page.go_back_sheet.is_some());

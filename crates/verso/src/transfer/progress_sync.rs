@@ -113,8 +113,98 @@ impl ProgressSync {
 
 #[cfg(test)]
 mod tests {
-    use crate::transfer::translate::tests::Env;
     use serde_json::json;
+
+    use super::*;
+    use crate::transfer::api::{Api, Context};
+    use crate::transfer::auth::Auth;
+    use crate::transfer::server::{Server, Timeouts};
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    #[derive(Default)]
+    pub(crate) struct Recorded(pub Mutex<Vec<Activity>>);
+
+    impl ActivitySink for Recorded {
+        fn begin_receiving(&self, _name: String) -> u64 {
+            0
+        }
+        fn finish_receiving(&self, _id: u64, _received: Option<Activity>) {}
+        fn push(&self, activity: Activity) {
+            self.0.lock().unwrap().push(activity);
+        }
+    }
+
+    /// A web app with the Sync tab, signed in.
+    pub(crate) struct Env {
+        dir: tempfile::TempDir,
+        pub store: Store,
+        server: Server,
+        cookie: String,
+        pub activity: Arc<Recorded>,
+    }
+
+    impl Env {
+        pub fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("data"));
+            let activity = Arc::new(Recorded::default());
+            let progress_sync = ProgressSync::new(store.clone(), activity.clone());
+            let api = Arc::new(Api::new(
+                Auth::with_code("4827".into()),
+                Context {
+                    port: 80,
+                    names: Box::new(|| vec!["verso.local".into()]),
+                    status: Box::new(|| json!({})),
+                    changed: Box::new(|| {}),
+                    books: None,
+                    dictionaries: None,
+                    files: None,
+                    progress_sync: Some(progress_sync),
+                },
+            ));
+            let server = Server::start("127.0.0.1:0".parse().unwrap(), api, Timeouts::default()).unwrap();
+            let mut env = Self { dir, store, server, cookie: String::new(), activity };
+            let (status, head, _) = env
+                .raw("POST /api/login HTTP/1.1\r\nHost: verso.local\r\nX-Verso-Request: 1\r\n", r#"{"code":"4827"}"#);
+            assert_eq!(status, 200);
+            env.cookie =
+                head.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")).unwrap().split(';').next().unwrap().into();
+            env
+        }
+
+        fn raw(&self, head: &str, body: &str) -> (u16, String, String) {
+            let mut stream = TcpStream::connect(self.server.addr()).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let req = format!("{head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            stream.write_all(req.as_bytes()).unwrap();
+            let mut resp = String::new();
+            stream.read_to_string(&mut resp).unwrap();
+            let (h, b) = resp.split_once("\r\n\r\n").unwrap();
+            (h[9..12].parse().unwrap(), h.to_owned(), b.to_owned())
+        }
+
+        pub fn dir(&self) -> &std::path::Path {
+            self.dir.path()
+        }
+
+        pub fn get(&self, path: &str) -> (u16, Value) {
+            let head = format!("GET {path} HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\n", self.cookie);
+            let (code, _, body) = self.raw(&head, "");
+            (code, serde_json::from_str(&body).unwrap())
+        }
+
+        pub fn put(&self, path: &str, payload: Value) -> (u16, Value) {
+            let head = format!(
+                "PUT {path} HTTP/1.1\r\nHost: verso.local\r\nCookie: {}\r\nX-Verso-Request: 1\r\n",
+                self.cookie
+            );
+            let (code, _, body) = self.raw(&head, &payload.to_string());
+            (code, serde_json::from_str(&body).unwrap())
+        }
+    }
 
     #[test]
     fn saves_the_login_rejects_bad_addresses_and_never_echoes_the_key() {

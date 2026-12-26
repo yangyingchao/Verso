@@ -3,9 +3,8 @@
 opened with `--screen settings/<page>`, over the list and its parents), the
 list and Reading on a 6" Basic in landscape, where they stand in two
 columns, Dark mode in landscape and with a hand-made mix (Custom), the
-Top Drawer editor with 8 tiles shown and paged on a 6" Basic in landscape, and
-Translate with DeepL without and with a key, and typing a key. Keyboard
-layouts with two on. Progress sync Off (in PAGES) and On with checking
+Top Drawer editor with 8 tiles shown and paged on a 6" Basic in landscape.
+Keyboard layouts with two on. Progress sync Off (in PAGES) and On with checking
 Manual, its Server page with a plain HTTP address and its warning, and Sync
 options. Search (`--screen settings/search`): typing on pw6 with
 one keyboard layout (no Globe key) and with two, the keyboard down, a result
@@ -19,19 +18,14 @@ import sim
 OUT = sim.out_dir('settings-pages', clean=True)
 
 PAGES = ['reading', 'display', 'library', 'dictionaries', 'wifi', 'updates', 'help', 'advanced',
-         'dark-mode', 'sleep-screen', 'translate', 'library-folders', 'home', 'top-drawer', 'keyboard-layouts', 'progress-sync', 'interface']
+         'dark-mode', 'sleep-screen', 'library-folders', 'home', 'top-drawer', 'keyboard-layouts', 'progress-sync', 'interface']
 # A new install's tiles; files without the key keep the old eight.
 NEW_DRAWER = {'drawer_tiles': ['wifi', 'bluetooth', 'dark_mode', 'orientation', 'refresh', 'transfer', 'settings']}
 # The Top Drawer editor at the limit: 8 shown with Bluetooth.
 FULL_DRAWER = {'drawer_tiles': ['wifi', 'bluetooth', 'ssh', 'dark_mode', 'orientation', 'refresh', 'sleep',
                                 'settings']}
-# Translate's key field with DeepL and no key, on pw6 in portrait.
-KEY_FIELD = (636, 645)
-
 TWO_FOLDERS = ['/mnt/us/documents', '/mnt/us/books']
 FOLDERS = [*TWO_FOLDERS, '/mnt/us/comics', '/mnt/us/documents/Calibre', '/mnt/us/papers']
-DEEPL = {'translate_provider': 'deepl'}
-KEY = {**DEEPL, 'deepl_api_key': '12345678-1234-1234-1234-1234567890ab:fx'}
 TWO_LAYOUTS = {'keyboard_layouts': ['en', 'ru']}
 # Sync On, checking Manual and sending Automatic, with a BookOrbit server over
 # plain HTTP and a saved login.
@@ -65,9 +59,6 @@ if __name__ == '__main__':
     capture('top-drawer-basic-167-landscape', 'top-drawer', 'basic-167', 'landscape', NEW_DRAWER)
     capture('dark-mode-custom', 'dark-mode', settings={'dark_mode': True, 'dark_page_flash': 24,
                                                        'dark_pictures': 'full'})
-    capture('translate-deepl', 'translate', settings=DEEPL)
-    capture('translate-key', 'translate', settings=KEY)
-    capture('translate-typing', 'translate', settings=DEEPL, steps=[*sim.tap(KEY_FIELD), '--text', 'abc-123'])
     capture('keyboard-layouts-two', 'keyboard-layouts', settings=TWO_LAYOUTS)
     capture('progress-sync-check-manual', 'progress-sync', settings=SYNC_HTTP)
     capture('sync-server-http', 'sync-server', settings=SYNC_HTTP)

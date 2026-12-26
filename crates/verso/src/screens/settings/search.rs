@@ -4,7 +4,7 @@
 //! (`PageId::sections`): each category, its named rows, and the deeper
 //! pages its links open (in the link's place, then their rows). So a new
 //! setting is found as soon as it exists, and a row its page hides
-//! (Developer without developer mode, the DeepL key with Google) isn't.
+//! (Developer without developer mode) isn't.
 //! A row's name (its label, or a longer `Row::search` name) and keywords
 //! are folded as in the library's search; every word typed must start a
 //! word of them. Matches by name come first, then keyword-only ones, each
@@ -456,7 +456,6 @@ mod tests {
     use super::super::model::Kind;
     use super::super::screen::tests::{draw, env, tap, with_cx};
     use super::*;
-    use crate::store::TranslateProvider;
     use crate::ui::theme::PAPER;
     use crate::ui::widgets::KeyboardLayout;
 
@@ -473,8 +472,8 @@ mod tests {
 
     /// Every page and every named row is found by its own name, with every
     /// row kind among them. Three folders (Library links to their page),
-    /// developer mode, page buttons, a motion sensor and DeepL without a
-    /// key show the most rows; progress sync Off hides the Server link, so
+    /// developer mode, page buttons and a motion sensor show the most
+    /// rows; progress sync Off hides the Server link, so
     /// its page is found without it.
     #[test]
     fn every_page_and_row_is_found_by_its_name() {
@@ -484,7 +483,6 @@ mod tests {
             .update_settings(|s| {
                 s.library_folders = Some(["/a", "/b", "/c"].map(PathBuf::from).to_vec());
                 s.developer = true;
-                s.translate_provider = TranslateProvider::DeepL;
             })
             .unwrap();
         let t = Theme::for_dpi(300);
@@ -582,10 +580,8 @@ mod tests {
             found(&index, query).into_iter().filter_map(|(_, row)| row).collect::<Vec<_>>()
         };
         assert!(!rows("developer").contains(&"developer"));
-        assert!(!rows("deepl api key").contains(&"deepl_key"));
-        store.update_settings(|s| (s.developer, s.translate_provider) = (true, TranslateProvider::DeepL)).unwrap();
+        store.update_settings(|s| s.developer = true).unwrap();
         assert!(rows("developer").contains(&"developer"));
-        assert!(rows("deepl api key").contains(&"deepl_key"));
     }
 
     /// 🔍 on the list opens search with the keyboard up. A key leaves the

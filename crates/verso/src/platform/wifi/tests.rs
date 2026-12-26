@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use super::keeper::{Core, GRACE};
+use super::keeper::{Core, GRACE, State};
 use super::*;
 
 /// A switch `target` asks for at `now`, run as if it worked.

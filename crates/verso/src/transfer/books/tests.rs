@@ -104,7 +104,6 @@ impl Env {
                 books: Some(books),
                 dictionaries: None,
                 files: None,
-                translate: None,
                 progress_sync: None,
             },
         ));

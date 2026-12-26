@@ -216,32 +216,6 @@ impl Reader {
                         }
                         return Action::None;
                     }
-                    if let LookupEvent::Edition(edition) = event {
-                        let code = edition.code().to_owned();
-                        if let Err(error) = self.save_choice(|state| state.wikipedia_language = Some(code)) {
-                            log::error!("saving the Wikipedia language: {error:#}");
-                            cx.toast("Couldn’t save the Wikipedia language for this book", None);
-                        }
-                        return Action::None;
-                    }
-                    if let LookupEvent::Target(code) = event {
-                        if let Err(error) =
-                            self.store.update_settings(|settings| settings.translate_language = Some(code.to_owned()))
-                        {
-                            log::error!("saving the translation language: {error:#}");
-                            cx.toast("Couldn’t save the translation language", None);
-                        }
-                        return Action::None;
-                    }
-                    if let LookupEvent::Provider(provider) = event {
-                        if let Err(error) =
-                            self.store.update_settings(|settings| settings.translate_provider = provider)
-                        {
-                            log::error!("saving the translation service: {error:#}");
-                            cx.toast("Couldn’t save the translation service", None);
-                        }
-                        return Action::None;
-                    }
                     if let LookupEvent::Resized(expanded) = event {
                         if let Err(error) =
                             self.store.update_settings(|settings| settings.dictionary_expanded = expanded)
@@ -312,17 +286,9 @@ impl Reader {
                         self.extension = Some(annotations::ExtendBar::new(cx.theme, self.screen));
                         self.overlay = Overlay::None;
                     }
-                    Some(
-                        action
-                        @ (SelectionAction::Dictionary | SelectionAction::Wikipedia | SelectionAction::Translate),
-                    ) => {
-                        let tab = match action {
-                            SelectionAction::Wikipedia => Tab::Wikipedia,
-                            SelectionAction::Translate => Tab::Translate,
-                            _ => Tab::Dictionary,
-                        };
+                    Some(SelectionAction::Dictionary) => {
                         if let Some(query) = self.selection.selected.as_ref().map(|s| s.text.clone()) {
-                            self.lookup(&query, tab, cx);
+                            self.lookup(&query, cx);
                         }
                     }
                     Some(SelectionAction::Search) => {

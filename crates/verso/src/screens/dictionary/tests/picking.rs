@@ -19,7 +19,7 @@ fn picker_switches_sets_and_preserves_pages_on_final_replies() {
         let screen = Rect::new(0, 0, w, h);
         let worker = Rc::new(Worker::new(store.clone(), Waker::new(|| {})));
         let mut lookup =
-            Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+            Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default());
         wait(&mut lookup, &t, screen);
         assert_eq!(lookup.matches.len(), 1, "the first exact hit stops the search");
         capture(&mut lookup, &t, screen, "lookup");
@@ -106,7 +106,7 @@ fn a_late_first_result_cannot_replace_a_new_picker_choice_or_show_diagnostics_be
     let screen = Rect::new(0, 0, 1272, 1696);
     let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
     let mut lookup =
-        Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+        Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default());
     wait(&mut lookup, &t, screen);
     let mut old = reply(&lookup);
     // Model a reply with two matches and a newer picker choice, even though

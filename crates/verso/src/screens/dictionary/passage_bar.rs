@@ -1,9 +1,6 @@
 //! The floating bar beside a selected passage. A long-press on Highlight
 //! turns its cells into the style picker until a choice or a touch outside.
-use super::{
-    style_picker::{Picked, StylePicker},
-    tabs::too_long,
-};
+use super::style_picker::{Picked, StylePicker};
 use crate::{
     annotations::Mark,
     geom::Rect,
@@ -11,7 +8,7 @@ use crate::{
     platform::RefreshMode,
     ui::{
         gesture::Gesture,
-        theme::{INK, INK_FILL, INK3, LINE, PAPER, Theme},
+        theme::{INK, INK_FILL, LINE, PAPER, Theme},
         widget::{DrawCx, Press, PressEvent},
     },
 };
@@ -20,8 +17,6 @@ use crate::{
 pub enum SelectionAction {
     Dismiss,
     Dictionary,
-    Wikipedia,
-    Translate,
     Search,
     Highlight,
     /// Highlight was long-pressed: open the style picker (`pick_style`).
@@ -32,26 +27,24 @@ pub enum SelectionAction {
     Extend,
 }
 
-/// The bar's cells, left to right; the first is the primary action.
-const SELECTION_ACTIONS: [(Icon, &str, SelectionAction); 7] = [
+/// The bar's cells, left to right. Highlight appears twice, at both ends, so
+/// either thumb reaches it.
+const SELECTION_ACTIONS: [(Icon, &str, SelectionAction); 6] = [
     (Icon::Highlighter, "Highlight", SelectionAction::Highlight),
     (Icon::Pencil, "Note", SelectionAction::Note),
     (Icon::Search, "Search", SelectionAction::Search),
     (Icon::BookOpen, "Dict", SelectionAction::Dictionary),
-    (Icon::Globe, "Wiki", SelectionAction::Wikipedia),
-    (Icon::Transfer, "Translate", SelectionAction::Translate),
     (Icon::Extend, "Extend", SelectionAction::Extend),
+    (Icon::Highlighter, "Highlight", SelectionAction::Highlight),
 ];
 
 const CELLS: usize = SELECTION_ACTIONS.len();
 
-/// The actions for a selected passage: a floating card of seven cells beside
+/// The actions for a selected passage: a floating card of six cells beside
 /// the selection, in the pop-up menu's style, leaving the page open.
 pub struct SelectionActions {
     rect: Rect,
     cells: [Rect; CELLS],
-    /// The passage is too long for Wikipedia: Wiki is gray and ignores taps.
-    long: bool,
     pressed: Option<usize>,
     press: Press,
     /// A touch started outside the card.
@@ -63,7 +56,7 @@ impl SelectionActions {
     /// Below `selection` (the passage's bounding box) if there's room,
     /// otherwise above it, leaving room for the handles; a passage that
     /// fills the page gets the bar at the bottom margin.
-    pub fn new(t: &Theme, screen: Rect, selection: Rect, text: &str) -> Self {
+    pub fn new(t: &Theme, screen: Rect, selection: Rect) -> Self {
         let m = t.margin;
         let w = (screen.w - 2 * m).min(t.mm(115.0));
         let h = t.mm(11.5);
@@ -86,7 +79,7 @@ impl SelectionActions {
             let w = if i + 1 == CELLS { inner.right() - x } else { cell_w };
             Rect::new(x, inner.y, w, inner.h)
         });
-        Self { rect, cells, long: too_long(text), pressed: None, press: Press::default(), outside: false, picker: None }
+        Self { rect, cells, pressed: None, press: Press::default(), outside: false, picker: None }
     }
     #[cfg(test)]
     pub(crate) fn rect(&self) -> Rect {
@@ -102,9 +95,6 @@ impl SelectionActions {
     #[cfg(test)]
     pub(crate) fn picker(&self) -> Option<&StylePicker> {
         self.picker.as_ref()
-    }
-    fn enabled(&self, i: usize) -> bool {
-        !self.long || SELECTION_ACTIONS[i].2 != SelectionAction::Wikipedia
     }
     /// The area the bar covers, including its shadow.
     pub fn bounds(&self, t: &Theme) -> Rect {
@@ -135,7 +125,7 @@ impl SelectionActions {
         }
         if let Gesture::Down(p) = *g {
             self.outside = !self.rect.contains(p);
-            self.pressed = self.cells.iter().position(|r| r.contains(p)).filter(|&i| self.enabled(i));
+            self.pressed = self.cells.iter().position(|r| r.contains(p));
         }
         if self.outside {
             // Any touch that starts outside dismisses the selection when it ends.
@@ -192,10 +182,8 @@ impl SelectionActions {
             let fg = if pressed {
                 Self::fill_cell(cx, i, cell, INK_FILL);
                 PAPER
-            } else if self.enabled(i) {
-                INK
             } else {
-                INK3
+                INK
             };
             if pressed {
                 cx.hint(cell, RefreshMode::Fast);

@@ -38,17 +38,10 @@ impl Lookup {
             return false;
         }
         self.place(t);
-        let moved = if let Some((_, chooser)) = &mut self.chooser {
-            chooser.on_key(key)
-        } else if let Some(picker) = &mut self.picker {
+        let moved = if let Some(picker) = &mut self.picker {
             picker.on_key(key)
-        } else if let Some(page) = self.pager.on_key(key) {
-            if let Some(list) = &mut self.list {
-                list.page = page;
-            }
-            true
         } else {
-            false
+            self.pager.on_key(key).is_some()
         };
         self.place(t);
         moved
@@ -106,28 +99,10 @@ impl Lookup {
             return None;
         }
         if self.expand.on_gesture(g) {
-            if self.on_wikipedia() {
-                // Only for now: its size isn't the card's.
-                self.restore_page = Some(self.restore_page.unwrap_or(self.pager.page));
-                self.folded = !self.folded;
-                return None;
-            }
             // The resized card lays out again as far as this page.
             self.restore_page = Some(self.restore_page.unwrap_or(self.pager.page));
             self.expanded = !self.expanded;
             return Some(LookupEvent::Resized(self.expanded));
-        }
-        if let Some(tab) = self.tabs.on_gesture(g) {
-            self.show_tab(tab);
-            return None;
-        }
-        if let Some((_, chooser)) = &mut self.chooser {
-            let chosen = chooser.on_gesture(g)?;
-            let (choosing, _) = self.chooser.take()?;
-            return match chosen {
-                Chosen::Back => None,
-                Chosen::Row(row) => self.chosen(choosing, row),
-            };
         }
         if let Some(p) = &mut self.picker {
             match p.on_gesture(g)? {
@@ -155,33 +130,8 @@ impl Lookup {
             self.start_editing();
             return None;
         }
-        if self.on_dictionary() && self.switcher.on_gesture(g) {
+        if self.switcher.on_gesture(g) {
             self.open_picker(t);
-            return None;
-        }
-        if self.other_matches.on_gesture(g) {
-            self.choose_match();
-            return None;
-        }
-        if self.edition.on_gesture(g) {
-            self.choose_edition();
-            return None;
-        }
-        if self.source.on_gesture(g) {
-            self.choose_source();
-            return None;
-        }
-        if self.target.on_gesture(g) || self.another_language.on_gesture(g) {
-            self.choose_target();
-            return None;
-        }
-        if self.service.on_gesture(g) {
-            self.choose_provider();
-            return None;
-        }
-        if self.retry.on_gesture(g) {
-            self.tabs.retry();
-            self.show_new_reply();
             return None;
         }
         if self.download.on_gesture(g)
@@ -200,13 +150,11 @@ impl Lookup {
             self.submit(false);
             return None;
         }
-        if self.on_dictionary() {
-            if self.previous.on_gesture(g) {
-                self.cycle(-1);
-            }
-            if self.next.on_gesture(g) {
-                self.cycle(1);
-            }
+        if self.previous.on_gesture(g) {
+            self.cycle(-1);
+        }
+        if self.next.on_gesture(g) {
+            self.cycle(1);
         }
         let [highlight, note, search, extend] = &mut self.actions;
         match highlight.on_gesture_or_hold(g) {
@@ -223,24 +171,13 @@ impl Lookup {
         if extend.on_gesture(g) {
             return Some(LookupEvent::Extend);
         }
-        if self.on_dictionary() {
-            self.word_gesture(g, t);
-        }
+        self.word_gesture(g, t);
         if self.paged {
             self.pager.on_gesture(g);
         }
         // Swipes turn pages even when the pager row had no room.
         if let Gesture::Swipe { dir, .. } = g {
             self.pager.on_swipe(*dir);
-        }
-        if let Some(list) = &mut self.list {
-            list.page = self.pager.page;
-            if let Some(ListEvent::Tapped(index)) = list.on_gesture(g) {
-                if self.tabs.needs_target() {
-                    return self.chosen(Choosing::Target(translate::targets(self.tabs.languages())), index);
-                }
-                self.open_match(index);
-            }
         }
         None
     }

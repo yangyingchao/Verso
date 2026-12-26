@@ -34,10 +34,6 @@ impl BookLanguage {
     pub fn busy(&self) -> bool {
         self.detect_at.is_some() || self.running.is_some()
     }
-    #[cfg(test)]
-    pub fn running(&self) -> bool {
-        self.running.is_some()
-    }
     /// Detects the language of the book at `path` on a background thread,
     /// unless one runs or the saved result is current; `waker` wakes the UI
     /// thread when it's done.

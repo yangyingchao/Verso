@@ -25,7 +25,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
     let worker = Rc::new(Worker::new(Store::at(root.clone()), Waker::new(|| {})));
     for screen in [Rect::new(0, 0, 1272, 1696), Rect::new(0, 0, 1696, 1272)] {
         let mut lookup =
-            Lookup::new("leaves", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+            Lookup::new("leaves", worker.clone(), &t, screen, None, Default::default());
         worker.cancel(); // This test supplies its own styled state.
         lookup.pending = false;
         lookup.complete = true;
@@ -156,7 +156,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
     let mut lookup =
-        Lookup::new("Hello", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+        Lookup::new("Hello", worker.clone(), &t, screen, None, Default::default());
     let mut cx = EventCx {
         theme: &t,
         screen,

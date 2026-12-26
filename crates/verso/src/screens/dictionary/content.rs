@@ -1,7 +1,7 @@
 //! What the card shows and the types its state is built from. Content:
-//! `content` (the Dictionary tab's blocks), `plain`, `styled_blocks`
+//! `content` (the definition's blocks), `plain`, `styled_blocks`
 //! (with `styled` and `span_style`). Queries: `same_query`, `one_line`.
-//! Types: `LookupEvent`, `Snapshot`, `Visit`, `WordPress`, `Choosing`.
+//! Types: `LookupEvent`, `Snapshot`, `Visit`, `WordPress`.
 use super::*;
 
 const MISSING: &str = "No dictionaries found. Add a StarDict dictionary to Verso's dictionaries/ folder, \
@@ -144,12 +144,6 @@ pub enum LookupEvent {
     /// sets while the worker hasn't yet said which set the lookup resolves to.
     Manage(Option<String>),
     Set(String),
-    /// Another Wikipedia was chosen, for this book.
-    Edition(Edition),
-    /// A language to translate into was chosen, for every book.
-    Target(&'static str),
-    /// Another translation service was chosen, for every book.
-    Provider(Provider),
     /// ⤢ expanded (true) or collapsed the card; the next lookup opens so.
     Resized(bool),
     /// Download under a Russian miss: install the word-forms pack.
@@ -165,16 +159,13 @@ pub(super) struct Snapshot {
     pub(super) set_known: bool,
 }
 
-/// An earlier lookup in a chain: Back returns to its word, tab, dictionary
+/// An earlier lookup in a chain: Back returns to its word, dictionary
 /// and page.
 pub(super) struct Visit {
     pub(super) query: String,
-    pub(super) tab: Tab,
-    /// The page each tab showed.
-    pub(super) pages: [usize; 3],
+    pub(super) page: usize,
     pub(super) selected: Option<String>,
     pub(super) snapshot: Option<Box<Snapshot>>,
-    pub(super) online: Replies,
 }
 
 /// A touch on the definition, which looks up the word under it on release.
@@ -199,16 +190,4 @@ pub(super) fn one_line(query: &str) -> String {
     query.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// What the online tabs' chooser is for.
-pub(super) enum Choosing {
-    /// One of Wikipedia's matches.
-    Match,
-    /// A Wikipedia, in the rows' order.
-    Edition(Vec<Edition>),
-    /// A language to translate from (None detects it), in the rows' order.
-    Source(Vec<Option<&'static str>>),
-    /// A language to translate into, in the rows' order.
-    Target(Vec<&'static str>),
-    /// A translation service, in `Provider::ALL`'s order.
-    Provider,
-}
+

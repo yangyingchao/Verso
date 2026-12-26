@@ -123,7 +123,6 @@ impl Env {
                 books: None,
                 dictionaries: None,
                 files: Some(files),
-                translate: None,
                 progress_sync: None,
             },
         ));

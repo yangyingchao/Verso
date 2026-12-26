@@ -19,7 +19,6 @@ mod files;
 pub(crate) mod http;
 mod progress_sync;
 mod server;
-mod translate;
 mod upload;
 
 use crate::lock::MutexExt;
@@ -40,7 +39,6 @@ use dictionaries::Dictionaries;
 use files::Files;
 use progress_sync::ProgressSync;
 use server::{Server, Timeouts};
-use translate::Translate;
 use upload::{ActivitySink, Space};
 
 pub use device::Device;
@@ -391,7 +389,6 @@ impl Session {
             self.library_changed.clone(),
             self.dictionaries_changed.clone(),
         );
-        let translate = Translate::new(self.store.clone(), activity.clone());
         let progress_sync = ProgressSync::new(self.store.clone(), activity);
         Context {
             port: self.device.listen.port(),
@@ -401,7 +398,6 @@ impl Session {
             books: Some(books),
             dictionaries: Some(dictionaries),
             files: Some(files),
-            translate: Some(translate),
             progress_sync: Some(progress_sync),
         }
     }

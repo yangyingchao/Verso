@@ -81,7 +81,7 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
             start_visible: true,
             end_visible: true,
         });
-        test_cx(&theme, |cx| r.lookup("word", Tab::Dictionary, cx));
+        test_cx(&theme, |cx| r.lookup("word", cx));
         let Overlay::Lookup(lookup) = &r.overlay else { panic!("no lookup") };
         lookup.rect(&theme)
     };
@@ -161,102 +161,6 @@ fn the_dictionary_card_acts_on_the_book_selection_and_yields_handles_beside_it()
 }
 
 #[test]
-fn a_long_press_stays_offline_and_sleeping_or_closing_drops_online_lookups() {
-    use crate::{
-        document::{Selection, TextRange},
-        geom::{Point, Rect},
-        online::Service,
-        platform::wifi::Link,
-    };
-    use std::sync::{Arc, Condvar, Mutex};
-    let theme = Theme::for_dpi(150);
-    let server = crate::net::tests::Server::start(vec![]);
-    // Reading the link, which each request starts with, waits for the gate.
-    let gate = Arc::new((Mutex::new((false, 0)), Condvar::new()));
-    let read = gate.clone();
-    let link = move || {
-        let mut state = read.0.lock().unwrap();
-        state.1 += 1;
-        while !state.0 {
-            state = read.1.wait(state).unwrap();
-        }
-        Ok(Link::Connected)
-    };
-    let service = Service::for_test(&server.base, Duration::from_secs(5), Box::new(link));
-    let wait_until = |done: &dyn Fn() -> bool| {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !done() {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    };
-    let (mut r, commands) = test_reader("lookup-cancel");
-    r.store = r.store.clone().with_online(service.clone());
-    r.pages = 10;
-    r.target = 2;
-    r.laying_out = false;
-    r.shown = Some(test_page(1, 2));
-    let word = Selection {
-        range: TextRange { start: Position("a".into()), end: Position("b".into()) },
-        text: "word".into(),
-        rects: vec![Rect::new(100, 100, 120, 30)],
-        start_page: 2,
-        start_visible: true,
-        end_visible: true,
-    };
-    let long = Selection { text: "字".repeat(LONGEST_WORD + 1), ..word.clone() };
-    let settings = Settings { translate_language: Some("de".into()), ..r.store.settings() };
-    r.store.save_settings(&settings).unwrap();
-    for (i, (selected, close)) in [(&word, false), (&word, true), (&long, true)].into_iter().enumerate() {
-        // A long press asks nothing online: it opens the card on
-        // Dictionary, or the bar for a long passage without spaces.
-        let p = selected.rects[0].center();
-        test_cx(&theme, |cx| {
-            r.on_gesture(Gesture::Down(p), cx);
-            r.on_gesture(Gesture::LongPress(p), cx);
-            r.on_gesture(Gesture::End(p), cx);
-        });
-        let request = commands
-            .try_iter()
-            .find_map(|c| if let Command::Select { request, .. } = c { Some(request) } else { None })
-            .expect("a selection request");
-        test_cx(&theme, |cx| r.receive(Reply::Selection { request, result: Ok(Some(selected.clone())) }, cx));
-        assert_eq!((gate.0.lock().unwrap().1, service.threads()), (i, 0), "no online request");
-        let online = match &r.overlay {
-            Overlay::Lookup(lookup) if selected.text == word.text => {
-                assert_eq!(lookup.tab(), Tab::Dictionary);
-                lookup.tab_point(Tab::Wikipedia)
-            }
-            Overlay::SelectionActions(bar) if selected.text == long.text => {
-                bar.cell(SelectionAction::Translate).center()
-            }
-            _ => panic!("no lookup or passage bar"),
-        };
-        // The online tab's request is under way when the card goes.
-        test_cx(&theme, |cx| {
-            r.on_gesture(Gesture::Down(online), cx);
-            r.on_gesture(Gesture::Tap(online), cx);
-        });
-        wait_until(&|| gate.0.lock().unwrap().1 == i + 1);
-        if close {
-            let outside = Point::new(500, 20);
-            test_cx(&theme, |cx| {
-                r.on_gesture(Gesture::Down(outside), cx);
-                r.on_gesture(Gesture::Tap(outside), cx);
-            });
-        } else {
-            r.on_sleep();
-        }
-        assert!(matches!(r.overlay, Overlay::None));
-        gate.0.lock().unwrap().0 = true;
-        gate.1.notify_all();
-        wait_until(&|| service.threads() == 0);
-        gate.0.lock().unwrap().0 = false;
-        assert!(server.requests.lock().unwrap().is_empty(), "it never reached the network");
-    }
-}
-
-#[test]
 fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
     use crate::{
         document::{Selection, TextRange},
@@ -315,15 +219,7 @@ fn the_passage_bar_floats_beside_the_passage_and_yields_its_handles() {
         _ => unreachable!(),
     };
     tap(&mut r, dict);
-    assert!(matches!(&r.overlay, Overlay::Lookup(lookup) if lookup.tab() == Tab::Dictionary));
-    // Translate opens the card on its tab.
-    open(&mut r);
-    let translate = match &r.overlay {
-        Overlay::SelectionActions(bar) => bar.cell(SelectionAction::Translate).center(),
-        _ => unreachable!(),
-    };
-    tap(&mut r, translate);
-    assert!(matches!(&r.overlay, Overlay::Lookup(lookup) if lookup.tab() == Tab::Translate));
+    assert!(matches!(&r.overlay, Overlay::Lookup(_)));
     // A tap elsewhere dismisses the bar and the selection.
     open(&mut r);
     tap(&mut r, Point::new(300, 700));
@@ -495,11 +391,11 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
             std::thread::sleep(Duration::from_millis(10));
         }
     };
-    r.lookup("Hello", Tab::Dictionary, &mut cx);
+    r.lookup("Hello", &mut cx);
     assert_eq!(catalog(&r), ["native"]);
     // The management button pushes a screen without dismissing the lookup
     // or changing the book/selected passage. Returning refreshes the query.
-    r.lookup("Hello", Tab::Dictionary, &mut cx);
+    r.lookup("Hello", &mut cx);
     let before = r.anchor.clone();
     let before_target = r.target;
     let button = crate::geom::Point::new(screen.w / 2, screen.h - theme.mm(20.0));
@@ -514,7 +410,7 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
     // Settings (stacked above the retained reader) adds a folder.
     store.save_dictionary_folders(&[root.join("koreader")])?;
     assert_eq!(catalog(&r), ["external", "native"], "the shared service notices folder saves itself");
-    r.lookup("Hello", Tab::Dictionary, &mut cx);
+    r.lookup("Hello", &mut cx);
     assert_eq!(catalog(&r), ["external", "native"], "the next lookup uses the new folders");
     // Settings edits the same service while this reader is retained.
     use crate::dictionary::{
@@ -545,7 +441,7 @@ fn a_retained_reader_rediscovers_after_dictionary_folders_change() -> anyhow::Re
     r.metadata.language = "ru".into();
     r.language.tag = "en-US".into();
     let lookup = |r: &mut Reader, cx: &mut EventCx| {
-        r.lookup("Hello", Tab::Dictionary, cx);
+        r.lookup("Hello", cx);
         let worker = r.dictionary.as_ref().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {

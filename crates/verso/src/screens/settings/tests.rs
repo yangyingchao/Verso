@@ -8,7 +8,7 @@ use super::model::RowId;
 use super::screen::tests::{back, draw, env, tap};
 use super::*;
 use crate::screens::Action;
-use crate::store::{ProgressStyle, SleepShow, TranslateProvider};
+use crate::store::{ProgressStyle, SleepShow};
 use crate::ui::fit::SCREENS;
 
 fn store(dir: &tempfile::TempDir) -> Store {
@@ -36,7 +36,7 @@ pub(super) fn offer() -> verso_update::check::Offer {
 /// only the Oasis and Scribe 2 have one), two
 /// folders with long names, SSH running and reachable, an update and a
 /// version to go back to (and Go back without the update), developer
-/// mode, many sleep pictures, Translate with DeepL with and without a key.
+/// mode, many sleep pictures.
 #[test]
 fn every_page_fits_every_screen() {
     use crate::library::sleep::{Pictures, Ready};
@@ -50,7 +50,6 @@ fn every_page_fits_every_screen() {
             s.sleep_show = SleepShow::Pictures;
         })
         .unwrap();
-    let key = Some("12345678-1234-1234-1234-1234567890ab:fx".to_owned());
     let mut errors = Vec::new();
     for (w, h, dpi) in SCREENS {
         let (t, screen) = (Theme::for_dpi(dpi), Rect::new(0, 0, w, h));
@@ -124,15 +123,6 @@ fn every_page_fits_every_screen() {
         let ready = Ready { name: "a.png".into(), path: PathBuf::new() };
         sleep.pictures = Arc::new(Pictures { ready: vec![ready; 1000], skipped: 1000 });
         errors.extend(fit(&t, screen, &store, sleep));
-        for key in [key.clone(), None] {
-            store
-                .update_settings(|s| (s.translate_provider, s.deepl_api_key) = (TranslateProvider::DeepL, key))
-                .unwrap();
-            let page = translate::TranslatePage::new(&t, screen, store.clone(), Waker::new(|| {}));
-            let translate = SettingsPage::new(&t, screen, store.clone(), page);
-            assert!(translate.row_ids().contains(&"transfer"));
-            errors.extend(translate.fit_errors(&t, screen));
-        }
     }
     // DisplayPage with auto-rotate also fits 6" and 7" Oasis screens (300 dpi;
     // Oasis models have no MediaTek page turn animation).
@@ -215,8 +205,6 @@ fn every_page_opens_from_its_row_and_back_returns() {
     opens(&mut interface, "dark_mode", PageId::DarkMode, &t, screen);
     opens(&mut interface, "top_drawer", PageId::TopDrawer, &t, screen);
     opens(&mut interface, "keyboard", PageId::KeyboardLayouts, &t, screen);
-    let mut lookup = SettingsPage::new(&t, screen, store.clone(), lookup::LookupPage::new(env.clone()));
-    opens(&mut lookup, "translate", PageId::Translate, &t, screen);
     let mut library = SettingsPage::new(&t, screen, store.clone(), library::LibraryPage::new(env.clone()));
     opens(&mut library, "folders", PageId::LibraryFolders, &t, screen);
     opens(&mut library, "home", PageId::Home, &t, screen);
@@ -235,7 +223,7 @@ fn every_page_opens_from_its_row_and_back_returns() {
 /// Every settings screen notes itself for the rebuild after the screen
 /// turns (search with its query), and with nothing open or pending lets it
 /// happen. (A dialog or
-/// pending work holds it: the Wi-Fi, Updates and Translate pages' tests.)
+/// pending work holds it: the Wi-Fi and Updates pages' tests.)
 #[test]
 fn settings_screens_turn_with_the_screen() {
     let dir = tempfile::tempdir().unwrap();

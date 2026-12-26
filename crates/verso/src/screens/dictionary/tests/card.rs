@@ -11,9 +11,8 @@ fn a_russian_miss_offers_word_forms_while_the_pack_is_offered() {
     let screen = Rect::new(0, 0, 1272, 1696);
     let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
     let card = |query: &str, offer: Option<Module>| {
-        let tabs = Tabs::offline(Tab::Dictionary);
         let mut lookup =
-            Lookup::new(query, worker.clone(), &t, screen, None, Default::default(), tabs).with_forms_offer(offer, &t);
+            Lookup::new(query, worker.clone(), &t, screen, None, Default::default()).with_forms_offer(offer, &t);
         assert!(!lookup.download_shown(), "{query}: not while pending");
         wait(&mut lookup, &t, screen);
         lookup.place(&t);
@@ -56,18 +55,14 @@ fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
                 screen,
                 word,
                 Default::default(),
-                Tabs::offline(Tab::Dictionary),
-            );
+                    );
             let card = lookup.rect(&t);
             let expected = if top { Rect::new(0, 0, w, compact) } else { Rect::new(0, h - compact, w, compact) };
             assert_eq!(card, expected, "{w}×{h} {word:?}");
             assert!(word.is_none_or(|word| card.intersect(&word).is_none()), "the word stays visible");
             // Three header rows, the definition and the action strip all fit.
             assert!(lookup.body_full.h >= 3 * t.dictionary_body.line_height() as i32, "{w}×{h}");
-            assert!(
-                lookup.heading.bottom() < lookup.tabs.rect().y
-                    && lookup.tabs.rect().bottom() < lookup.switcher.rect().y
-            );
+            assert!(lookup.heading.bottom() < lookup.switcher.rect().y);
             assert!(lookup.heading.y >= card.y && lookup.actions[3].rect().bottom() <= card.bottom());
             assert!(
                 lookup.switcher.rect().bottom() < lookup.body_full.y
@@ -89,16 +84,7 @@ fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
                 tap(&mut lookup, p, &t, screen)
             };
             assert_eq!(lookup.rect(&t), expected, "collapsing restores the original edge");
-            // Wikipedia opens tall at the same edge; pickers and typing stay there.
-            let wikipedia = lookup.tab_point(Tab::Wikipedia);
-            tap(&mut lookup, wikipedia, &t, screen);
-            assert_eq!(lookup.rect(&t), tall);
-            let collapse = lookup.expand.rect().center();
-            assert!(tap(&mut lookup, collapse, &t, screen).is_none(), "its size isn't saved");
-            assert_eq!(lookup.rect(&t), expected);
-            let dictionary = lookup.tab_point(Tab::Dictionary);
-            tap(&mut lookup, dictionary, &t, screen);
-            assert_eq!(lookup.rect(&t), expected, "Dictionary keeps its own size");
+            // Pickers and typing stay tall.
             lookup.open_picker(&t);
             assert_eq!(lookup.rect(&t), tall);
             lookup.picker = None;
@@ -126,8 +112,7 @@ fn the_compact_card_stands_away_from_the_word_and_expands_on_demand() {
             screen,
             Some(word),
             Default::default(),
-            Tabs::offline(Tab::Dictionary),
-        );
+            );
         let card = lookup.rect(&t);
         assert_eq!(card, Rect::new(if right { 1696 - width } else { 0 }, 0, width, 1272));
         assert!(card.intersect(&word).is_none());
@@ -155,7 +140,6 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
         screen,
         Some(word),
         Default::default(),
-        Tabs::offline(Tab::Dictionary),
     );
     wait(&mut lookup, &t, screen);
     let compact = lookup.rect(&t);
@@ -254,29 +238,31 @@ fn picker_and_typing_expand_temporarily_and_actions_are_direct() {
         screen,
         Some(word),
         Default::default(),
-        Tabs::offline(Tab::Dictionary),
     );
     wait(&mut lookup, &t, screen);
     assert_eq!(lookup.state, State::NoResult);
     lookup.place(&t);
     assert!(lookup.edit_row() && lookup.rect(&t) == compact);
     // With the incomplete-search notice (the fixture's broken dictionary)
-    // the text needs more room than the compact card leaves: it grows once.
-    let draw = |lookup: &mut Lookup| {
+    // the text fits the compact card on a large screen, so it stays compact.
+    let draw = |lookup: &mut Lookup, t: &Theme, screen: Rect| {
         let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
         let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
-        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, t, &mut vec![]));
     };
     assert!(!lookup.warnings.is_empty());
-    draw(&mut lookup);
-    assert!(lookup.layout_error.is_none());
-    assert!(lookup.expanded && lookup.grew);
+    draw(&mut lookup, &t, screen);
+    assert!(lookup.layout_error.is_none() && !lookup.expanded && !lookup.grew && !lookup.paged);
     capture(&mut lookup, &t, screen, "no-result");
-    // Collapsed again by hand, it stays compact and pages by swipe alone.
+    // Expanding by hand and collapsing again returns to the compact card.
     let p = lookup.expand.rect().center();
     tap(&mut lookup, p, &t, screen);
-    draw(&mut lookup);
-    assert!(lookup.layout_error.is_none() && !lookup.expanded && !lookup.paged);
+    draw(&mut lookup, &t, screen);
+    assert!(lookup.expanded);
+    let p = lookup.expand.rect().center();
+    tap(&mut lookup, p, &t, screen);
+    draw(&mut lookup, &t, screen);
+    assert!(lookup.layout_error.is_none() && !lookup.expanded);
     assert_eq!(lookup.rect(&t), compact);
     let field = crate::geom::Point::new(lookup.search.rect().x - t.mm(10.0), lookup.search.rect().center().y);
     assert!(compact.contains(field) && field.y < lookup.manage.rect().y);
@@ -301,7 +287,7 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
     let t = Theme::for_dpi(300);
     let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
     let mut lookup =
-        Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+        Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default());
     wait(&mut lookup, &t, screen);
     let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
     let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
@@ -331,6 +317,37 @@ fn the_pager_shows_only_for_definitions_longer_than_a_page() {
     assert_eq!(lookup.pages.as_ref().unwrap().size(), (lookup.body.w, lookup.body.h));
     assert!(lookup.body.h > compact + t.mm(30.0));
     capture(&mut lookup, &t, screen, "expanded");
+    worker.flush().unwrap();
+    drop(lookup);
+    drop(worker);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_compact_card_grows_once_for_text_that_does_not_fit() {
+    let (root, store) = fixture();
+    let t = Theme::for_dpi(167);
+    let screen = Rect::new(0, 0, 600, 800);
+    let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
+    let mut lookup =
+        Lookup::new("nothing", worker.clone(), &t, screen, Some(Rect::new(100, 600, 100, 30)), Default::default());
+    wait(&mut lookup, &t, screen);
+    assert_eq!(lookup.state, State::NoResult);
+    assert!(!lookup.warnings.is_empty());
+    let draw = |lookup: &mut Lookup| {
+        let mut canvas = Canvas::new(screen.w as u32, screen.h as u32);
+        let (mut text, mut icons) = (TextRenderer::new(), IconRenderer::default());
+        lookup.draw(&mut DrawCx::new(&mut canvas, &mut text, &mut icons, &t, &mut vec![]));
+    };
+    draw(&mut lookup);
+    assert!(lookup.layout_error.is_none() && lookup.expanded && lookup.grew);
+    // Collapsed again by hand, it stays compact.
+    let p = lookup.expand.rect().center();
+    tap(&mut lookup, p, &t, screen);
+    draw(&mut lookup);
+    assert!(lookup.layout_error.is_none() && !lookup.expanded);
+    let compact = (screen.h * 54 / 100).max(t.mm(72.0)).min(screen.h * 60 / 100);
+    assert_eq!(lookup.rect(&t), Rect::new(0, 0, 600, compact));
     worker.flush().unwrap();
     drop(lookup);
     drop(worker);

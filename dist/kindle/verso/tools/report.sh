@@ -194,7 +194,6 @@ stored_secrets() {
         }
         { content = content "\n" $0 }
         END {
-            value_at(content, "\"deepl_api_key\"[ \t\r\n]*:[ \t\r\n]*\"", 1)
             # The progress sync login. Values shorter than 4 characters are
             # left: they would blank out common words in every log line.
             if (match(content, /"progress_sync"[ \t\r\n]*:[ \t\r\n]*[{][^}]*[}]/)) {
@@ -345,8 +344,6 @@ redact_stream() {
         return length(s)
     }
     function redact_line(line,    out, wide, root, after, len, quoted, i, pos) {
-        # Never leak stored API keys or DeepL authorization headers.
-        gsub(/DeepL-Auth-Key [^ \t"'\''\r\n]+/, "DeepL-Auth-Key <redacted>", line)
         for (i = 1; i <= n_secrets; i++) {
             while ((pos = index(line, secrets[i])) > 0) {
                 line = substr(line, 1, pos - 1) "<redacted>" substr(line, pos + length(secrets[i]))
@@ -520,13 +517,6 @@ settings_summary() {
             val = substr(content, val_start, i - val_start)
             gsub(/[ \t\r\n]+/, " ", val)
             sub(/^ /, "", val); sub(/ $/, "", val)
-            if (key == "deepl_api_key") {
-                if (val != "null" && val != "\"\"") {
-                    printf "  %s: <redacted>\n", key
-                    printed++
-                }
-                continue
-            }
             if (key == "progress_sync") {
                 # The switches and preset only: never the address, username or key.
                 shown = ""

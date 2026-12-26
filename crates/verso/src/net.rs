@@ -85,11 +85,6 @@ impl Client {
         Self::build(connect, Some(total), None, https_only, &user_agent())
     }
 
-    /// Like `new`, for a server that wants to know more than [`user_agent`].
-    pub fn named(user_agent: &str, connect: Duration, total: Duration, https_only: bool) -> Self {
-        Self::build(connect, Some(total), None, https_only, user_agent)
-    }
-
     /// A client for archives: no limit on a whole transfer, which depends on
     /// the network, but every read must arrive within `idle`.
     pub fn for_downloads(connect: Duration, idle: Duration, https_only: bool) -> Self {
@@ -202,27 +197,6 @@ impl Client {
     /// `get` with query parameters, which it percent-encodes.
     pub fn get_query(&self, url: &str, query: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, FetchError> {
         read(self.agent.get(url).query_pairs(query.iter().copied()).call(), limit)
-    }
-
-    /// Posts `form` (URL-encoded) and downloads the answer like `get`. For
-    /// text too long for an address.
-    pub fn post_form(&self, url: &str, form: &[(&str, &str)], limit: u64) -> Result<Vec<u8>, FetchError> {
-        self.post_form_headers(url, &[], form, limit)
-    }
-
-    /// Like `post_form`, with extra request headers (such as `Authorization`).
-    pub fn post_form_headers(
-        &self,
-        url: &str,
-        headers: &[(&str, &str)],
-        form: &[(&str, &str)],
-        limit: u64,
-    ) -> Result<Vec<u8>, FetchError> {
-        let mut request = self.agent.post(url);
-        for (name, value) in headers {
-            request = request.header(*name, *value);
-        }
-        read(request.send_form(form.iter().copied()), limit)
     }
 
     /// GETs `url` with extra request headers and returns the answer
@@ -511,18 +485,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sends_queries_and_forms_under_a_chosen_name() {
+    fn sends_queries_percent_encoded() {
         let server = Server::answering(|_| Reply::Ok(b"ok".to_vec()));
-        let client = Client::named("Verso/1 (contact)", Duration::from_secs(1), Duration::from_secs(2), false);
         let text = "naïve & “Köln” 100%+1=2";
-        client.get_query(&server.url("/api?a=1"), &[("q", text)], 100).unwrap();
-        client.post_form(&server.url("/form"), &[("x", "1"), ("q", text)], 100).unwrap();
-        let (get, post) = (server.request(0), server.request(1));
+        client(2000).get_query(&server.url("/api?a=1"), &[("q", text)], 100).unwrap();
+        let get = server.request(0);
         assert_eq!((get.method.as_str(), get.param("a"), get.param("q")), ("GET", Some("1".into()), Some(text.into())));
-        assert_eq!((post.method.as_str(), post.path.as_str()), ("POST", "/form"), "nothing in the address");
-        assert_eq!(post.content_type, "application/x-www-form-urlencoded");
-        assert_eq!((post.param("x"), post.param("q")), (Some("1".into()), Some(text.into())));
-        assert_eq!([get.user_agent, post.user_agent], ["Verso/1 (contact)", "Verso/1 (contact)"]);
     }
 
     #[test]

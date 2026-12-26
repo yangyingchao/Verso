@@ -1,6 +1,6 @@
 //! `settings.json`: the user's settings, their defaults and the fixes
 //! applied when an older or hand-edited file is read.
-use super::{DarkPictures, DarkRefresh, Orientation, TapZones, TranslateProvider, read_to_edit};
+use super::{DarkPictures, DarkRefresh, Orientation, TapZones, read_to_edit};
 use crate::document::{TextShaping, Typography};
 use crate::library::format::TextFiles;
 use crate::page_layout::{BarItem, PageLayout, PageNumbers};
@@ -100,15 +100,6 @@ pub struct Settings {
     /// The compact lookup card stays at the bottom (the right in landscape)
     /// rather than moving away from the word. Dictionaries → Lookup card.
     pub dictionary_at_bottom: bool,
-    /// The language Translate translates into, in every book; unset until
-    /// the reader chooses one, and nothing is translated before.
-    pub translate_language: Option<String>,
-    /// Translation service: Google Translate (default) or DeepL.
-    pub translate_provider: TranslateProvider,
-    /// Optional DeepL API key (Free keys end with `:fx`). Omitted/redacted from
-    /// problem reports (`report.sh`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deepl_api_key: Option<String>,
     /// Reading-position sync with a server; Off until set up. Settings →
     /// Reading → Progress sync. Read field by field (`sync::Config`).
     pub progress_sync: crate::sync::Config,
@@ -218,9 +209,6 @@ impl Default for Settings {
             koreader_progress: true,
             dictionary_expanded: true,
             dictionary_at_bottom: true,
-            translate_language: None,
-            translate_provider: TranslateProvider::default(),
-            deepl_api_key: None,
             progress_sync: Default::default(),
             setup_done: false,
             dark_mode: false,
@@ -279,8 +267,6 @@ impl Settings {
         if !FolderPreview::OFFERED.contains(&self.folder_preview) {
             self.folder_preview = FolderPreview::default();
         }
-        self.deepl_api_key =
-            self.deepl_api_key.as_deref().and_then(|key| crate::online::translate::parse_deepl_key(key).ok().flatten());
         if self.text_files_min_kb > TextFiles::MAX_MIN_KB {
             self.text_files_min_kb = TextFiles::DEFAULT_MIN_KB;
         }

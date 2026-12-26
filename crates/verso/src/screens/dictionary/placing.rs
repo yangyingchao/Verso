@@ -1,16 +1,13 @@
 //! Where everything on the card goes: `tall`, `frame`, `place`,
-//! `place_list`, and which rows show: `definition_shown`, `edit_row`,
-//! `retry_shown`, `another_language_shown`, `forms_hint`,
+//! and which rows show: `definition_shown`, `edit_row`, `forms_hint`,
 //! `download_shown`, `manage_shown`, `actions_shown`.
 use super::*;
-use lookups::target_rows;
 
 impl Lookup {
-    /// Portrait: at 80% height, as ⤢ left the card, or because the tab, the
-    /// picker or the keyboard needs the room.
+    /// Portrait: at 80% height, as ⤢ left the card, or because the picker
+    /// or the keyboard needs the room.
     pub(super) fn tall(&self) -> bool {
-        let tab = if self.on_wikipedia() { !self.folded } else { self.expanded };
-        tab || self.picking() || self.tabs.needs_target() || self.keyboard.visible
+        self.expanded || self.picking() || self.keyboard.visible
     }
     /// Portrait: compact (~54%) or 80%, at the edge away from the word in
     /// every state, so the tabs stay under the finger. Landscape: a
@@ -40,20 +37,8 @@ impl Lookup {
     /// the query is one tap away, unless the field would cut it. Pickers take
     /// their place.
     pub(super) fn edit_row(&self) -> bool {
-        let missed = match self.tabs.current() {
-            Tab::Dictionary => !self.pending && self.state == State::NoResult,
-            Tab::Wikipedia => self.tabs.wikipedia().found_nothing(),
-            Tab::Translate => false,
-        };
+        let missed = !self.pending && self.state == State::NoResult;
         self.keyboard.visible || (!self.picking() && missed && !too_long(&self.query))
-    }
-    /// An online tab's error that may go away.
-    pub(super) fn retry_shown(&self) -> bool {
-        !self.keyboard.visible && !self.picking() && self.tabs.error().is_some_and(Error::retryable)
-    }
-    /// The way out of translating a text into its own language.
-    pub(super) fn another_language_shown(&self) -> bool {
-        !self.keyboard.visible && !self.picking() && self.tabs.needs_another_language()
     }
     /// The word-forms hint, under a miss for a Cyrillic word (in a set that
     /// may use Russian forms) while the pack is offered. Not for long text,
@@ -65,7 +50,6 @@ impl Lookup {
             .find(|s| s.id == self.active_set)
             .is_none_or(|s| s.languages.is_empty() || s.languages.iter().any(|l| l == "ru"));
         self.forms_offer.is_some()
-            && self.on_dictionary()
             && !self.pending
             && self.state == State::NoResult
             && !too_long(&self.query)
@@ -78,7 +62,7 @@ impl Lookup {
     }
     /// Manage dictionaries, below anything but a definition.
     pub(super) fn manage_shown(&self) -> bool {
-        self.on_dictionary() && !self.definition_shown()
+        !self.definition_shown()
     }
     /// The book-selection actions, only for the book's own word.
     fn actions_shown(&self) -> bool {
@@ -100,7 +84,7 @@ impl Lookup {
         let header = Rect::new(c.x, frame.y + t.mm(1.7), c.w, t.mm(8.6));
         let (side, cy) = (t.target, header.center().y);
         self.close.place(Rect::new(c.right() - side + t.mm(2.0), cy - side / 2, side, side));
-        let expandable = !landscape && !self.picking() && !self.tabs.needs_target() && !typing;
+        let expandable = !landscape && !self.picking() && !typing;
         self.expand.icon = if self.tall() { Icon::Collapse } else { Icon::Expand };
         self.expand.place(if expandable {
             Rect::new(self.close.rect().x - side, cy - side / 2, side, side)
@@ -120,53 +104,15 @@ impl Lookup {
         }
         self.heading = Rect::new(start, header.y, (end - gap - start).max(0), header.h);
         let mut y = header.bottom();
-        // Dictionary · Wikipedia · Translate: the card only looks words up, so
-        // the row takes no height and no tap reaches it.
-        self.tabs.place(Rect::default(), &self.query);
         let header_bottom = y;
         let row = Rect::new(c.x, y + t.mm(1.2), c.w, t.mm(7.8));
         let row = (!typing && !self.picking()).then_some(row);
         // Switcher: ‹ · name · i / N ▾ · ›
-        if let Some(row) = row.filter(|_| self.on_dictionary()) {
+        if let Some(row) = row {
             let arrow = t.mm(if landscape { 7.1 } else { 8.1 });
             self.previous.place(Rect::new(row.x, row.y, arrow, row.h), t);
             self.next.place(Rect::new(row.right() - arrow, row.y, arrow, row.h), t);
             self.switcher.place(Rect::new(row.x + arrow + gap, row.y, row.w - 2 * (arrow + gap), row.h));
-            y = row.bottom();
-        }
-        // Wikipedia: Other matches · n ▾, language ▾
-        for hidden in
-            [&mut self.other_matches, &mut self.edition, &mut self.source, &mut self.target, &mut self.service]
-        {
-            hidden.place(Rect::default());
-        }
-        if let Some(row) = row.filter(|_| self.on_wikipedia()) {
-            let (edition, rest) = row.split_right(row.w * 42 / 100);
-            self.edition.place(edition);
-            self.hit_count = Rect { w: rest.w - gap, ..rest };
-            let found = self.tabs.wikipedia();
-            if found.opened().is_some() && found.matches().len() > 1 {
-                self.other_matches.place(self.hit_count);
-            }
-            y = row.bottom();
-        }
-        // Translate: from ▾ → into ▾, and Google ▾ / DeepL ▾ with a key
-        if let Some(row) = row.filter(|_| self.tabs.current() == Tab::Translate) {
-            self.translate_row = row;
-            if !self.tabs.needs_target() {
-                let (mut row, mut share) = (row, 56);
-                if self.tabs.can_switch_provider() {
-                    let (service, rest) = row.split_right(t.mm(20.0).min(row.w * 3 / 10));
-                    self.service.place(service);
-                    // The source then shortens to "Auto" where it must.
-                    (row, share) = (Rect { w: rest.w - gap, ..rest }, 50);
-                }
-                let arrow = t.mm(4.4);
-                // "Auto (Language)" takes more room than the target.
-                let (source, rest) = row.split_left((row.w - arrow) * share / 100);
-                self.source.place(source);
-                self.target.place(rest.split_right(rest.w - arrow).0);
-            }
             y = row.bottom();
         }
         if self.edit_row() {
@@ -221,63 +167,16 @@ impl Lookup {
         };
         let pager = Rect::new(c.x, pager_bottom - t.mm(7.0), c.w, t.mm(7.0));
         self.pager.place(pager, t);
-        // Retry or Choose language stands right below the message.
-        let retry_gap = t.mm(2.4);
-        let retry_h = if self.retry_shown() || self.another_language_shown() { t.target + retry_gap } else { 0 };
-        self.body_full = Rect::new(c.x, top, c.w, (lowest - top - retry_h).max(1));
-        self.body_paged = Rect::new(c.x, top, c.w, (pager.y - t.mm(1.0) - top - retry_h).max(1));
-        self.place_list(t);
+        self.body_full = Rect::new(c.x, top, c.w, (lowest - top).max(1));
+        self.body_paged = Rect::new(c.x, top, c.w, (pager.y - t.mm(1.0) - top).max(1));
         self.body = if self.paged { self.body_paged } else { self.body_full };
-        let message = self.text_height.map_or(self.body.h, |h| h.min(self.body.h));
-        let below = Rect::new(c.x, top + message + retry_gap, t.mm(30.0), t.target);
-        self.retry.place(below, t);
-        self.another_language.place(Rect { w: t.mm(38.0), ..below }, t);
-        // Hidden, they keep the places where they last showed: they ignore
-        // touches and let go of a press under way, as a reply may hide them.
         self.search.enabled = self.edit_row();
-        self.retry.enabled = self.retry_shown();
-        self.another_language.enabled = self.another_language_shown();
         self.download.enabled = self.download_shown();
         self.manage.enabled = self.manage_shown();
         let actions = self.actions_shown();
         self.actions.iter_mut().for_each(|b| b.enabled = actions);
-        if let Some((_, chooser)) = &mut self.chooser {
-            let area = Rect::new(c.x, top, c.w, frame.bottom() - t.mm(2.4) - top);
-            chooser.place(area, t);
-        }
         if let Some(p) = &mut self.picker {
             p.place(Rect::new(c.x, header_bottom + gap, c.w, frame.bottom() - t.mm(2.4) - header_bottom - gap), t);
         }
-    }
-    /// Wikipedia's matches, or the first choice of a language to translate
-    /// into, as a list in the body, with the pager once they need it.
-    fn place_list(&mut self, t: &Theme) {
-        let matches = self.tabs.wikipedia().listing().filter(|_| self.on_wikipedia());
-        if matches.is_none() && !self.tabs.needs_target() {
-            self.list = None;
-            return;
-        }
-        let languages = self.tabs.languages();
-        let list = self.list.get_or_insert_with(|| {
-            List::new(match matches {
-                Some(matches) => matches.iter().map(Wikipedia::row).collect(),
-                None => target_rows(languages),
-            })
-        });
-        // Two matches a page even on a short side panel. Languages are dense,
-        // as in the chooser.
-        let row = match matches {
-            Some(_) if self.body_paged.h >= 2 * t.row2 => t.row2,
-            Some(_) => t.row,
-            None => t.target,
-        };
-        list.place(self.body_full, row, 0);
-        self.paged = list.paging().pages() > 1 && !self.keyboard.visible;
-        if self.paged {
-            list.place(self.body_paged, row, 0);
-        }
-        self.pager.set(self.restore_page.take().unwrap_or(self.pager.page), list.paging().pages());
-        self.pager.incomplete = false;
-        list.page = self.pager.page;
     }
 }

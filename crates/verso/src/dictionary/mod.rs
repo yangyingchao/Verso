@@ -11,7 +11,6 @@ mod model;
 pub mod sets;
 mod text;
 pub mod worker;
-pub(crate) use text::entities;
 
 use anyhow::{Context, Result, ensure};
 use dictzip::Definitions;

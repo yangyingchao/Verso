@@ -241,7 +241,6 @@ footer a { color: inherit; }
     <button role="tab" id="tab-books" aria-controls="books">Books</button>
     <button role="tab" id="tab-dictionaries" aria-controls="dictionaries">Dictionaries</button>
     <button role="tab" id="tab-files" aria-controls="files">Files</button>
-    <button role="tab" id="tab-translate" aria-controls="translate">Translate</button>
     <button role="tab" id="tab-sync" aria-controls="sync">Sync</button>
   </nav>
   <main>
@@ -378,35 +377,6 @@ footer a { color: inherit; }
       </div>
 
       <div id="files-list"></div>
-    </section>
-    <section role="tabpanel" id="translate" aria-labelledby="tab-translate" hidden>
-      <p id="translate-readonly" class="readonly-note" hidden></p>
-      <div id="translate-notices" class="notices" aria-live="polite"></div>
-      <div class="settings-card">
-        <div class="settings-group">
-          <span class="settings-label">Translation provider</span>
-          <div class="seg" role="group" aria-label="Translation provider">
-            <button type="button" id="tr-google" aria-pressed="true">Google Translate</button>
-            <button type="button" id="tr-deepl" aria-pressed="false">DeepL</button>
-          </div>
-          <p id="tr-provider-hint" class="settings-hint"></p>
-        </div>
-        <div class="settings-group">
-          <label class="settings-label" for="deepl-key">DeepL API key</label>
-          <div id="deepl-saved" class="key-saved" hidden>
-            <span class="key-desc">✓ Saved · <code id="deepl-hint"></code> · <span id="deepl-tier"></span></span>
-            <button type="button" id="deepl-replace">Replace</button>
-            <button type="button" id="deepl-remove">Remove key</button>
-          </div>
-          <form id="deepl-form" class="key-form">
-            <input type="text" id="deepl-key" placeholder="Paste DeepL API key (Free keys end with :fx)"
-                   autocomplete="off" spellcheck="false" autocapitalize="off">
-            <button type="submit" class="primary" id="deepl-save">Save key</button>
-            <button type="button" id="deepl-cancel" hidden>Cancel</button>
-          </form>
-          <p class="settings-hint">Free keys (up to 500,000 characters/month at deepl.com) end with :fx; Pro keys are detected automatically. Languages DeepL doesn’t support fall back to Google Translate. Your key is stored only on this {{DEVICE}} and omitted from problem reports. This page isn’t encrypted, so others on the network could read the key: paste it only on a network you trust.</p>
-        </div>
-      </div>
     </section>
     <section role="tabpanel" id="sync" aria-labelledby="tab-sync" hidden>
       <p id="sync-readonly" class="readonly-note" hidden></p>
@@ -599,9 +569,6 @@ function select(name) {
   }
   if (!$("app").hidden && name === "files") {
     loadFiles().catch(() => {});
-  }
-  if (!$("app").hidden && name === "translate") {
-    loadTranslate().catch(() => {});
   }
   if (!$("app").hidden && name === "sync") {
     loadSync().catch(() => {});
@@ -2119,132 +2086,6 @@ $("files-mkdir-form").addEventListener("submit", async (ev) => {
   }
 });
 
-// ---- Translate tab ----
-
-let translateData = { provider: "google", has_key: false, key_tier: null, key_hint: null, restart: false };
-// True while the reader is pasting a key to replace the saved one.
-let replacingKey = false;
-
-function addTranslateNotice(text, isError) {
-  addNoticeTo("translate-notices", text, isError);
-}
-
-async function loadTranslate() {
-  const response = await call("/api/translate");
-  if (response.status === 401) {
-    show("signin");
-    return;
-  }
-  if (!response.ok) return;
-  translateData = await response.json();
-  renderTranslate();
-}
-
-function renderTranslate() {
-  const locked = !!translateData.restart;
-  const note = $("translate-readonly");
-  note.hidden = !locked;
-  note.replaceChildren(svgIcon("icon-lock"),
-    document.createTextNode("Translation settings are read-only until Verso restarts, because you changed its data in Files. Tap Done on the {{DEVICE}}, then Restart."));
-  const isDeepl = translateData.provider === "deepl";
-  $("tr-google").setAttribute("aria-pressed", String(!isDeepl));
-  $("tr-deepl").setAttribute("aria-pressed", String(isDeepl));
-  $("tr-google").disabled = locked;
-  $("tr-deepl").disabled = locked;
-  $("deepl-key").disabled = locked;
-  $("deepl-save").disabled = locked;
-  $("deepl-remove").disabled = locked;
-  $("deepl-replace").disabled = locked;
-  if (!translateData.has_key) replacingKey = false;
-  $("deepl-saved").hidden = !translateData.has_key || replacingKey;
-  $("deepl-form").hidden = translateData.has_key && !replacingKey;
-  $("deepl-cancel").hidden = !translateData.has_key;
-
-  if (!isDeepl) {
-    $("tr-provider-hint").textContent = "Google Translate is active. Works out of the box with no API key.";
-  } else if (translateData.has_key) {
-    const tier = translateData.key_tier === "pro" ? "Pro" : "Free";
-    $("tr-provider-hint").textContent = "DeepL (" + tier + ") is active for supported languages; other languages fall back to Google Translate.";
-  } else {
-    $("tr-provider-hint").textContent = "DeepL is selected, but no API key is saved yet — using Google Translate until you paste one below.";
-  }
-
-  if (translateData.has_key) {
-    $("deepl-hint").textContent = "••••••••" + (translateData.key_hint || "");
-    $("deepl-tier").textContent = translateData.key_tier === "pro" ? "Pro" : "Free";
-  }
-}
-
-async function saveTranslate(payload, successText) {
-  const response = await call("/api/translate", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (response.status === 401) {
-    show("signin");
-    return false;
-  }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    addTranslateNotice(data.error || "Couldn't save translation settings.", true);
-    if (data.restart) loadStatus().catch(() => {});
-    return false;
-  }
-  translateData = data;
-  renderTranslate();
-  if (successText) addTranslateNotice(successText, false);
-  return true;
-}
-
-$("tr-google").addEventListener("click", () => {
-  if (translateData.provider !== "google") {
-    saveTranslate({ provider: "google" }, "Switched to Google Translate.").catch(() => {});
-  }
-});
-$("tr-deepl").addEventListener("click", () => {
-  if (translateData.provider !== "deepl") {
-    saveTranslate({ provider: "deepl" }, "Switched to DeepL.").catch(() => {});
-  }
-});
-$("deepl-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const key = $("deepl-key").value.trim();
-  if (!key) {
-    addTranslateNotice("Paste a DeepL API key first.", true);
-    return;
-  }
-  $("deepl-save").disabled = true;
-  try {
-    const ok = await saveTranslate({ api_key: key, provider: "deepl" }, "Saved DeepL API key and switched to DeepL.");
-    if (ok) {
-      $("deepl-key").value = "";
-      replacingKey = false;
-      renderTranslate();
-    }
-  } finally {
-    $("deepl-save").disabled = !!translateData.restart;
-  }
-});
-$("deepl-replace").addEventListener("click", () => {
-  replacingKey = true;
-  renderTranslate();
-  $("deepl-key").focus();
-});
-$("deepl-cancel").addEventListener("click", () => {
-  replacingKey = false;
-  $("deepl-key").value = "";
-  renderTranslate();
-});
-$("deepl-remove").addEventListener("click", async () => {
-  $("deepl-remove").disabled = true;
-  try {
-    await saveTranslate({ api_key: "" }, "Removed DeepL API key.");
-  } finally {
-    $("deepl-remove").disabled = !!translateData.restart;
-  }
-});
-
 // ---- Sync tab ----
 
 let syncData = { on: false, preset: "book_orbit", address: "", username: "", has_password: false, restart: false };
@@ -2342,7 +2183,6 @@ document.addEventListener("visibilitychange", () => {
       loadBooks().catch(() => {});
       if (activeTab === "dictionaries") loadDictionaries().catch(() => {});
       if (activeTab === "files") loadFiles().catch(() => {});
-      if (activeTab === "translate") loadTranslate().catch(() => {});
       if (activeTab === "sync") loadSync().catch(() => {});
     }).catch(() => {});
   }

@@ -1,7 +1,6 @@
 //! Laying out and drawing the card: `draw`, `draw_header`,
-//! `draw_switcher`, `draw_wikipedia_row`, `draw_translate_row`,
-//! `paginate`, `resolve_word`, the idle pagination `on_idle`, `busy`,
-//! `paginating`, and the switcher's `title` and `status`.
+//! `draw_switcher`, `paginate`, `resolve_word`, the idle pagination
+//! `on_idle`, `busy`, `paginating`, and the switcher's `title` and `status`.
 use super::*;
 use content::content;
 
@@ -20,10 +19,8 @@ impl Lookup {
         }
     }
     pub fn busy(&self) -> bool {
-        // "Connecting to Wi-Fi…" is settled enough for a screenshot.
-        let online = self.tabs.waiting() && !self.tabs.joining();
-        let waiting = if self.on_dictionary() { !self.complete || self.pending } else { online };
-        let laid_out = self.pages.is_some() || self.layout_error.is_some() || self.list.is_some();
+        let waiting = !self.complete || self.pending;
+        let laid_out = self.pages.is_some() || self.layout_error.is_some();
         // Nothing is laid out under a picker.
         waiting || !laid_out && !self.picking() || self.paginating()
     }
@@ -110,12 +107,7 @@ impl Lookup {
         let t = cx.theme;
         let r = self.heading;
         if self.keyboard.visible {
-            let title = match self.tabs.current() {
-                Tab::Dictionary => "Look up word",
-                Tab::Wikipedia => "Search Wikipedia",
-                Tab::Translate => "Translate text",
-            };
-            cx.line(title, t.heading, r, HAlign::Left);
+            cx.line("Look up word", t.heading, r, HAlign::Left);
         } else {
             // As much as may show.
             let start = |query: &str| one_line(&query.chars().take(QUERY_LIMIT).collect::<String>());
@@ -127,7 +119,7 @@ impl Lookup {
             // the length of a passage too long to edit.
             let crumb = match self.history.last() {
                 Some(v) => Some(format!("← {}", start(&v.query))),
-                // Characters, as Translate counts: not every script has spaces.
+                // Characters, not every script has spaces.
                 None => too_long(&self.query).then(|| format!("{} characters", self.query.trim().chars().count())),
             };
             let crumb_style = t.small;
@@ -180,37 +172,6 @@ impl Lookup {
             .map_or_else(|| "Dictionaries".into(), |d| self.title(d));
         self.switcher.draw(cx, &name, status);
     }
-    fn draw_wikipedia_row(&self, cx: &mut DrawCx) {
-        let found = self.tabs.wikipedia();
-        self.other_matches.draw(cx, "Other matches", &found.matches().len().saturating_sub(1).to_string());
-        if let Some(hits) = found.listing() {
-            let style = cx.theme.small.gray(INK2);
-            let count = format!("{} {}", hits.len(), if hits.len() == 1 { "result" } else { "results" });
-            let full = format!("No exact match · {count}");
-            let fits = cx.text.width(&full, style) <= self.hit_count.w as f32;
-            cx.line(if fits { &full } else { &count }, style, self.hit_count, HAlign::Left);
-        }
-        self.edition.draw(cx, self.tabs.languages().wikipedia.name(), "");
-    }
-    fn draw_translate_row(&self, cx: &mut DrawCx) {
-        let (t, row) = (cx.theme, self.translate_row);
-        let languages = self.tabs.languages();
-        let Some(target) = languages.target else {
-            return cx.line("Translate into which language?", t.button, row, HAlign::Left);
-        };
-        let (from, into) = (self.source.rect(), self.target.rect());
-        let mut source = self.tabs.translate().source_label(languages);
-        // Beside the service button "Auto (Portuguese)" may not fit: the
-        // detected language is in the source list too.
-        let room = from.w - 2 * t.mm(2.2) - t.icon_small - t.mm(1.0);
-        if languages.source.is_none() && cx.text.width(&source, t.button) > room as f32 {
-            source = "Auto".into();
-        }
-        self.source.draw(cx, &source, "");
-        cx.line("→", t.body, Rect::new(from.right(), row.y, into.x - from.right(), row.h), HAlign::Center);
-        self.target.draw(cx, language_name(target), "");
-        self.service.draw(cx, languages.provider.short_name(), "");
-    }
     /// Lays out the first page. A definition that fits one page uses the
     /// pager's row too; a longer one gives that row back to the pager,
     /// re-breaking the lines already shaped.
@@ -223,20 +184,16 @@ impl Lookup {
                 self.pages = None;
             }
         }
-        if self.pages.is_some() || self.layout_error.is_some() || self.list.is_some() {
+        if self.pages.is_some() || self.layout_error.is_some() {
             return;
         }
         let started = std::time::Instant::now();
         // After Back, lay out as far as the page that was showing.
-        let waiting = if self.on_dictionary() { self.pending } else { self.tabs.waiting() };
-        let target = if waiting { 0 } else { self.restore_page.take().unwrap_or(0) };
+        let target = if self.pending { 0 } else { self.restore_page.take().unwrap_or(0) };
         let (mut result, mut bytes);
         loop {
-            let blocks = if self.on_dictionary() {
-                content(&self.state, self.pending, too_long(&self.query), &self.warnings, self.forms_hint(), t)
-            } else {
-                self.tabs.content(t)
-            };
+            let blocks =
+                content(&self.state, self.pending, too_long(&self.query), &self.warnings, self.forms_hint(), t);
             bytes =
                 blocks.iter().map(|b| if let StyledBlock::Paragraph(p) = b { p.text.len() } else { 0 }).sum::<usize>();
             let (full, paged_h) = (self.body_full, self.body_paged.h);
@@ -256,12 +213,7 @@ impl Lookup {
             // field: grow once to the expanded card rather than squeezing it.
             if matches!(&result, Ok((_, true))) && !roomy && !self.landscape() && !self.tall() && !self.grew {
                 self.grew = true;
-                // As ⤢ does: Wikipedia's size isn't the card's.
-                if self.on_wikipedia() {
-                    self.folded = false;
-                } else {
-                    self.expanded = true;
-                }
+                self.expanded = true;
                 self.place(t);
                 continue;
             }
@@ -313,27 +265,13 @@ impl Lookup {
         self.suffix_shown = self.status_suffix();
         log::debug!("dictionary status draw: {status}, set {}", self.active_set);
         self.draw_header(cx);
-        if !self.keyboard.visible {
-            self.tabs.draw(cx);
-        }
         let rule = |cx: &mut DrawCx, y: i32, r: Rect| cx.fill(Rect::new(r.x, y, r.w, t.hairline), LINE);
         if let Some(p) = &mut self.picker {
             p.draw(cx, &status);
             return;
         }
-        if let Some((_, chooser)) = &mut self.chooser {
-            rule(cx, self.divider, self.body_full);
-            chooser.draw(cx);
-            return;
-        }
-        if !self.keyboard.visible && self.on_dictionary() {
+        if !self.keyboard.visible {
             self.draw_switcher(cx, &status);
-        }
-        if !self.keyboard.visible && self.on_wikipedia() {
-            self.draw_wikipedia_row(cx);
-        }
-        if !self.keyboard.visible && self.tabs.current() == Tab::Translate {
-            self.draw_translate_row(cx);
         }
         if self.edit_row() {
             self.field.draw(cx);
@@ -369,15 +307,6 @@ impl Lookup {
                 cx.canvas.invert_rect(r);
                 cx.hint(r, RefreshMode::Fast);
             }
-        }
-        if let Some(list) = self.list.as_ref().filter(|l| l.fits()) {
-            list.draw(cx);
-        }
-        if self.retry_shown() {
-            self.retry.draw(cx);
-        }
-        if self.another_language_shown() {
-            self.another_language.draw(cx);
         }
         if self.download_shown() {
             self.download.draw(cx);

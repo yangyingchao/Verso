@@ -1,10 +1,7 @@
 //! Asking, the chain of looked-up words and choosing. Asking: `submit`,
-//! `repeat`, `look_up_word`, `show_tab`, `stop_typing`, `reset_layout`,
+//! `repeat`, `look_up_word`, `stop_typing`, `reset_layout`,
 //! `forget_dictionary`. The chain: `push_history`, `go_back`. Replies:
-//! `take_reply`, `receive`. The online tabs' chooser: `choose_match`,
-//! `choose_edition`, `choose_source`, `choose_target`, `choose_provider`,
-//! `chosen`, `forget_translations`, `open_match`, `show_new_reply`,
-//! `target_rows`. Dictionaries: `choose`, `cycle`, `open_picker`,
+//! `take_reply`, `receive`. Dictionaries: `choose`, `cycle`, `open_picker`,
 //! `refresh_picker`.
 use super::*;
 use content::same_query;
@@ -28,19 +25,7 @@ impl Lookup {
             self.push_history();
         }
         self.query = query;
-        if self.on_dictionary() {
-            self.repeat(rescan);
-            return;
-        }
-        if changed {
-            self.forget_dictionary();
-            self.reset_layout();
-        } else if self.tabs.error().is_some() {
-            self.tabs.retry();
-            self.reset_layout();
-        }
-        self.stop_typing();
-        self.tabs.ask(&self.query);
+        self.repeat(rescan);
     }
     pub(super) fn stop_typing(&mut self) {
         self.field.focused = false;
@@ -49,7 +34,6 @@ impl Lookup {
     /// The content changed: it's laid out again, from its first page.
     fn reset_layout(&mut self) {
         self.pages = None;
-        self.list = None;
         self.layout_error = None;
         self.text_height = None;
         self.pager.set(0, 1);
@@ -67,25 +51,6 @@ impl Lookup {
         self.matches.clear();
         self.selected = None;
         self.preparing = None;
-    }
-    pub(super) fn show_tab(&mut self, tab: Tab) {
-        let left = self.tabs.current();
-        if tab == left {
-            return;
-        }
-        // A tab left before it was laid out again still has its page to show.
-        self.tab_pages[left.index()] = self.restore_page.unwrap_or(self.pager.page);
-        self.tabs.show(tab);
-        self.picker = None;
-        self.chooser = None;
-        self.word_press = None;
-        self.folded = false;
-        self.reset_layout();
-        self.restore_page = Some(self.tab_pages[tab.index()]);
-        if tab == Tab::Dictionary && !self.asked {
-            self.repeat(false);
-        }
-        self.tabs.ask(&self.query);
     }
     /// Looks up a word tapped in the definition, unless it is the word shown.
     pub(super) fn look_up_word(&mut self, query: String) {
@@ -110,30 +75,15 @@ impl Lookup {
                 set_known: self.set_known,
             })
         });
-        let tab = self.tabs.current();
-        let mut pages = std::mem::take(&mut self.tab_pages);
-        pages[tab.index()] = self.restore_page.take().unwrap_or(self.pager.page);
-        self.history.push(Visit {
-            query: self.query.clone(),
-            tab,
-            pages,
-            selected: self.selected.clone(),
-            snapshot,
-            online: self.tabs.take_replies(),
-        });
-        self.folded = false;
+        let page = self.restore_page.take().unwrap_or(self.pager.page);
+        self.history.push(Visit { query: self.query.clone(), page, selected: self.selected.clone(), snapshot });
         if self.history.len() > HISTORY {
             self.history.remove(0);
         }
         let mut cached = self.history.iter().filter(|v| v.snapshot.is_some()).count();
-        let mut online = self.history.iter().filter(|v| !v.online.is_empty()).count();
         for visit in &mut self.history {
             if cached > CACHED && visit.snapshot.take().is_some() {
                 cached -= 1;
-            }
-            if online > CACHED && !visit.online.is_empty() {
-                visit.online = Replies::default();
-                online -= 1;
             }
         }
     }
@@ -144,16 +94,12 @@ impl Lookup {
         let Some(visit) = self.history.pop() else { return };
         // A reply still coming is for the word being left.
         self.forget_dictionary();
-        self.tabs.restore(visit.tab, visit.online);
-        self.folded = false;
         self.word_press = None;
         self.picker = None;
-        self.chooser = None;
         self.field.edit(&TextInput::Clear);
         self.field.edit(&TextInput::Insert(one_line(&visit.query)));
         self.query = visit.query;
-        self.tab_pages = visit.pages;
-        self.restore_page = Some(visit.pages[visit.tab.index()]);
+        self.restore_page = Some(visit.page);
         self.reset_layout();
         self.stop_typing();
         match visit.snapshot.filter(|s| s.revision == self.worker.revision()) {
@@ -171,8 +117,6 @@ impl Lookup {
                 self.first_frame = false;
                 self.session_live = false;
             }
-            // Asked again only if it shows.
-            None if visit.tab != Tab::Dictionary => {}
             None => {
                 self.repeat(false);
                 if let Some(dictionary) = visit.selected {
@@ -182,7 +126,6 @@ impl Lookup {
                 }
             }
         }
-        self.tabs.ask(&self.query);
     }
     /// Runs the last submitted query again, leaving any unsubmitted field edit.
     pub(super) fn repeat(&mut self, rescan: bool) {
@@ -197,10 +140,8 @@ impl Lookup {
         self.selected = None;
         self.preparing = None;
         self.revision = self.worker.revision();
-        if self.on_dictionary() {
-            self.reset_layout();
-            self.stop_typing();
-        }
+        self.reset_layout();
+        self.stop_typing();
     }
     /// Consumes the worker's reply for the current request. `drawing` lets the
     /// first frame of a request wait briefly for it.
@@ -212,7 +153,7 @@ impl Lookup {
             self.repeat(false);
         }
         self.returning = false;
-        let first_frame = drawing && self.on_dictionary() && std::mem::take(&mut self.first_frame);
+        let first_frame = drawing && std::mem::take(&mut self.first_frame);
         // Also after choosing another dictionary: its definition is usually
         // here within the wait, which saves showing "Looking up…" first.
         let reply = if first_frame && self.pending && self.pages.is_none() {
@@ -256,7 +197,7 @@ impl Lookup {
                 self.pending = !self.complete && !matches!(&state, State::Definition { .. });
                 self.selected = reply.selected;
                 self.state = state;
-                if changed && self.on_dictionary() {
+                if changed {
                     self.reset_layout();
                 }
             }
@@ -279,134 +220,10 @@ impl Lookup {
         if self.take_reply(cx.theme, false) {
             cx.redraw();
         }
-        if self.tabs.receive() {
-            self.reset_layout();
-            cx.redraw();
-        }
         if let Some(error) = self.pending_save_error.take() {
             log::warn!("dictionary preferences: {error}");
             cx.toast("Couldn't save dictionary preferences", None);
         }
-    }
-    pub(super) fn choose_match(&mut self) {
-        let found = self.tabs.wikipedia();
-        let rows = found
-            .matches()
-            .iter()
-            .enumerate()
-            .map(|(i, hit)| Wikipedia::row(hit).value(if found.opened() == Some(i) { "Current" } else { "" }));
-        self.chooser = Some((Choosing::Match, Chooser::new(rows.collect())));
-    }
-    /// The likely ones first: the book's, the one in use and English.
-    pub(super) fn choose_edition(&mut self) {
-        let languages = self.tabs.languages();
-        let mut editions: Vec<Edition> = Vec::new();
-        for edition in languages.book.into_iter().chain([languages.wikipedia, Edition::ENGLISH]).chain(Edition::all()) {
-            if !editions.contains(&edition) {
-                editions.push(edition);
-            }
-        }
-        let rows = editions.iter().map(|&edition| {
-            Row::new(edition.name()).value(if edition == languages.wikipedia {
-                "Chosen"
-            } else if languages.book == Some(edition) {
-                "This book"
-            } else {
-                ""
-            })
-        });
-        let chooser = Chooser::new(rows.collect());
-        self.chooser = Some((Choosing::Edition(editions), chooser));
-    }
-    pub(super) fn choose_source(&mut self) {
-        let languages = self.tabs.languages();
-        let sources = translate::sources(languages, self.tabs.translate().detected());
-        let rows = sources.iter().map(|&source| {
-            Row::new(source.map_or("Detect automatically", language_name)).value(if source == languages.source {
-                "Chosen"
-            } else if source.is_some() && source == languages.written {
-                "This book"
-            } else {
-                ""
-            })
-        });
-        let chooser = Chooser::new(rows.collect());
-        self.chooser = Some((Choosing::Source(sources), chooser));
-    }
-    pub(super) fn choose_target(&mut self) {
-        let languages = self.tabs.languages();
-        let chooser = Chooser::new(target_rows(languages));
-        self.chooser = Some((Choosing::Target(translate::targets(languages)), chooser));
-    }
-    pub(super) fn choose_provider(&mut self) {
-        let chooser = Chooser::new(translate::provider_rows(self.tabs.languages()));
-        self.chooser = Some((Choosing::Provider, chooser));
-    }
-    pub(super) fn chosen(&mut self, choosing: Choosing, row: usize) -> Option<LookupEvent> {
-        match choosing {
-            Choosing::Match => {
-                self.open_match(row);
-                None
-            }
-            Choosing::Edition(editions) => {
-                let edition = editions[row];
-                if edition == self.tabs.languages().wikipedia {
-                    return None;
-                }
-                self.tabs.set_edition(edition);
-                // The chain's earlier articles are in the other language.
-                for visit in &mut self.history {
-                    visit.online.forget_wikipedia();
-                    visit.pages[Tab::Wikipedia.index()] = 0;
-                }
-                self.show_new_reply();
-                Some(LookupEvent::Edition(edition))
-            }
-            Choosing::Source(sources) => {
-                if sources[row] != self.tabs.languages().source {
-                    self.tabs.set_source(sources[row]);
-                    self.forget_translations();
-                }
-                None
-            }
-            Choosing::Target(targets) => {
-                if self.tabs.languages().target == Some(targets[row]) {
-                    return None;
-                }
-                self.tabs.set_target(targets[row]);
-                self.forget_translations();
-                Some(LookupEvent::Target(targets[row]))
-            }
-            Choosing::Provider => {
-                let provider = Provider::ALL[row];
-                if self.tabs.languages().provider == provider {
-                    return None;
-                }
-                self.tabs.set_provider(provider);
-                self.forget_translations();
-                Some(LookupEvent::Provider(provider))
-            }
-        }
-    }
-    /// The chain's earlier translations are between other languages.
-    fn forget_translations(&mut self) {
-        for visit in &mut self.history {
-            visit.online.forget_translation();
-            visit.pages[Tab::Translate.index()] = 0;
-        }
-        self.show_new_reply();
-    }
-    pub(super) fn open_match(&mut self, index: usize) {
-        if self.tabs.open_match(index) {
-            self.show_new_reply();
-        }
-    }
-    /// The online tab has something else to show, which may have to be asked
-    /// for first.
-    pub(super) fn show_new_reply(&mut self) {
-        self.restore_page = None;
-        self.reset_layout();
-        self.tabs.ask(&self.query);
     }
     pub(super) fn choose(&mut self, index: usize) {
         let Some(matched) = self.matches.get(index) else { return };
@@ -485,15 +302,3 @@ impl Lookup {
     }
 }
 
-pub(super) fn target_rows(languages: &Languages) -> Vec<Row> {
-    let row = |code: &'static str| {
-        Row::new(language_name(code)).value(if languages.target == Some(code) {
-            "Chosen"
-        } else if languages.written == Some(code) {
-            "This book"
-        } else {
-            ""
-        })
-    };
-    translate::targets(languages).into_iter().map(row).collect()
-}

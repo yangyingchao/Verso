@@ -1,13 +1,11 @@
-//! Lookup is an overlay over the unchanged cached book page: a card with
-//! three tabs. This file holds the card's state (`Lookup`, `new`, the
-//! `with_*` builders and accessors); `content.rs` what its Dictionary tab
-//! shows and its state types, `placing.rs` its layout, `lookups.rs`
-//! asking, the chain of words and choosing, `input.rs` touches and keys, and
-//! `draw.rs` drawing. `tabs.rs` holds the online tabs (`wikipedia.rs` and
-//! `translate.rs`), `pickers.rs` what they choose with, `picker.rs` the
-//! dictionary picker, `passage_bar.rs` the bar beside a passage and
-//! `style_picker.rs` the highlight style picker both open on a long-press on
-//! Highlight.
+//! Lookup is an overlay over the unchanged cached book page: a card for
+//! looking words up. This file holds the card's state (`Lookup`, `new`, the
+//! `with_*` builders and accessors); `content.rs` what it shows and its
+//! state types, `placing.rs` its layout, `lookups.rs` asking, the chain of
+//! words and choosing, `input.rs` touches and keys, and `draw.rs` drawing.
+//! `picker.rs` the dictionary picker, `passage_bar.rs` the bar beside a
+//! passage and `style_picker.rs` the highlight style picker both open on a
+//! long-press on Highlight.
 mod content;
 mod draw;
 mod input;
@@ -17,20 +15,16 @@ mod picker;
 mod pickers;
 mod placing;
 mod style_picker;
-mod tabs;
-mod translate;
-mod wikipedia;
 
 pub use content::LookupEvent;
 pub(crate) use content::styled_blocks;
 pub use passage_bar::{SelectionAction, SelectionActions};
 pub use style_picker::style_icon;
-pub use tabs::{Languages, Tab, Tabs};
 
 use crate::{
     dictionary::{
         Block, BlockKind, Dictionary, Source, Style,
-        languages::{Script, language_name, word_script},
+        languages::{Script, word_script},
         sets::Set,
         worker::{Match, State, Worker},
     },
@@ -39,27 +33,30 @@ use crate::{
         HAlign, Icon, SpanStyle, StyledBlock, StyledPagination, StyledParagraph, StyledSpan, StyledWordHit,
         TextRenderer, TextStyle, Weight,
     },
-    online::{Error, QUERY_LIMIT, translate::Provider, wikipedia::Edition},
     platform::{RefreshMode, TextInput},
     screens::EventCx,
     ui::{
         gesture::Gesture,
         theme::{INK, INK_FILL, INK2, LINE, PAPER, Theme},
         widget::{DrawCx, Press, PressEvent},
-        widgets::{
-            Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, List, ListEvent, Pager, Row, Sheet, TextField,
-        },
+        widgets::{Button, ButtonKind, IconButton, Keyboard, KeyboardLayout, Pager, Row, Sheet, TextField},
     },
     update::file_size,
 };
-use content::{Choosing, Snapshot, Visit, WordPress, one_line};
+use content::{Snapshot, Visit, WordPress, one_line};
 use picker::{DictionaryPicker, PickerEvent};
-use pickers::{Chooser, Chosen, DropDown};
+use pickers::DropDown;
 use std::rc::Rc;
 use style_picker::{Picked, StylePicker};
-use tabs::{Replies, too_long};
 use verso_update::check::Module;
-use wikipedia::Wikipedia;
+
+/// The most characters the lookup field takes.
+const QUERY_LIMIT: usize = 300;
+
+/// Whether a query is too long for the field, and stays unedited.
+fn too_long(query: &str) -> bool {
+    query.trim().chars().count() > QUERY_LIMIT
+}
 
 /// The keyboard's submit key.
 const SUBMIT: &str = "Look up";
@@ -71,8 +68,6 @@ pub struct Lookup {
     word: Option<Rect>,
     /// Portrait only: the compact card was expanded to 80% height.
     expanded: bool,
-    /// Wikipedia, which opens at 80%, was collapsed. Until the tab changes.
-    folded: bool,
     /// The card already grew once by itself for content that needed it.
     grew: bool,
     sheet: Sheet,
@@ -93,19 +88,11 @@ pub struct Lookup {
     matches: Vec<Match>,
     sets: Vec<Set>,
     revision: u64,
-    tabs: Tabs,
-    /// The page each tab showed when it was last left.
-    tab_pages: [usize; 3],
     picker: Option<DictionaryPicker>,
-    chooser: Option<(Choosing, Chooser)>,
-    /// What the body lists instead of text, paged by `pager`: Wikipedia's
-    /// matches, or the languages to translate into while none is chosen.
-    list: Option<List>,
     /// Earlier lookups of a chain, newest last. Depth 0 (empty) is the
     /// word from the book.
     history: Vec<Visit>,
-    /// The page to show once the content is laid out, after Back or another
-    /// tab.
+    /// The page to show once the content is laid out, after Back.
     restore_page: Option<usize>,
     /// The worker's session (which `open` reads) is this lookup's query.
     /// Not after Back restored a cached reply: switching dictionaries then
@@ -123,21 +110,6 @@ pub struct Lookup {
     /// The dictionary switcher between ‹ and ›, which opens the picker.
     switcher: DropDown,
     next: Button,
-    /// Wikipedia's row: the other matches (or how many there are while they
-    /// show as a list), and its language.
-    other_matches: DropDown,
-    hit_count: Rect,
-    edition: DropDown,
-    /// Translate's row: the languages it translates from and into, and the
-    /// service, while a DeepL key is saved.
-    source: DropDown,
-    target: DropDown,
-    service: DropDown,
-    translate_row: Rect,
-    /// Below an online tab's error.
-    retry: Button,
-    /// In its place when the text is in the language to translate into.
-    another_language: Button,
     /// The Russian word-forms pack, when a hint may offer it, and its
     /// Download button beside Manage on a Russian miss.
     forms_offer: Option<Module>,
@@ -190,11 +162,10 @@ pub struct Lookup {
 }
 impl Lookup {
     /// `word` is where the looked-up text is on the page. The compact card
-    /// opens on the half of the screen away from it (the bottom half when
+    /// Opens on the half of the screen away from it (the bottom half when
     /// unknown, which is how the at-bottom setting keeps it there), so the
     /// word, its sentence and the selection handles stay visible; in
-    /// landscape it stands at the side away from the word. It opens on, and
-    /// asks for, the tab `tabs` names and no other.
+    /// landscape it stands at the side away from the word.
     pub fn new(
         query: &str,
         worker: Rc<Worker>,
@@ -202,13 +173,12 @@ impl Lookup {
         screen: Rect,
         word: Option<Rect>,
         selection: crate::dictionary::sets::Selection,
-        tabs: Tabs,
     ) -> Self {
         let mut field = TextField::new("Word");
         field.limit = Some(QUERY_LIMIT);
         field.edit(&TextInput::Insert(one_line(query)));
-        let asked = tabs.current() == Tab::Dictionary;
-        let request = if asked { worker.lookup_in(query.into(), false, selection.clone()) } else { 0 };
+        let asked = true;
+        let request = worker.lookup_in(query.into(), false, selection.clone());
         let mut keyboard = Keyboard::default();
         keyboard.set_submit(SUBMIT);
         keyboard.place(screen, t);
@@ -218,7 +188,6 @@ impl Lookup {
             screen,
             word,
             expanded: false,
-            folded: false,
             grew: false,
             sheet: Sheet::panel(Rect::default(), screen),
             worker,
@@ -234,11 +203,7 @@ impl Lookup {
             matches: vec![],
             sets: vec![],
             revision,
-            tabs,
-            tab_pages: [0; 3],
             picker: None,
-            chooser: None,
-            list: None,
             history: Vec::new(),
             restore_page: None,
             session_live: true,
@@ -251,15 +216,6 @@ impl Lookup {
             previous: Button::new("‹", ButtonKind::Secondary),
             switcher: DropDown::default(),
             next: Button::new("›", ButtonKind::Secondary),
-            other_matches: DropDown::default(),
-            hit_count: Rect::default(),
-            edition: DropDown::default(),
-            source: DropDown::default(),
-            target: DropDown::default(),
-            service: DropDown::default(),
-            translate_row: Rect::default(),
-            retry: Button::new("Retry", ButtonKind::Primary),
-            another_language: Button::new("Choose language", ButtonKind::Primary),
             forms_offer: None,
             download: Button::new("Download", ButtonKind::Secondary),
             divider: 0,
@@ -290,7 +246,6 @@ impl Lookup {
             body_paged: Rect::default(),
             body: Rect::default(),
         };
-        lookup.tabs.ask(&lookup.query);
         lookup.place(t);
         lookup
     }
@@ -333,40 +288,6 @@ impl Lookup {
     pub(crate) fn depth(&self) -> usize {
         self.history.len()
     }
-    #[cfg(test)]
-    pub(crate) fn tab(&self) -> Tab {
-        self.tabs.current()
-    }
-    /// The middle of a tab.
-    #[cfg(test)]
-    pub(crate) fn tab_point(&self, tab: Tab) -> Point {
-        self.tabs.rect().columns(3, 0)[tab.index()].center()
-    }
-    /// The middle of Wikipedia's language button.
-    #[cfg(test)]
-    pub(crate) fn edition_point(&self) -> Point {
-        self.edition.rect().center()
-    }
-    /// The middle of Translate's service button; None while it's hidden.
-    #[cfg(test)]
-    pub(crate) fn service_point(&self) -> Option<Point> {
-        (!self.service.rect().is_empty()).then(|| self.service.rect().center())
-    }
-    /// The middle of Translate's source and target buttons.
-    #[cfg(test)]
-    pub(crate) fn language_points(&self) -> (Point, Point) {
-        (self.source.rect().center(), self.target.rect().center())
-    }
-    /// The middle of a visible row of the body's list.
-    #[cfg(test)]
-    pub(crate) fn list_point(&self, row: usize) -> Point {
-        self.list.as_ref().unwrap().row_rect(row).center()
-    }
-    /// The middle of a visible row of the open chooser.
-    #[cfg(test)]
-    pub(crate) fn choice_point(&self, row: usize) -> Point {
-        self.chooser.as_ref().unwrap().1.row_point(row)
-    }
     /// The middle of ⤢ (⤡ while expanded).
     #[cfg(test)]
     pub(crate) fn expand_point(&self) -> crate::geom::Point {
@@ -390,15 +311,9 @@ impl Lookup {
     fn landscape(&self) -> bool {
         self.screen.w > self.screen.h
     }
-    fn on_dictionary(&self) -> bool {
-        self.tabs.current() == Tab::Dictionary
-    }
-    fn on_wikipedia(&self) -> bool {
-        self.tabs.current() == Tab::Wikipedia
-    }
     /// A picker takes the card's place.
     fn picking(&self) -> bool {
-        self.picker.is_some() || self.chooser.is_some()
+        self.picker.is_some()
     }
 }
 

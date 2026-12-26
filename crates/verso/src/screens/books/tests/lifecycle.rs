@@ -217,7 +217,7 @@ fn home_reader_uses_authoritative_position_and_returns_to_home() -> anyhow::Resu
         assert!(books.reader.is_some());
         // Reader-owned overlays can push management through the outer
         // library screen, while retaining this reader and its query.
-        books.reader.as_mut().unwrap().lookup("Hello", crate::screens::dictionary::Tab::Dictionary, cx);
+        books.reader.as_mut().unwrap().lookup("Hello", cx);
         let manage = Point::new(screen.w / 2, screen.h - t.mm(20.0));
         books.on_gesture(Gesture::Down(manage), cx);
         assert!(matches!(books.on_gesture(Gesture::Tap(manage), cx), Action::Push(_)));

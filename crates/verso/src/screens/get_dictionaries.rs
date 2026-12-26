@@ -1,4 +1,4 @@
-//! Settings → Dictionaries & translation → Get dictionaries (also the
+//! Settings → Dictionaries → Get dictionaries (also the
 //! first row of Manage dictionaries): the packs of the signed dictionary
 //! catalog (`dictionary::downloads`), searchable by English and native
 //! language names and pair codes (`de-en`). Packs for the languages of the

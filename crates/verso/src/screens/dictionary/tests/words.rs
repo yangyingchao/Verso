@@ -51,7 +51,7 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
     let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
     let mut text = TextRenderer::new();
     let mut lookup =
-        Lookup::new("box", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+        Lookup::new("box", worker.clone(), &t, screen, None, Default::default());
     wait(&mut lookup, &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut text);
     let actions = lookup.actions.each_ref().map(Button::rect);
@@ -131,7 +131,7 @@ fn a_button_hidden_under_the_finger_lets_go() {
     let screen = Rect::new(0, 0, 1272, 1696);
     let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
     let mut lookup =
-        Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+        Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default());
     lookup.place(&t);
     let manage = lookup.manage.rect().center();
     cx(&t, screen, |cx| lookup.on_gesture(&Gesture::Down(manage), cx));
@@ -162,7 +162,7 @@ fn back_restores_the_dictionary_and_page_at_once_or_asks_again_after_a_rescan() 
     let worker = Rc::new(Worker::new(store, Waker::new(|| {})));
     let mut text = TextRenderer::new();
     let mut lookup =
-        Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default(), Tabs::offline(Tab::Dictionary));
+        Lookup::new("boxes", worker.clone(), &t, screen, None, Default::default());
     wait(&mut lookup, &t, screen);
     let chosen = lookup.selected.clone();
     assert_eq!(chosen.as_deref(), Some("01.ifo"));
@@ -242,7 +242,6 @@ fn history_keeps_24_steps_and_the_newest_6_replies() {
         Rect::new(0, 0, 1272, 1696),
         None,
         Default::default(),
-        Tabs::offline(Tab::Dictionary),
     );
     for i in 1..=30 {
         // Pretend each word's reply arrived.

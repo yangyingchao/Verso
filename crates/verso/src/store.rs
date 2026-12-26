@@ -19,7 +19,6 @@ use crate::document::Position;
 use crate::library::LibraryIndex;
 use crate::library::collections::{Navigation, distinct_roots, normalize};
 use crate::lock::MutexExt;
-pub use crate::online::translate::Provider as TranslateProvider;
 pub use crate::platform::{DarkPictures, DarkRefresh, Orientation};
 pub use crate::reader::TapZones;
 use anyhow::{Context, Result};
@@ -71,9 +70,6 @@ pub struct BookState {
     pub pinned_at: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dictionary_set: Option<String>,
-    /// The Wikipedia chosen for this book, instead of its language's.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wikipedia_language: Option<String>,
     /// Characters per second read in this book, for the time-left items.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reading_speed: Option<crate::reader::speed::ReadingSpeed>,
@@ -137,8 +133,6 @@ pub struct Store {
     bulk_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// The update check, shared by startup and Settings; made on first use.
     updates: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::update::Updates>>>,
-    /// Online lookups, made on first use; it holds no `Store`.
-    online: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::online::Service>>>,
     /// Progress sync's `verso-sync` thread, made on first use. It holds a
     /// clone without the service handles (`dictionary_context`).
     sync: std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::sync::service::Service>>>,
@@ -209,7 +203,6 @@ impl Store {
             dictionary_folder_revision: Default::default(),
             library_worker: Default::default(),
             updates: Default::default(),
-            online: Default::default(),
             sync: Default::default(),
             wifi: Default::default(),
             live_data_edited: Default::default(),
@@ -742,9 +735,6 @@ impl Store {
             })
             .clone()
     }
-    pub fn online(&self) -> &std::sync::Arc<crate::online::Service> {
-        self.online.get_or_init(|| crate::online::Service::new(self.wifi()))
-    }
     /// Progress sync. Its thread holds a clone without the service handles.
     pub fn sync(&self) -> &std::sync::Arc<crate::sync::service::Service> {
         self.sync.get_or_init(|| crate::sync::service::Service::new(self.dictionary_context(), self.wifi()))
@@ -775,11 +765,6 @@ impl Store {
     #[cfg(test)]
     pub fn with_sync(self, service: std::sync::Arc<crate::sync::service::Service>) -> Self {
         Self { sync: std::sync::Arc::new(std::sync::OnceLock::from(service)), ..self }
-    }
-    /// Looks things up through `service` instead of the internet.
-    #[cfg(test)]
-    pub fn with_online(self, service: std::sync::Arc<crate::online::Service>) -> Self {
-        Self { online: std::sync::Arc::new(std::sync::OnceLock::from(service)), ..self }
     }
     /// Notes that the web app wrote into Verso's live data (`*.json`,
     /// `books`, `annotations`): see `live_data_edited`.
@@ -849,7 +834,6 @@ impl Store {
             dictionary_folder_revision: Default::default(),
             library_worker: Default::default(),
             updates: Default::default(),
-            online: Default::default(),
             sync: Default::default(),
             wifi: Default::default(),
             live_data_edited: Default::default(),
@@ -1149,7 +1133,6 @@ mod tests {
         let store = Store::at(dir.path().to_path_buf());
         let rounds = 20usize;
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
-        let key = "12345678-1234-1234-1234-1234567890ab:fx";
 
         let s1 = store.clone();
         let b1 = barrier.clone();
@@ -1172,16 +1155,7 @@ mod tests {
         let b3 = barrier.clone();
         let t3 = std::thread::spawn(move || {
             b3.wait();
-            (0..rounds)
-                .map(|i| {
-                    let provider = if i + 1 == rounds { TranslateProvider::DeepL } else { TranslateProvider::Google };
-                    s3.update_settings(|s| {
-                        s.translate_provider = provider;
-                        s.deepl_api_key = Some(key.to_owned());
-                    })
-                    .unwrap()
-                })
-                .collect::<Vec<_>>()
+            (0..rounds).map(|_| s3.update_settings(|s| s.text_files_min_kb += 1).unwrap()).collect::<Vec<_>>()
         });
 
         let mut pairs = Vec::new();
@@ -1204,8 +1178,7 @@ mod tests {
         for settings in [store.settings(), Store::at(dir.path().to_path_buf()).settings()] {
             assert_eq!(settings.library_sort, Sort::Series);
             assert_eq!(settings.page_flash, DEFAULT_PAGE_FLASH + rounds as u32);
-            assert_eq!(settings.translate_provider, TranslateProvider::DeepL);
-            assert_eq!(settings.deepl_api_key.as_deref(), Some(key));
+            assert_eq!(settings.text_files_min_kb, rounds as u32);
         }
         Ok(())
     }
