@@ -94,7 +94,7 @@ fn import_errors_stay_separate_and_a_flushed_retry_clears_only_the_save_error() 
     assert!(state.import_error.is_none() && state.importing);
     // The ordered worker reports a retry that a flush completed.
     let message = state.apply(worker::Reply::Saved(Ok(())), 1, &mut send);
-    assert_eq!(message.as_deref(), Some("Saved after retry"));
+    assert!(message.is_none(), "saving is quiet");
     assert!(state.save_error.is_none());
     assert!(state.importing, "queued import state survives the save acknowledgement");
     assert!(sent.is_empty());
@@ -161,19 +161,15 @@ fn toggling_adds_one_bookmark_and_removes_every_bookmark_on_the_page() {
     assert_eq!(added.range.start.0, "/p[9]");
     assert!(state.pending && state.bookmarked(6));
     assert_eq!(state.ordered(), vec![0, 2, 1], "the page start comes before a highlight on that page");
-    // Bookmark saves are quiet: the mark is the confirmation. A failure
-    // still says so, and a highlight's save still says "Saved".
+    // Saves are quiet: the mark is the confirmation. A failure still says so.
     assert_eq!(state.apply(worker::Reply::Saved(Ok(())), 1, &mut |c| sent.push(c)), None);
     assert_eq!(state.toggle_with(1, 6, false, &mut |c| sent.push(c)), Ok(Toggle::Removed));
     let failed = state.apply(worker::Reply::Saved(Err("disk full".into())), 1, &mut |c| sent.push(c));
     assert!(failed.unwrap().contains("disk full"));
     state.save();
-    assert_eq!(
-        state.apply(worker::Reply::Saved(Ok(())), 1, &mut |c| sent.push(c)).as_deref(),
-        Some("Saved after retry")
-    );
+    assert_eq!(state.apply(worker::Reply::Saved(Ok(())), 1, &mut |c| sent.push(c)), None);
     state.save();
-    assert_eq!(state.apply(worker::Reply::Saved(Ok(())), 1, &mut |c| sent.push(c)).as_deref(), Some("Saved"));
+    assert_eq!(state.apply(worker::Reply::Saved(Ok(())), 1, &mut |c| sent.push(c)), None);
     assert_eq!(state.highlight(1), Some(1));
 }
 #[test]
@@ -344,7 +340,7 @@ fn a_new_note_saves_with_its_highlight_and_waits_while_a_save_runs() {
     assert_eq!(state.set_note(0, Some("x".into())), Err(NOT_READY));
     assert_eq!(state.collection.records.len(), 1);
     let mut send = |_: Command| {};
-    assert_eq!(state.apply(worker::Reply::Saved(Ok(())), 1, &mut send).as_deref(), Some("Saved"));
+    assert_eq!(state.apply(worker::Reply::Saved(Ok(())), 1, &mut send), None);
     let mut loading = State::default();
     assert_eq!(loading.add(entry("early", None)), Err(NOT_READY));
     assert!(loading.collection.records.is_empty());

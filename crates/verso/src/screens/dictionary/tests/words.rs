@@ -44,7 +44,7 @@ fn find_word(lookup: &mut Lookup, word: &str, text: &mut TextRenderer) -> crate:
 
 #[test]
 fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
-    let long = "A wooden box. ".repeat(200);
+    let long = "A wooden crate is a wooden box. ".repeat(200);
     let (root, store) = words(&[("box", "A container, often a crate."), ("crate", &long)]);
     let t = Theme::for_dpi(300);
     let screen = Rect::new(0, 0, 1272, 1696);
@@ -96,7 +96,7 @@ fn words_in_a_definition_look_up_on_tap_or_long_press_but_not_on_swipes() {
         draw_hints(&mut lookup, &t, screen, &mut text);
         assert_eq!((lookup.depth(), lookup.pager.page), (1, page), "{p:?}");
     }
-    // Tapping the word shown (its headword) is no new step.
+    // Tapping the word shown itself is no new step.
     let headword = find_word(&mut lookup, "crate", &mut text);
     tap(&mut lookup, headword, &t, screen);
     draw_hints(&mut lookup, &t, screen, &mut text);

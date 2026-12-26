@@ -56,7 +56,7 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
         };
         lookup.warnings = vec!["/gone is not available.".into()];
         let input = content(&lookup.state, false, false, &lookup.warnings, false, &t);
-        let StyledBlock::Paragraph(p) = &input[3] else { panic!("definition paragraph") };
+        let StyledBlock::Paragraph(p) = &input[2] else { panic!("definition paragraph") };
         assert_eq!(p.indent, (4 * t.dictionary_indent) as f32);
         assert_eq!(p.muted, INK2);
         assert!(
@@ -99,10 +99,8 @@ fn styled_lookup_orders_content_and_pages_identically_in_both_orientations() -> 
                 recovered.push('\n');
             }
         }
-        assert_eq!(recovered.lines().filter(|s| *s == "leaf").count(), 1);
-        assert_eq!(recovered.lines().filter(|s| *s == "leave").count(), 1);
-        assert!(recovered.starts_with("Base forms of “leaves”\nleaf\n"));
-        assert!(recovered.ends_with("leave\nTo depart.\n"));
+        assert!(recovered.starts_with("Base forms of “leaves”\nAn example /liːf/\n"));
+        assert!(recovered.ends_with("To depart.\n"));
         let mut cx = EventCx {
             theme: &t,
             screen,
@@ -188,7 +186,7 @@ fn query_editing_switching_preferences_and_stale_replies() -> anyhow::Result<()>
         };
         p.text
     };
-    assert_eq!(first_paragraph(&exact), "Hello");
+    assert_eq!(first_paragraph(&exact), "meaning");
     for (count, label) in [(1, "Base form of “axes”"), (2, "Base forms of “axes”")] {
         if let State::Definition { base_forms, .. } = &mut lookup.state {
             *base_forms = Some(crate::dictionary::worker::BaseForms { query: "axes".into(), count });

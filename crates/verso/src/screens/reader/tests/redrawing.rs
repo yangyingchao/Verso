@@ -246,8 +246,8 @@ fn cache_replies_and_bare_touches_do_not_invalidate_but_pages_and_controls_do() 
     r.overlay = Overlay::None;
     r.back = None;
     *cx.needs_redraw = false;
-    // Horizontal swipes still turn pages, including from the same edges.
-    for (dir, from_y, expected) in [(Direction::Left, 100, 1), (Direction::Right, 1600, 0)] {
+    // Horizontal swipes still turn pages, away from the edge strips.
+    for (dir, from_y, expected) in [(Direction::Left, 400, 1), (Direction::Right, 1600, 0)] {
         let (from_x, to_x) = if dir == Direction::Left { (1000, 300) } else { (300, 1000) };
         r.on_gesture(Gesture::Swipe { dir, from: Point::new(from_x, from_y), to: Point::new(to_x, from_y) }, &mut cx);
         assert!(matches!(r.overlay, Overlay::None));

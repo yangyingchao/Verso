@@ -477,6 +477,7 @@ impl State {
                 self.pending = false;
                 match result {
                     Ok(()) => {
+                        self.save_error = None;
                         None
                     }
                     Err(e) => {

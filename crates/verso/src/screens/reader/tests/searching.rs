@@ -150,7 +150,7 @@ fn search_hits_highlight_navigate_and_return_to_where_search_began() {
     let [_, next, show] = r.search_bar.as_ref().unwrap().folded_touch()[..] else {
         panic!("expected ‹, › and Show bar")
     };
-    let beside = Point::new(bar.x + 2, bar.bottom() - 2);
+    let beside = Point::new(screen.w / 4, bar.bottom() - 2);
     assert!(!r.search_bar.as_mut().unwrap().on_gesture(&Gesture::Down(beside)).0);
     tap(&mut r, &mut cx, show.center());
     assert!(!folded(&r));

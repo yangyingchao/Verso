@@ -1133,6 +1133,7 @@ mod tests {
         let store = Store::at(dir.path().to_path_buf());
         let rounds = 20usize;
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let start_kb = store.settings().text_files_min_kb;
 
         let s1 = store.clone();
         let b1 = barrier.clone();
@@ -1178,7 +1179,7 @@ mod tests {
         for settings in [store.settings(), Store::at(dir.path().to_path_buf()).settings()] {
             assert_eq!(settings.library_sort, Sort::Series);
             assert_eq!(settings.page_flash, DEFAULT_PAGE_FLASH + rounds as u32);
-            assert_eq!(settings.text_files_min_kb, rounds as u32);
+            assert_eq!(settings.text_files_min_kb, start_kb + rounds as u32);
         }
         Ok(())
     }

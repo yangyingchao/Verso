@@ -1085,9 +1085,17 @@ mod tests {
             s.on_gesture(Gesture::Tap(p), cx)
         })
     }
-    /// Taps row `index` of the current list.
+    /// Taps row `index` of the current list, turning to its page first.
     fn row(s: &mut Dictionaries, index: usize, t: &Theme) {
-        let p = Point::new(s.list_rect.center().x, s.list_rect.y + (index as i32 * t.row2) + t.row2 / 2);
+        let paging = s.list.paging();
+        // A row no longer listed (empty view) has nothing to tap.
+        let Some((page, k)) = (0..paging.pages())
+            .find_map(|p| paging.range(p).position(|i| i == index).map(|k| (p, k)))
+        else {
+            return;
+        };
+        s.list.page = page;
+        let p = Point::new(s.list_rect.center().x, s.list_rect.y + (k as i32 * t.row2) + t.row2 / 2);
         tap(s, p, t);
     }
     #[derive(Clone, Copy)]
