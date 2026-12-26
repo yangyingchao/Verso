@@ -557,6 +557,51 @@ fn menu_ignores_noop_outside_down_but_redraws_on_press_drag_and_close() {
 }
 
 #[test]
+fn removing_an_entry_opened_from_a_page_tap_returns_to_reading() {
+    let theme = Theme::for_dpi(150);
+    let (mut r, _) = test_reader("remove-tap-return");
+    r.annotations.ready = true;
+    let highlight = |id: &str| crate::annotations::Annotation {
+        version: 1,
+        kind: crate::annotations::Kind::Highlight,
+        style: Default::default(),
+        color: Default::default(),
+        id: id.into(),
+        book: "b".into(),
+        fingerprint: String::new(),
+        range: crate::document::TextRange { start: Position("a".into()), end: Position("b".into()) },
+        quotation: "Quoted text".into(),
+        created: "2026-01-01T00:00:00Z".into(),
+        chapter: "Chapter 1".into(),
+        note: None,
+        provenance: None,
+    };
+    for id in ["h1", "h2"] {
+        r.annotations.collection.add(highlight(id));
+    }
+    r.annotations.resolved = vec![
+        crate::document::thread::Resolved { index: 0, page: Some(1), last: 1 },
+        crate::document::thread::Resolved { index: 1, page: Some(2), last: 2 },
+    ];
+    // Tapped a highlight on the page: its details open; Remove goes back to reading.
+    test_cx(&theme, |cx| r.open_highlights(Some(vec![0]), cx));
+    if let Overlay::Highlights(view) = &mut r.overlay {
+        view.detail(0);
+    }
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Remove(0), cx));
+    assert!(matches!(r.overlay, Overlay::None), "a removed highlight returns to the page");
+    assert_eq!(r.annotations.collection.records.len(), 1);
+    // From the full list, Remove keeps the list open.
+    test_cx(&theme, |cx| r.open_highlights(None, cx));
+    if let Overlay::Highlights(view) = &mut r.overlay {
+        view.detail(0);
+    }
+    test_cx(&theme, |cx| r.annotation_event(annotations::Event::Remove(0), cx));
+    assert!(matches!(r.overlay, Overlay::Highlights(_)), "the full list stays open");
+    let _ = std::fs::remove_dir_all(settings_path(&r).parent().unwrap());
+}
+
+#[test]
 fn auto_rotate_waits_for_plain_reading() {
     let (mut r, _) = test_reader("auto-turn");
     assert!(!r.can_auto_turn(), "the book is still being laid out");

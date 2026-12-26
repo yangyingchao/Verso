@@ -109,9 +109,13 @@ impl Reader {
             }
             Event::Remove(i) => {
                 if self.annotations.remove(i, self.cache.generation, &self.worker) {
-                    // A removed bookmark's mark goes when the list closes,
-                    // which draws the page again.
-                    if let Overlay::Highlights(view) = &mut self.overlay {
+                    // Opened from a tap on the page: back to reading. The
+                    // full list stays open on its list page.
+                    if matches!(&self.overlay, Overlay::Highlights(view) if view.is_subset()) {
+                        self.overlay = Overlay::None;
+                    } else if let Overlay::Highlights(view) = &mut self.overlay {
+                        // A removed bookmark's mark goes when the list closes,
+                        // which draws the page again.
                         let numbering = PageNumbering { map: &self.page_map, mode: self.settings.page_numbers() };
                         view.after_remove(&self.annotations, numbering, cx.theme);
                     }

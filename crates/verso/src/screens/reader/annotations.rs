@@ -943,6 +943,10 @@ impl View {
     pub fn editing_note(&self) -> bool {
         matches!(self.mode, Mode::Note(_))
     }
+    /// Opened from a tap on a highlight on the page (not the full list).
+    pub fn is_subset(&self) -> bool {
+        self.subset
+    }
     #[cfg(test)]
     pub fn row_subs(&self) -> Vec<Option<&str>> {
         self.list.rows.iter().map(|r| r.sub.as_deref()).collect()
