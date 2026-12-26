@@ -71,8 +71,8 @@ asleep.
   gestures. Folders that hold books are found and ticked for you. Every choice
   is saved right away, and you can skip any step. To go through setup again,
   use **Settings → Help → Run setup again**.
-- **Uninstall:** if you want to keep your progress, highlights, notes and
-  exports, first copy `verso/data/` (`/mnt/us/verso/data/`) somewhere safe.
+- **Uninstall:** if you want to keep your progress, highlights and notes, first
+  copy `verso/data/` (`/mnt/us/verso/data/`) somewhere safe.
   Then, over USB, delete `verso`, `extensions/verso`, `documents/Verso.sh` and
   `documents/Verso.sh.sdr` from the top folder of the Kindle drive. If you
   installed with KPM, you can run `;kpm uninstall verso` instead; it keeps
@@ -423,8 +423,8 @@ keyboard is open. Tapping an arrow turns Auto-rotate off. The tile reads
 **Landscape** when it is on.
 
 **Automatic Wi-Fi** (on by default, in **Settings → Wi-Fi & transfer**) keeps
-Wi-Fi off while you read. Wikipedia, Translate, Wi-Fi transfer, updates,
-downloads and a running SSH server turn it on when they need it. It goes off
+Wi-Fi off while you read. Wi-Fi transfer, updates, downloads and a running
+SSH server turn it on when they need it. It goes off
 again 3 minutes after the last of them is done, and whenever the Kindle
 sleeps. The Wi-Fi tile then reads **Auto**. Tap it to keep Wi-Fi on until the
 Kindle sleeps (the tile reads **On**), and tap it again to go back to Auto.
@@ -567,10 +567,10 @@ books reopen instantly.
   the whole run of characters is selected, as before. Tapping a word in a
   Chinese definition works the same way.
 - **Passage:** long-press and drag across the text, or adjust the handles after
-  you lift your finger, to open the floating bar: **Highlight**, **Note**,
-  **Search**, **Dict**, **Wiki**, **Translate** and **Extend**. To select
-  across pages, tap **Extend**, turn pages, tap where the passage ends, then tap
-  **Done**.
+  you lift your finger, to open the floating bar: **Highlight** (it sits at
+  both ends of the bar, for either thumb), **Note**, **Search**, **Dict** and
+  **Extend**. To select across pages, tap **Extend**, turn pages, tap where the
+  passage ends, then tap **Done**.
 - **Editing:** tap a highlight to view it, add, edit or delete its note, or
   remove the highlight.
 - **Styles:** a highlight can be a **Highlight** (a shaded background), an
@@ -610,14 +610,16 @@ books reopen instantly.
   list only highlights of that colour, whatever their style. Tap it again, or
   tap **All** or **Bookmarks**, to see everything again. The chip is cleared
   when you leave the Notes screen.
-- **Export** writes a Markdown file to
-  `/mnt/us/verso/data/exports/<Title> (<id>).md`, grouped by chapter. Each
-  entry includes its page number in the current layout (*p. 57 of 412*), plus
-  the publisher's page when the book has them. When a highlight isn't a yellow
-  shaded highlight, its line starts with its style and colour, for example
-  *Underline · Blue · p. 57 of 412*. You can also download highlights
-  from the Wi-Fi transfer web app, for one book or for all books as a zip,
-  without page numbers.
+- **Export** writes a JSON file to
+  `/mnt/us/documents/<Title> (<id>).json`. It holds the book's title and
+  author, the export time, the page count, and an `entries` array in reading
+  order. Each entry has its `text`, and when known its `chapter`, `page` in
+  the current layout (counted from 1), `time` and `note`; a highlight also has
+  its `drawer` (`lighten`, `underscore` or `strikeout`) and `color`, while a
+  bookmark has `"kind": "bookmark"` instead. Exporting the same book again
+  overwrites its file. You can also download highlights from the Wi-Fi
+  transfer web app, for one book or for all books as a zip of JSON files;
+  those entries have no page numbers.
 - **Highlights from KOReader** keep their style and colour. KOReader's
   underlined and struck-out highlights become underlines and strikethroughs,
   and its other highlights become shaded highlights. Its red and purple become
@@ -627,15 +629,14 @@ books reopen instantly.
 
 ---
 
-## 6. Dictionaries, Wikipedia and Translate
+## 6. Dictionaries
 
-The lookup card has three tabs: **Dictionary**, **Wikipedia** and
-**Translate**. The Dictionary tab works offline; you can download free
-dictionaries straight from Verso or add your own **StarDict** files.
+The lookup card works offline; you can download free dictionaries straight
+from Verso or add your own **StarDict** files.
 
 ### Installing dictionaries
 
-- **Get dictionaries:** open **Settings → Dictionaries & translation → Get
+- **Get dictionaries:** open **Settings → Dictionaries → Get
   dictionaries**, or go there from **Manage dictionaries**. It lists free packs
   (Wiktionary, WordNet, Webster's 1913 and Moby Thesaurus), with your books'
   languages first. You can search for a language by its English or native name.
@@ -653,7 +654,7 @@ dictionaries straight from Verso or add your own **StarDict** files.
 
 ### Sets, languages and word forms
 
-Open **Settings → Dictionaries & translation → Dictionaries**, or **Manage
+Open **Settings → Dictionaries → Dictionaries**, or **Manage
 dictionaries** from any lookup, to turn dictionaries on and off and put them in
 order. You can also create **sets** of dictionaries for particular languages
 and assign language codes. To pick the set for a lookup, Verso tries these in
@@ -685,29 +686,6 @@ with `⤢`. The small card stays at the bottom of the screen (on the right in
 landscape). To have it open away from the word you looked up instead, turn off
 **Dictionaries → Lookup card → Always at the bottom**.
 
-### Wikipedia and Translate
-
-These tabs send the word or passage to Wikipedia or Google only when you open
-them. If the request fails, tap **Retry**. With Automatic Wi-Fi on, opening a
-tab turns Wi-Fi on (“Connecting to Wi-Fi…”). With it off, the tabs only work
-when Wi-Fi is already on.
-
-- **Wikipedia** opens the article when there's a clear match, and otherwise
-  lists the results; **Other matches** switches between them. It searches in
-  the book's language, or in English if that's unknown, and remembers the
-  language you pick for each book. It takes up to 300 characters, while
-  dictionaries take any length.
-- **Translate** uses Google Translate, for up to 4,000 characters. It can use
-  **DeepL** instead if you add a DeepL Free or Pro API key in **Settings →
-  Dictionaries & translation → Translate**, or paste one in the **Translate**
-  tab of Wi-Fi transfer. Keys ending in `:fx` use DeepL Free. When DeepL
-  doesn't support a language, or the key is empty, Verso uses Google instead,
-  and the line under the translation says why. With a key saved, the **Google ▾
-  / DeepL ▾** button beside the languages switches the service for every book
-  and translates again. The first time, Translate asks which language to
-  translate into; it detects the source language itself. Google may refuse some
-  shared or VPN connections, saying it's busy.
-
 ---
 
 ## 7. Wi-Fi transfer web app
@@ -731,18 +709,16 @@ when you exit to connect over USB, or after 10 minutes without activity.
   be at most 64 MB, and a text file the Library would hide (see **Text files**
   above) is refused with the reason. You can also search books
   (accents don't matter), download them or delete them. **Highlights**
-  downloads one book's highlights as Markdown, or all of them with **Download
-  all (.zip)**.
+  downloads one book's highlights as JSON, or all of them as JSON files with
+  **Download all (.zip)**.
 - **Dictionaries:** upload StarDict archives or loose files, and remove
   installed dictionaries. Verso rescans its dictionaries when you tap **Done**.
 - **Files:** browse `/mnt/us`, with shortcuts to *Books*, *Fonts*,
-  *Dictionaries*, *Exports*, *Sleep pictures*, *Reports* and *Everything*. You
+  *Dictionaries*, *Sleep pictures*, *Reports* and *Everything*. You
   can upload, download, rename, move and delete files. System folders are
   hidden. Verso's own app and live data, and common jailbreak tools (KUAL,
   MRInstaller, usbnet and others), are read-only unless developer mode is on.
   Deleting a library folder or a KOReader folder asks you to confirm twice.
-- **Translate:** pick the translation service, and paste or remove a DeepL key.
-  The page isn't encrypted, so only do this on a network you trust.
 - **Sync:** paste the address, username and password of your progress sync
   server. Verso keeps only a hash of the password, and the page never shows it
   again. Turn sync on and choose the server on the Kindle, in **Settings →
@@ -940,7 +916,7 @@ and others the next time you open them.
 
 **Settings** (the gear on Home and Library, or in the Top Drawer) groups
 everything into eight pages, each showing a summary of its current settings:
-**Reading**, **Display**, **Library**, **Dictionaries & translation**, **Wi-Fi
+**Reading**, **Display**, **Library**, **Dictionaries**, **Wi-Fi
 & transfer**, **Updates & downloads** (marked with a dot when an update is
 available), **Help** and **Advanced**.
 

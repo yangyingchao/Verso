@@ -2,6 +2,7 @@
 //! editor.
 
 use super::*;
+use crate::document::PageMap;
 #[test]
 fn obsolete_resolutions_and_cancelled_imports_never_change_saved_entries() {
     let mut state = State { revision: 7, resolving: true, import_id: 9, importing: true, ..Default::default() };
@@ -374,18 +375,18 @@ fn a_failed_save_keeps_the_note_in_memory_and_exports_never_touch_save_errors() 
     assert!(message.unwrap().starts_with("Couldn't save"));
     assert_eq!(state.collection.records[0].note.as_deref(), Some("Kept"), "visible until a retry");
     assert!(
-        state.export("Title".into(), "Author".into(), 412, &PageMap::default()),
+        state.export("Title".into(), "Author".into(), 412),
         "the in-memory collection exports"
     );
     assert!(state.exporting && !state.can_export());
-    assert!(!state.export("Title".into(), "Author".into(), 412, &PageMap::default()), "one export at a time");
+    assert!(!state.export("Title".into(), "Author".into(), 412), "one export at a time");
     let message = state.apply(worker::Reply::Exported(Err("read-only".into())), 1, &mut send);
     assert!(message.is_none(), "the status line reports exports");
     assert!(matches!(&state.export_result, Some(Err(e)) if e == "read-only"));
     assert!(!state.exporting);
     assert_eq!(state.save_error.as_deref(), Some("disk full"), "an export never clears a save error");
-    state.export("Title".into(), "Author".into(), 412, &PageMap::default());
-    let path = PathBuf::from("/mnt/us/verso/data/exports/Title (book).md");
+    state.export("Title".into(), "Author".into(), 412);
+    let path = PathBuf::from("/mnt/us/documents/Title (book).json");
     let message = state.apply(worker::Reply::Exported(Ok(path.clone())), 1, &mut send);
     assert!(message.is_none());
     assert!(matches!(&state.export_result, Some(Ok(p)) if *p == path));

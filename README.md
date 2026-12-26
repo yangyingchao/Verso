@@ -24,12 +24,10 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
   <tr>
     <td><img src="docs/images/reader.png" alt="Verso reader page with a progress bar" /></td>
     <td><img src="docs/images/dictionary.png" alt="Verso offline dictionary lookup" /></td>
-    <td><img src="docs/images/wikipedia.png" alt="Verso Wikipedia article on the lookup card" /></td>
   </tr>
   <tr>
     <td align="center">EPUB typography &amp; footer</td>
     <td align="center">Offline StarDict lookup</td>
-    <td align="center">Wikipedia &amp; Translate</td>
   </tr>
 </table>
 
@@ -43,7 +41,7 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
 - **Fast, clean reading:** crengine EPUB layout with bundled Literata, the
   Kindle's built-in fonts and `/mnt/us/fonts`, live typography previews,
   customisable top and bottom bars, footnotes, full-text book search,
-  highlights, notes, bookmarks and Markdown export.
+  highlights, notes, bookmarks and JSON export.
 - **Your library, your way:** Home screen with continue reading and recent books, a
   folder browser that uses your existing directory hierarchy, folder cover
   previews, search with an on-screen keyboard, finished-book tracking and
@@ -51,8 +49,6 @@ required), pausing Amazon's UI while you read and restoring it cleanly on exit.
 - **Offline dictionaries:** StarDict lookup with sets, language routing,
   built-in English and Russian word forms, and optional Hunspell dictionaries
   for other languages. Reuses KOReader's dictionary folder automatically.
-- **Wikipedia and Translate:** tabs on the same lookup card, over your Wi-Fi,
-  only when you ask.
 - **Built-in Wi-Fi transfer:** a local web app on `http://verso.local` to add
   books, upload dictionaries, export highlights and manage files from a phone
   or computer, with a 4-digit pairing code and QR code.

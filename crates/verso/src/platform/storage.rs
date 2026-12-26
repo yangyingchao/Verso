@@ -20,6 +20,9 @@ pub struct DevicePaths {
     pub install_root: Option<PathBuf>,
     /// The library folders before the user changes them.
     pub library_folders: Vec<PathBuf>,
+    /// The Kindle's documents folder (`/mnt/us/documents`), where highlight
+    /// and note exports go. On the simulator it is its library folder.
+    pub documents: PathBuf,
     /// The folder picker never goes above `browse_root` and starts at
     /// `browse_start`.
     pub browse_root: PathBuf,
@@ -62,10 +65,12 @@ pub fn paths() -> &'static DevicePaths {
 #[cfg(feature = "kindle")]
 fn device() -> DevicePaths {
     let us = Path::new("/mnt/us");
+    let documents = us.join("documents");
     DevicePaths {
         storage: Some(us.into()),
         install_root: (!cfg!(test)).then(|| us.into()),
-        library_folders: vec![us.join("documents")],
+        library_folders: vec![documents.clone()],
+        documents,
         browse_root: us.into(),
         browse_start: us.into(),
         data: us.join("verso/data"),
@@ -94,8 +99,10 @@ fn device() -> DevicePaths {
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.clone().unwrap_or_default().join(".local/share"));
+    let documents = storage.as_ref().map_or_else(|| repo.join("testbooks"), |s| s.join("documents"));
     DevicePaths {
-        library_folders: vec![storage.as_ref().map_or_else(|| repo.join("testbooks"), |s| s.join("documents"))],
+        library_folders: vec![documents.clone()],
+        documents,
         storage,
         install_root: None,
         browse_root: "/".into(),

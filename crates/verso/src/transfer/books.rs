@@ -295,8 +295,8 @@ impl Books {
         Response::json(200, &json!({ "ok": true, "warning": warning }))
     }
 
-    /// `GET /api/highlights/<id>`: one book's highlights, bookmarks and notes as UTF-8
-    /// Markdown, in saved order (looked up by `annotation_id`).
+    /// `GET /api/highlights/<id>`: one book's highlights, bookmarks and notes as
+    /// JSON, in saved order (looked up by `annotation_id`).
     pub fn highlights(&self, id: &str) -> Response {
         let index = self.library.current();
         let Some(book) = index.books.iter().find(|b| b.available && b.id == id) else {
@@ -319,23 +319,22 @@ impl Books {
             records: collection.records,
             // No layout here: entries are listed without a page.
             pages: vec![],
-            book_pages: vec![],
             total: 0,
         };
-        let md = export::markdown(&exp, &annotations::exported_now(), false);
-        let name = export::file_name(&exp.title, ann_id, false);
-        Response::download(md.into_bytes(), &name)
+        let json = export::json(&exp, &annotations::exported_now());
+        let name = export::file_name(&exp.title, ann_id);
+        Response::download(json.into_bytes(), &name)
     }
 
     /// `GET /api/highlights.zip`: a zip of every library book's highlights as
-    /// Markdown, in saved order. Highlights of deleted books are omitted.
+    /// JSON, in saved order. Highlights of deleted books are omitted.
     pub fn highlights_zip(&self) -> Response {
         let index = self.library.current();
         let books = title_order(&index.books);
 
         let exported = annotations::exported_now();
         // Built in a file rather than memory: a large library's highlights
-        // can take megabytes. Markdown compresses well, so the reserve covers
+        // can take megabytes. JSON compresses well, so the reserve covers
         // the archive; running out mid-way answers 507.
         let dir = self.store.root();
         if let Err(response) = self.space.check(&dir, 0) {
@@ -370,16 +369,15 @@ impl Books {
                 records: collection.records,
                 // No layout here: entries are listed without a page.
                 pages: vec![],
-                book_pages: vec![],
                 total: 0,
             };
-            let md = export::markdown(&exp, &exported, false);
-            let mut entry_name = export::file_name(&exp.title, ann_id, false);
+            let json = export::json(&exp, &exported);
+            let mut entry_name = export::file_name(&exp.title, ann_id);
             if !used_names.insert(entry_name.clone()) {
-                let stem = entry_name.strip_suffix(".md").unwrap_or(&entry_name).to_owned();
+                let stem = entry_name.strip_suffix(".json").unwrap_or(&entry_name).to_owned();
                 let mut n = 2u32;
                 loop {
-                    let candidate = format!("{stem} ({n}).md");
+                    let candidate = format!("{stem} ({n}).json");
                     if used_names.insert(candidate.clone()) {
                         entry_name = candidate;
                         break;
@@ -389,7 +387,7 @@ impl Books {
             }
             if let Err(e) = writer
                 .start_file(&entry_name, options)
-                .and_then(|()| writer.write_all(md.as_bytes()).map_err(Into::into))
+                .and_then(|()| writer.write_all(json.as_bytes()).map_err(Into::into))
             {
                 log::warn!("web app: adding the highlights of {} to the zip: {e}", book.id);
                 return err(500, "Couldn't build the highlights archive.");

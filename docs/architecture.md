@@ -40,7 +40,7 @@ while keeping `verso`, `crengine-sys`, `tiny-skia`, `image`, codec crates and
 ├──────────────────────────────┬─────────────────────────────────────┤
 │ Graphics (gfx/): Canvas      │ Domain workers: Document (crengine) │
 │ (Gray8/Color32), cosmic-text │ Library · Dictionary · Annotations  │
-│ + swash, resvg SVG icons     │ Store · Transfer · Updates · Online │
+│ + swash, resvg SVG icons     │ Store · Transfer · Updates          │
 ├──────────────────────────────┴─────────────────────────────────────┤
 │ Platform trait: display · input · power · frontlight · battery     │
 ├──────────────────────────────┬─────────────────────────────────────┤
@@ -109,7 +109,7 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-thumb` | `screens::books::Thumbnails` | Decodes cached cover PNGs (bounded cache: 6 MiB `Gray8`, 18 MiB `Color32`) and prefetches visible/nearby library pages and Home covers. |
 | `verso-dictionary` | `Store::dictionary_service` (`OnceLock`, lazy) | **Sole owner** of StarDict indexes/definitions, `dictionaries.json` writes, `.vwf` mmaps, Hunspell handles (`malloc_trim(0)` on release), and swapping/removing downloaded packs. |
 | `verso-dict-download` | `dictionary::downloads` (`Store::dictionary_downloads`) | Fetches the signed `dictionaries/catalog.json`, downloads/resumes pack archives, checks SHA-256, unpacks to `.staging/<id>`, and hands off to `verso-dictionary` to swap in. |
-| `verso-annotations` | Per open `Reader` | Checks KOReader `.sdr` mtime before hashing, computes SHA-256 book fingerprint, loads/commits immutable annotation records + manifest, KOReader highlight import and Markdown export. |
+| `verso-annotations` | Per open `Reader` | Checks KOReader `.sdr` mtime before hashing, computes SHA-256 book fingerprint, loads/commits immutable annotation records + manifest, KOReader highlight import and JSON export. |
 | `verso-position` | Per open `Reader` | Single ordered FIFO writing `books/<id>.json` (`Presented`, `Status`, `Language`, `Seen`, `SyncSeen`), `reading-speed.json`, reading statistics (`stats/`) and syncing `home.json`/`opened.json`. |
 | `verso-sync` | `Store::sync()` (`OnceLock`, lazy, stripped from worker clones) | **Sole owner of `sync-state.json` and every progress-sync request** (kosync over ureq; plain HTTP only for an `http://` sync address). The UI only sends jobs (`Pull`, `Push`, `Flush`, `SyncNow`, `Check`) and takes replies; it never waits. Pushes queue in `pending`; every send GETs first and drops the push when another device read further. Network errors back off (1, 5, 15 min or `Retry-After`), and a 401 stops automatic sync until the login changes. Whether a request may go out, and whether to hold Wi-Fi for it, is the `Reach` hook's call from the trigger and the `WifiRule` setting (`service::reach`): in Automatic Wi-Fi mode open, wake and close hold Wi-Fi when the battery is at the rule's level or charging, and *Sync now* always holds; everything else needs a connection already. A login's first online *Sync now* reads `library.json` and `books/<id>.json` once (`Hooks::opened_books`) to queue every opened book; a `PUT` 404/422 drops only that book. Rules: `sync/service.rs`. |
 | `verso-navigation` | `Books` | Coalescing async writer for `library-navigation.json` and the library sort choice (`library_sort` in `settings.json`, serialized with other settings writers through `Store::update_settings`), queued after the frame presents, so FUSE fsyncs never stall UI turns. |
@@ -117,7 +117,6 @@ z-order (bottom to top): active `Screen` → `TopDrawer` → queued startup
 | `verso-net` | `App` (`DrawerWorker`, lazy) | Reads Wi-Fi, Bluetooth and SSH state and runs SSH start/stop off the UI thread. Each Bluetooth switch gets a one-shot `verso-bluetooth` thread, as it can take tens of seconds. |
 | `transfer` / `web-*` | `transfer::Session` | Active only while Wi-Fi transfer is open: HTTP server (≤12 connection threads, ≤6 per client address), firewall port 80, `verso-mdns`, 10-minute idle stop, 60 s sleep-timeout refresh. |
 | `update-check` / `update-wake` / `update-download` | `update::Updates` | One-shot HTTPS manifest check (`ureq` + `rustls`; with Automatic Wi-Fi off, a check due after a wake waits up to 2 min for Wi-Fi), archive download, hash/signature check and staging; module installs and removals. |
-| `online-lookup` | `online::Service` | Wikipedia and translation (Google `gtx` or optional DeepL Free/Pro API) requests: at most 3 short-lived threads, each checking Wi-Fi (in Automatic mode, holding it and waiting) before opening a socket; blocking calls can't be aborted, so each tab's `online::Worker` drops obsolete replies by request ID. |
 | `lipc-wait-event` ×2 | `Kindle::power` / `Kindle::_hal` (children of threads `verso-power` / `verso-hal`) | Stream `com.lab126.powerd` events and `com.lab126.hal` USB events (`PR_SET_PDEATHSIG(SIGTERM)`). The powerd one exiting emits `Event::Quit` so Verso returns cleanly via the launcher; the hal one exiting falls back to powerd for cables. |
 | `verso-remotes` / `verso-remote-port` | `platform::kindle` | Page-turner remotes: opens the ones that appear in `/dev/input` (inotify) and hands them to the UI thread; answers page turns on 127.0.0.1:8323. |
 | `verso-motion` | `Kindle::motion_watcher` | Only while auto-rotate is on and the Kindle is awake: reads the orientation interrupt (`bma_interrupt`, `bma4xy_feature` on the Scribe 2; never grabbed) and the sensor's sysfs x y z (`value` or `acc_value`), and sends turns that held for 1 s through a channel and the waker. |
@@ -259,7 +258,7 @@ support are checked once per run).
   reading-speed.json           Global seed reading speed (chars/sec)
   books/<id>.json              Authoritative BookState (XPointer or `pdf:<page>[.<part>]`, page, progress,
                                finished, status_at, rereading, did_not_finish, language, reading_speed,
-                               pdf_view, koreader_seen, sync_seen, wikipedia_language, stats: cached reading totals)
+                               pdf_view, koreader_seen, sync_seen, stats: cached reading totals)
   sync-state.json              Progress sync (rebuildable): this device's id, cached book keys by
                                library stamp (kosync's partial MD5), pending positions; scoped to
                                `login` (cleared on change): pushed timestamps, `refused` (records that
@@ -272,7 +271,6 @@ support are checked once per run).
   home-covers/                 Full-size Continue reading cover of the active book (two sizes at most)
   annotations/book-<id>.json   Atomic per-book manifest (v1, record ids + import tombstones)
   annotations/<rec-id>.json    Immutable highlight/bookmark records (never edited in place)
-  exports/                     Exported Markdown highlights
   dictionaries/                Native StarDict folders
   hunspell/                    User-installed Hunspell .aff/.dic pairs
   dictionary-cache/            Rebuildable StarDict search indexes
@@ -401,9 +399,8 @@ and Verso exits with `EXIT_RESTART` (87) for the launcher to relaunch cleanly.
 - **Launcher owns Kindle UI processes:** Rust never signals `awesome`,
   `JunoStatusBarDriver`, `pillow` or `volumd` directly, and Amazon's UI stays
   paused through sleep: Verso always draws its own sleep screen.
-- **One HTTPS stack:** updates and online lookup both go through `net.rs`
-  (`ureq`, bundled `webpki-roots`, bounded replies). Looked-up text comes from
-  someone's book: it never goes into the log, and replies are never stored.
-  Optional DeepL API keys are sent only in `Authorization: DeepL-Auth-Key`,
-  never echoed by Wi-Fi transfer GETs, and redacted from problem reports.
+- **One HTTPS stack:** updates go through `net.rs` (`ureq`, bundled
+  `webpki-roots`, bounded replies); fetched text never goes into the log and
+  replies are never stored. Wi-Fi transfer keeps the progress-sync login out
+  of its responses and problem reports redact it.
 - **Never edit `third_party/`:** patch library code at build time instead.

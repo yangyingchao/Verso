@@ -92,6 +92,8 @@ pub struct BookState {
 #[derive(Clone)]
 pub struct Store {
     root: PathBuf,
+    /// Markdown exports of highlights and notes, reachable over USB.
+    export_dir: PathBuf,
     /// The user's sleep pictures and their prepared copies: the device's
     /// folders, or beside `root` when it is overridden (isolated state, tests).
     sleep_pictures: PathBuf,
@@ -179,6 +181,12 @@ impl Store {
             Some(_) => beside(&root),
             None => (paths.sleep.clone(), paths.sleep_cache.clone()),
         };
+        // The device's documents folder; isolated state keeps exports beside
+        // its data root.
+        let export_dir = match std::env::var_os("VERSO_DATA") {
+            Some(_) => root.parent().unwrap_or(&root).join("exports"),
+            None => paths.documents.clone(),
+        };
         let wordforms = std::env::var_os("VERSO_WORDFORMS").map_or_else(|| paths.wordforms.clone(), PathBuf::from);
         let dictionary_downloads_dir = match std::env::var_os("VERSO_DATA") {
             Some(_) => root.parent().unwrap_or(&root).join("dictionaries"),
@@ -186,6 +194,7 @@ impl Store {
         };
         Self {
             root,
+            export_dir,
             sleep_pictures,
             sleep_cache,
             wordforms,
@@ -691,9 +700,9 @@ impl Store {
     pub fn annotation_dir(&self) -> PathBuf {
         self.root.join("annotations")
     }
-    /// Markdown exports of highlights and notes, reachable over USB.
+    /// JSON exports of highlights and notes, in the documents folder.
     pub fn export_dir(&self) -> PathBuf {
-        self.root.join("exports")
+        self.export_dir.clone()
     }
     pub fn dictionary_dir(&self) -> PathBuf {
         self.root.join("dictionaries")
@@ -815,6 +824,7 @@ impl Store {
     pub fn at(root: PathBuf) -> Self {
         let (sleep_pictures, sleep_cache) = beside(&root);
         Self {
+            export_dir: root.join("exports"),
             sleep_pictures,
             sleep_cache,
             wordforms: root.join("wordforms"),

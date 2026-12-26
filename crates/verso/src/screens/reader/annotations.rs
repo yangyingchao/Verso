@@ -6,7 +6,7 @@
 use crate::{
     annotations::{Annotation, Collection, Color, Kind, NOTE_LIMIT, Style, export::Export, import::Preview, worker},
     document::{
-        Opening, PageMap, PageNumbering,
+        Opening, PageNumbering,
         thread::{Command, OpeningRequest, Reply, Resolved, Worker},
     },
     geom::Rect,
@@ -398,36 +398,25 @@ impl State {
         self.ready && !self.resolving && !self.exporting && !self.collection.records.is_empty()
     }
     /// Writes the in-memory collection (including a snapshot still waiting
-    /// to be saved) as Markdown on the I/O thread. `total` is the page count
+    /// to be saved) as JSON on the I/O thread. `total` is the page count
     /// of the layout the entries were resolved in.
-    pub fn export(&mut self, title: String, author: String, total: usize, page_map: &PageMap) -> bool {
+    pub fn export(&mut self, title: String, author: String, total: usize) -> bool {
         if !self.can_export() {
             return false;
         }
         let pages = self.pages();
         let mut records = Vec::new();
         let mut resolved_pages = Vec::new();
-        let mut book_pages = Vec::new();
         for i in self.ordered() {
             if let Some(r) = self.collection.records.get(i) {
-                let p = pages.get(i).copied().flatten();
-                let book_page = p.filter(|_| page_map.publisher).and_then(|p| page_map.format_page(p));
                 records.push(r.clone());
-                resolved_pages.push(p);
-                book_pages.push(book_page);
+                resolved_pages.push(pages.get(i).copied().flatten());
             }
         }
         self.exporting = true;
         self.export_result = None;
         if let Some(w) = &self.service {
-            w.send(worker::Command::Export(Export {
-                title,
-                author,
-                records,
-                pages: resolved_pages,
-                book_pages,
-                total,
-            }));
+            w.send(worker::Command::Export(Export { title, author, records, pages: resolved_pages, total }));
         }
         true
     }

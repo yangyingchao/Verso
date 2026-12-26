@@ -190,7 +190,7 @@ impl Reader {
             }
             Event::Export => {
                 let (title, author) = self.export_names();
-                self.annotations.export(title, author, self.pages, &self.page_map);
+                self.annotations.export(title, author, self.pages);
             }
         }
         cx.redraw();

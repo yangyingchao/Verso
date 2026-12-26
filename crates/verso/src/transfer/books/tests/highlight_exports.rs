@@ -48,13 +48,15 @@ fn highlights_export_one_book_and_zip_in_saved_order() {
     let (status, head, body) = env.req("GET", &format!("/api/highlights/{id1}"), b"");
     assert_eq!(status, 200);
     assert!(head.contains("Content-Type: application/octet-stream"));
-    assert!(head.contains("Content-Disposition: attachment;") && head.contains(".md"));
+    assert!(head.contains("Content-Disposition: attachment;") && head.contains(".json"));
     assert!(head.contains("Content-Security-Policy: sandbox"));
-    let md = String::from_utf8(body).unwrap();
-    assert!(md.starts_with("# Война и мир\n\nЛев Толстой\n\n*2 highlights · 1 note"), "{md}");
-    let (second, first_q) = (md.find("Second in the text").unwrap(), md.find("First in the text").unwrap());
-    assert!(second < first_q, "saved order is kept");
-    assert!(md.contains("**Note:** a note"));
+    let doc: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((doc["title"].as_str(), doc["author"].as_str()), (Some("Война и мир"), Some("Лев Толстой")));
+    let entries = doc["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["text"], "Second in the text", "saved order is kept");
+    assert_eq!(entries[1]["text"], "First in the text");
+    assert_eq!(entries[0]["note"], "a note");
     assert_eq!(env.req("GET", &format!("/api/highlights/{id2}"), b"").0, 404, "no highlights");
     assert_eq!(env.req("GET", &format!("/api/highlights/{id3}"), b"").0, 404, "deleted books aren't listed");
 
@@ -64,11 +66,15 @@ fn highlights_export_one_book_and_zip_in_saved_order() {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(body)).unwrap();
     assert_eq!(zip.len(), 1, "only library books with highlights");
     let mut entry = zip.by_index(0).unwrap();
-    assert_eq!(entry.name().unwrap(), export::file_name("Война и мир", &ann1, false));
+    assert_eq!(entry.name().unwrap(), export::file_name("Война и мир", &ann1));
+    assert!(entry.name().unwrap().ends_with(".json"));
     let mut zipped = String::new();
     entry.read_to_string(&mut zipped).unwrap();
-    let strip = |s: &str| s.lines().filter(|l| !l.contains("exported from Verso")).collect::<Vec<_>>().join("\n");
-    assert_eq!(strip(&zipped), strip(&md));
+    let mut zipped: serde_json::Value = serde_json::from_str(&zipped).unwrap();
+    let mut single = doc.clone();
+    zipped.as_object_mut().unwrap().remove("exported");
+    single.as_object_mut().unwrap().remove("exported");
+    assert_eq!(zipped, single);
 
     // The scratch archive goes once the response is sent (the server
     // drops it just after the last byte), and with an error.
