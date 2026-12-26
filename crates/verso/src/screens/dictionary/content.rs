@@ -101,7 +101,6 @@ pub(super) fn content(
                 if i > 0 {
                     blocks.push(rule());
                 }
-                blocks.push(plain(entry.headword.clone(), t.dictionary_headword, false));
                 blocks.extend(styled_blocks(&entry.blocks, t));
             }
         }
