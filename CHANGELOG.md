@@ -4,12 +4,17 @@
 
 ### Added
 ### Changed
+### Fixed
 
-- 字典查询卡片正文与词头字号放大为 8.5 pt / 10.5 pt
+## [v0.3.7] - 2026-12-26
+
+### Changed
+
+- 字典查询卡片正文与词头字号放大为 8.5 pt / 10.5 pt (0fb132c4)
 
 ### Fixed
 
-- 从阅读页点击高亮进入 Notes 详情后移除高亮返回阅读页，不再回到高亮列表
+- 从阅读页点击高亮进入 Notes 详情后移除高亮返回阅读页，不再回到高亮列表 (719cae69)
 
 ## [v0.3.6] - 2026-12-26
 
@@ -46,7 +51,8 @@
 
 - 回退把 REAGL 翻页作为 full update 发送的改动 (0178577b)
 
-[Unreleased]: https://github.com/yangyingchao/Verso/compare/v0.3.6...HEAD
+[Unreleased]: https://github.com/yangyingchao/Verso/compare/v0.3.7...HEAD
+[v0.3.7]: https://github.com/yangyingchao/Verso/compare/v0.3.6...v0.3.7
 [v0.3.6]: https://github.com/yangyingchao/Verso/compare/v0.3.5...v0.3.6
 [v0.3.5]: https://github.com/yangyingchao/Verso/compare/v0.3.4...v0.3.5
 [v0.3.4]: https://github.com/yangyingchao/Verso/compare/v0.3.3...v0.3.4
